@@ -27,7 +27,9 @@ fn main() {
                 .define("_CRT_NONSTDC_NO_DEPRECATE", None)
                 .define("_USE_MATH_DEFINES", None)
                 .define("NOMINMAX", None)
-                .flag("/utf-8");
+                .flag("/utf-8")
+                // Exceptions, which `cc` leaves off.
+                .flag("/EHsc");
         } else {
             // What is never called is left out of the program.
             b.flag("-ffunction-sections").flag("-fdata-sections");

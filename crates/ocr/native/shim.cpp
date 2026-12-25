@@ -6,14 +6,22 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <string>
 #include <vector>
 
 using tesseract::TessBaseAPI;
 
-// Paths come in UTF-8, which Windows' own open does not take.
+// The folder of the models being opened, in UTF-8. Tesseract never hears of it: it makes paths of
+// what it is given in the system's code page, and Microsoft's library throws at a name that is
+// none there (a Korean user's folder, say).
+static thread_local const char *folder = "";
+
 static bool read_model(const char *name, std::vector<char> *data) {
   try {
-    std::ifstream file(std::filesystem::u8path(name), std::ios::binary | std::ios::ate);
+    std::string file_name = name;
+    file_name.erase(0, file_name.find_last_of("/\\") + 1);
+    auto path = std::filesystem::u8path(folder) / std::filesystem::u8path(file_name);
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
     if (!file) {
       return false;
     }
@@ -31,7 +39,8 @@ static bool read_model(const char *name, std::vector<char> *data) {
 
 extern "C" {
 
-// The models `names` ("rus+eng") in the folder `models`; null where one cannot be read.
+// The models `names` ("rus+eng") in the folder `models`; null where the first
+// cannot be read.
 void *dizzy_ocr_open(const char *models, const char *names) {
   TessBaseAPI *api = nullptr;
   try {
@@ -43,7 +52,8 @@ void *dizzy_ocr_open(const char *models, const char *names) {
 #else
     api->SetVariable("debug_file", "/dev/null");
 #endif
-    if (api->Init(models, 0, names, tesseract::OEM_LSTM_ONLY, nullptr, 0, nullptr, nullptr,
+    folder = models;
+    if (api->Init(".", 0, names, tesseract::OEM_LSTM_ONLY, nullptr, 0, nullptr, nullptr,
                   false, read_model) != 0) {
       delete api;
       return nullptr;

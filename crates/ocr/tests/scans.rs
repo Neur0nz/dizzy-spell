@@ -86,6 +86,7 @@ fn config(prefix: Vec<std::ffi::OsString>) -> Config {
     let mut c = Config::new(env!("CARGO_BIN_EXE_dizzy-ocr").into());
     c.prefix = prefix;
     c.helpers = 1;
+    c.alone = true;
     c
 }
 

@@ -2,8 +2,7 @@
 //! language is chosen, and kept beside the index of words.
 //!
 //! `curl` fetches them, which Windows and nearly every Linux desktop come with: so the app has no
-//! network code of its own for it, and a company's proxy and certificates are the system's
-//! business. What came is checked against its SHA-256. A file put there by hand is taken as it is,
+//! network code of its own for it, and trusts the certificates the system does. What came is checked against its SHA-256. A file put there by hand is taken as it is,
 //! for a computer that is not online.
 
 use std::collections::HashMap;
@@ -155,13 +154,16 @@ pub fn download(language: &Language, to: &Path) -> Result<(), String> {
     };
     #[cfg(not(windows))]
     let mut curl = Command::new("curl");
+    // By its name alone: some versions for Windows lose letters of a path that are not of the
+    // system's code page.
+    if let (Some(dir), Some(name)) = (to.parent(), to.file_name()) {
+        curl.current_dir(dir).arg("--output").arg(name);
+    }
     curl.args(["--fail", "--silent", "--show-error", "--location"])
         .args(["--proto", "=https", "--retry", "2"])
         .args(["--connect-timeout", "20", "--max-time", "1200"])
         // What it is published as has that size, so more is something else.
         .args(["--max-filesize", &language.bytes.to_string()])
-        .arg("--output")
-        .arg(to)
         .arg(language.url())
         .stdin(Stdio::null())
         .stdout(Stdio::null());

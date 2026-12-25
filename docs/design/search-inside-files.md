@@ -220,8 +220,9 @@ second a page, and builds into the program: it adds no file to install.
 - **Helpers of their own** (`--scan-worker`), one at a time, in the background class, with eight times
   the usual time. They draw a page at 300 dpi in shades of grey, at most 300 pages a file. A file
   that ends one is not read again until it changes (`scan-skips`).
-- **When.** After every other file, newest first, a minute at a time between looks for changed files;
-  not on battery saver, nor while a search inside files runs. After five failures in a row the rest wait.
+- **When.** After every other file, newest first, a minute at a time between looks for changed files.
+  None is begun on battery saver or while a search inside files runs; one that was begun is read
+  to its end. After five failures in a row the rest wait.
 - **Models** (`inside::models`) are downloaded with the system's `curl` to `ocr-models`, beside the index
   of words, and checked against the SHA-256 in `appcore::inside::LANGUAGES`. A file put there by hand under
   the same name, such as `eng.traineddata`, is used as it is. They are Tesseract's "fast" ones: the

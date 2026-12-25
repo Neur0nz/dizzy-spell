@@ -130,6 +130,7 @@ impl Scanning {
             let mut config = Config::new(std::env::current_exe().ok()?);
             config.prefix = dizzy_ocr::prefix(&self.models.dir, &names);
             config.helpers = 1;
+            config.alone = true;
             config.setup.background = true;
             *scanner = Some(Arc::new(Scanner {
                 pool: Pool::new(config),

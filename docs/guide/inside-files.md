@@ -22,8 +22,9 @@ A PDF from a scanner holds pictures of pages, with no text to search. With **Rea
 PDF by the words on them, marked "On a scanned page". It works on this device and sends nothing
 anywhere, in the background after all other files, at about a second a page.
 
-- Choose the languages your documents are in. It starts with those of your keyboards. Each is
-  downloaded once, from GitHub, 0.5 to 6 MB. With no internet, put its file (the folder and names are in
+- Choose the languages your documents are in. It starts with those of your keyboards. After a change
+  the pages are read again. Each is
+  downloaded once, from GitHub, 0.4 to 8 MB. With no internet, put its file (the folder and names are in
   [the design notes](../design/search-inside-files.md#scanned-pages)) in place by hand.
 - A few misread words are normal: on clean test pages it got 97 to 99% of the words right, and
   a poor scan does worse.
