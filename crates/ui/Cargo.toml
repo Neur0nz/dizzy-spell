@@ -40,7 +40,7 @@ chrono.workspace = true
 tokio = { version = "1", features = ["rt", "sync", "time"] }
 # How deep a Markdown file nests, before iced lays it out (preview/load.rs): the parser iced
 # reads Markdown with, already in the tree through it.
-pulldown-cmark = { version = "0.12", default-features = false }
+pulldown-cmark = { version = "0.13", default-features = false }
 # Cutting names only between grapheme clusters; already in the tree through iced.
 unicode-segmentation.workspace = true
 # To name the script in the font fallback list (fonts.rs); already in the tree through
