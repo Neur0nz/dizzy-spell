@@ -421,11 +421,7 @@ impl App {
             Message::ApplySaved(i) => return self.apply_saved(i),
             Message::SaveAs(name) => return self.save_as(name),
             Message::RemoveSaved(i) => return self.remove_saved(i),
-            Message::HomeClick(i) => {
-                self.keyed = false;
-                self.first.at = i;
-                return self.activate_home();
-            }
+            Message::HomeClick(i) => return self.click_home(i),
             Message::HomeMenu(i) => return self.home_menu(i),
             Message::MenuWaited(i) => {
                 if self.menu_waits.take_if(|w| *w == i).is_some() && self.first.at == i {
@@ -534,6 +530,10 @@ impl App {
                 }
             }
             Message::Suggested(items) => {
+                // Another entry may be on the line now: a second click there opens nothing.
+                if items != self.first.suggested {
+                    self.last_click = None;
+                }
                 self.first.suggested = items;
                 return self.load_home_item();
             }
