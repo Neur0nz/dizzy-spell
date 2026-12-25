@@ -24,6 +24,20 @@ lilt = "0.8"
 # Sums and units typed in the query (sums.rs): no dependencies, 0.8 MB of the program.
 fend-core = { version = "=1.5.9", default-features = false }
 
+# Whose the folder of the running copy's socket is (running/place.rs).
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+# The running copy's pipe, and a check of who owns the one that answers.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Threading",
+] }
+
 [dev-dependencies]
 # The features the workspace's tests build index-names with, so that this crate's tests reuse
 # those builds of the index (`split_builds` in scripts/check.py).

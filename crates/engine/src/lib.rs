@@ -72,7 +72,7 @@ pub use query::{
     is_separator, parse, FileType, Flags, KindFilter, NameExpr, NamePattern, Owner, ParseError,
     PatternForm, Query,
 };
-pub use rows::{act, components, path_of, ActError, Row};
+pub use rows::{act, components, path_from_bytes, path_of, ActError, Row};
 pub use search::{NotIndexed, Sort, SortBy, Unanswered};
 pub use settings_files::{memory_settings_path, settings_dir, settings_path};
 pub use similar::{SimilarRow, SIMILAR_ROWS};

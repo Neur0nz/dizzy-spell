@@ -136,6 +136,10 @@ known, not begun or does not apply is said in words or left out. A test in the w
 (`crates/ui/src/view/numbers.rs`) draws every state on every one of its surfaces and fails on a 0,
 a dash or a gap where a number should be; a new state or surface goes in its lists.
 
+While the window's process runs, the shell's `dz` takes its answer from there rather than from the
+saved index (`appcore/src/running.rs`). It asks over the socket or pipe by which a second start of
+the window reaches the first, which only the same user can open.
+
 ## Settled questions
 
 Each of these was weighed once. Open an issue before a pull request that changes one.

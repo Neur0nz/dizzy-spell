@@ -315,7 +315,13 @@ impl Shell {
         // The saved index is searchable at once and catches up in the background.
         let engine = match engine::default_index_dir() {
             Some(dir) if std::env::var_os("DIZZY_NO_SAVE").is_none() => {
-                Engine::open_saved_for_window(roots, dir)
+                let places = roots.is_empty();
+                let engine = Engine::open_saved_for_window(roots, dir.clone());
+                // `dz` asks about the places, not about folders named for this run.
+                if places {
+                    appcore::running::answer_from(&engine, &dir);
+                }
+                engine
             }
             _ => Engine::open(roots),
         };

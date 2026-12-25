@@ -244,9 +244,10 @@ pub(crate) fn os(bytes: &[u8]) -> OsString {
     }
 }
 
-/// A path written by `Snapshot::write_path`, in one allocation: its bytes on Unix, and on
-/// Windows the same lossy UTF-8 as `os` gives each name (names are WTF-8 there).
-fn path_from_bytes(bytes: &[u8]) -> PathBuf {
+/// A path from what `Snapshot::write_path` wrote or from its `as_encoded_bytes`, in one
+/// allocation: its bytes on Unix, and on Windows the same lossy UTF-8 as `os` gives each name
+/// (names are WTF-8 there).
+pub fn path_from_bytes(bytes: &[u8]) -> PathBuf {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;
