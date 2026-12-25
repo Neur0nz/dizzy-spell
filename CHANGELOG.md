@@ -11,6 +11,49 @@ download: its release was locked before the files were attached. 0.5.1 is the sa
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-25
+
+Deleting is quick and has its keys, a file's menu holds only what is for that file, and text on the
+desktop is larger and sharper.
+
+**Heads up:** Ctrl+K no longer lists what can be done with the selected file. That is a right-click,
+Shift+F10 or the Menu key; Ctrl+K has what the window itself can do.
+
+### Added
+- **Delete and Shift+Delete** work in the results, on a file or folder you clicked or moved to.
+  Delete moves it to the Recycle Bin (Trash on Linux); Shift+Delete asks, then deletes it for good,
+  folders too (#21).
+- **Shift+F10 and the Menu key** open the selected file's menu (#21).
+
+### Changed
+- **Two menus with nothing in common.** A right-click, or a long press on a phone, shows what can be
+  done with that file. Ctrl+K and the Actions button show the filters, the order, the columns,
+  disk space, what is running and the settings (#21).
+- **Deleting is quicker.** The row fades at once and leaves the results as soon as the file is off
+  the disk. On a Windows 11 PC a file is in the Recycle Bin in 11 to 14 ms, down from 27 to 60, and a
+  folder of 3,000 files in under 50 ms (#21).
+- **"More options" on Windows,** Explorer's own menu, opens in under a tenth of a second when its
+  file's menu has been open for a moment. It took 0.6 to 1 second (#21).
+- **Larger, sharper text on the desktop.** File names are 16 px, up from 13, and as many rows fit as
+  before. Small letters are drawn as Windows draws them, with its own contrast, or the one you chose
+  in its ClearType tuner (#23).
+- **`dz` asks Dizzy Spell while it runs,** in the tray too, so it finds a folder made a moment ago
+  (#20).
+- **A click on a suggestion selects it** and shows its preview; a double-click or Enter opens it, as
+  with a result. On a touch screen one tap still opens it (#18).
+- **The index status lists every folder that could not be read,** with the reason, up to 1,000, and
+  scrolls. It named six (#19).
+
+### Fixed
+- The index status showed zeros, gaps and wrong numbers in many states. A time left and a progress
+  bar now show only where they can be told, the places add up to the total, and "live" is said only
+  of a place whose changes are being followed (#19, #22).
+- With the Tiny layout, a change to the settings made while the index was being saved could be lost,
+  so that a folder taken out of the index stayed in it (#22).
+- Where the Recycle Bin cannot take a file (a USB stick, a network share, a file too large), the
+  window says why and asks before it deletes anything. A question from Windows could open behind the
+  window (#21).
+
 ## [0.5.1] - 2026-12-25
 
 The first release anyone can download, and the first with an Android app.
@@ -191,5 +234,6 @@ voidtools Everything, with no admin rights, no installer and no service.
 - **Indexing settings:** folders to skip by name or path, and how unreadable folders are
   reported, saved and applied without a restart.
 
-[Unreleased]: https://github.com/Neur0nz/dizzy-spell/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/Neur0nz/dizzy-spell/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/Neur0nz/dizzy-spell/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/Neur0nz/dizzy-spell/releases/tag/v0.5.1
