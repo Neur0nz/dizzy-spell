@@ -204,6 +204,8 @@ enum Clicked {
     Row(usize),
     /// A top hit.
     Top(usize),
+    /// A line of the first view.
+    Home(usize),
     /// The line after a column of the results' table (`Grip::Divider`).
     Divider(usize),
 }
