@@ -1130,6 +1130,7 @@ mod tests {
     use super::*;
     use crate::testing::*;
     use crate::view::testing::{table_window, touch_window};
+    use engine::Progress;
 
     /// Android's Delete asks first, in the menu, with the no highlighted; only the yes
     /// deletes, and only the file asked about.
@@ -1205,7 +1206,7 @@ mod tests {
     #[test]
     fn the_speed_chosen_lasts_until_the_walk_ends() {
         let mut app = app();
-        app.status = Status::Indexing { entries: 10 };
+        app.status = Status::Indexing(Progress::listing(10, None));
         app.follow_walk();
         let _ = app.update(Message::OpenMenu(MenuKind::Status));
         let entries = app.shown_entries();
@@ -1217,9 +1218,9 @@ mod tests {
             "Auto is highlighted"
         );
         assert!(
-            app.walk_line().starts_with("10 found"),
+            app.status_head() == "Reading \u{b7} 10 found",
             "{}",
-            app.walk_line()
+            app.status_head()
         );
         let _ = app.update(Message::MenuRun(2));
         assert_eq!(app.engine.speed(), Speed::Fast);

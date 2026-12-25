@@ -357,10 +357,7 @@ pub(crate) fn under_query(app: &App) -> El<'_> {
 }
 
 fn reads_index(app: &App) -> bool {
-    matches!(
-        app.status,
-        Status::Indexing { .. } | Status::CatchingUp { .. }
-    )
+    matches!(app.status, Status::Indexing(_) | Status::CatchingUp(_))
 }
 
 fn under_query_height(app: &App) -> f32 {

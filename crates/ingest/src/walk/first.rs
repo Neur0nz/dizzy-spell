@@ -12,7 +12,7 @@ use index_core::{
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 
@@ -49,6 +49,8 @@ pub struct FirstOptions {
     /// without swap the kernel could not take it back. The engine gives the folder the index
     /// is saved in. `None` keeps the temporary folder whatever it is.
     pub scratch_on_disk: Option<PathBuf>,
+    /// Set once every folder is listed: what is left is to build the index, and save it.
+    pub all_listed: Option<Arc<AtomicBool>>,
 }
 
 impl Default for FirstOptions {
@@ -62,6 +64,7 @@ impl Default for FirstOptions {
             ending: None,
             tiny_first: None,
             scratch_on_disk: None,
+            all_listed: None,
         }
     }
 }
@@ -464,6 +467,9 @@ fn walk_first(
             Ok(())
         },
     );
+    if let Some(f) = &to.all_listed {
+        f.store(true, Relaxed);
+    }
     result?;
     Ok((first, kept, rules.wanted))
 }

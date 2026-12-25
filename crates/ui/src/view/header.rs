@@ -242,6 +242,7 @@ mod tests {
     use crate::Order;
     use appcore::columns::Table;
     use appcore::store;
+    use engine::Progress;
     use iced::advanced::{layout::Limits, widget::Tree, Layout, Shell};
     use iced::{mouse, touch, window, Event, Rectangle, Size};
     use std::time::{Duration, Instant};
@@ -445,7 +446,7 @@ mod tests {
             app.summon = summon;
             (app.table.full.header, app.table.summon.header) = (header, header);
             if indexing {
-                app.status = Status::Indexing { entries: 7 };
+                app.status = Status::Indexing(Progress::listing(7, None));
             }
             let row = |texts: Vec<(String, Rectangle)>| {
                 let folder = texts.into_iter().find(|(s, _)| s == "/home");

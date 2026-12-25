@@ -680,7 +680,10 @@ impl Settings {
                     std::cmp::Ordering::Equal => String::new(),
                 };
                 self.applying = None;
-                self.done = Some(format!("Re-indexed. {} entries{change}.", group(*entries)));
+                self.done = Some(match entries {
+                    0 => "Re-indexed. Nothing is in the folders chosen.".into(),
+                    &n => format!("Re-indexed. {}{change}.", crate::status::entries_words(n)),
+                });
             }
             Status::Failed(why) => {
                 self.applying = None;
@@ -882,6 +885,7 @@ impl Nav {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use engine::Progress;
 
     /// The defaults, with the one folder marked Index that settings always have.
     fn rules() -> Rules {
@@ -936,7 +940,11 @@ mod tests {
         let now = sent.unwrap();
         assert_eq!(s.index(Attr::Owner, now.clone(), None, 10), None);
         // Once saved, one more can be asked for while the index is built for the first.
-        s.applied(Ok(()), &Status::CatchingUp { entries: 3 }, false);
+        s.applied(
+            Ok(()),
+            &Status::CatchingUp(Progress::listing(3, None)),
+            false,
+        );
         let sent = s.index(Attr::Owner, now, None, 10).unwrap();
         assert_eq!(sent, with(&rules(), &[Attr::Created, Attr::Owner]));
         s.applied(Ok(()), &READY, true);
@@ -1233,9 +1241,9 @@ mod tests {
         // Before the engine answers, what it says is about the index as it was.
         s.follow(&ready(10), true);
         assert!(s.applying.is_some());
-        s.applied(Ok(()), &Status::CatchingUp { entries: 0 }, false);
+        s.applied(Ok(()), &Status::CatchingUp(Progress::Starting), false);
         assert!(s.applying.as_ref().is_some_and(|a| a.saved));
-        s.follow(&Status::CatchingUp { entries: 4 }, false);
+        s.follow(&Status::CatchingUp(Progress::listing(4, None)), false);
         assert!(s.applying.is_some());
         s.follow(&ready(9), true);
         assert!(s.applying.is_none());
@@ -1287,14 +1295,18 @@ mod tests {
     fn the_ready_of_a_walk_for_older_settings_does_not_end_it() {
         // Applied during the startup catch-up: that walk ends first, with the old settings.
         let mut s = applying(10);
-        s.applied(Ok(()), &Status::CatchingUp { entries: 3 }, false);
+        s.applied(
+            Ok(()),
+            &Status::CatchingUp(Progress::listing(3, None)),
+            false,
+        );
         s.follow(&ready(10), false);
         assert!(
             s.applying.is_some(),
             "the walk for the new settings is still to come"
         );
         assert_eq!(s.done, None);
-        s.follow(&Status::CatchingUp { entries: 2 }, false);
+        s.follow(&Status::CatchingUp(Progress::listing(2, None)), false);
         s.follow(&ready(8), true);
         assert_eq!(s.done.as_deref(), Some("Re-indexed. 8 entries, 2 fewer."));
     }

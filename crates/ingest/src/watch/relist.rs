@@ -364,6 +364,7 @@ fn relisted(d: &Path, rules: &Rules, stats: &WatchStats, opt: &WatchOptions) -> 
             // A folder whose listing failed is walked whole soon: this listing does not go
             // into its folders.
             rules.learnt.failures.relisted(d);
+            rules.learnt.failures.keep_in(d, &children);
             let own = match &stamp {
                 Ok(m) if rules.net.is_remote(d) => Some(seconds(m.modified())),
                 _ => None,
@@ -452,6 +453,44 @@ mod tests {
     use std::collections::VecDeque;
     use std::sync::Mutex;
     use std::time::Instant;
+
+    /// A folder that could not be read, deleted or renamed since, is not said to be unreadable
+    /// for good: its parent's listing takes it out, and what failed below it, and nothing else.
+    #[test]
+    fn a_failed_folder_that_is_gone_leaves_the_log() {
+        let d = testkit::TempDir::new();
+        let root = crate::path::normalise(d.path()).unwrap();
+        for f in ["old/in", "old.x", "stays", "other/old"] {
+            std::fs::create_dir_all(root.join(f)).unwrap();
+        }
+        let watcher = Watcher::new(std::slice::from_ref(&root), &WatchOptions::default()).unwrap();
+        watcher.walk();
+        let failures = watcher.rules.learnt.failures.clone();
+        let mut run = Run::new(watcher, Collect(Arc::default()));
+        let fail = |p: &str| {
+            let denied = crate::FailureKind::NoPermission;
+            failures.record(&root.join(p), denied, &"denied", false);
+        };
+        for p in ["old", "old/in", "old.x", "stays", "other/old"] {
+            fail(p);
+        }
+        let failed = || {
+            let all = failures.snapshot().folders.into_iter();
+            let short = all.map(|f| f.path.strip_prefix(&root).unwrap().to_path_buf());
+            short.collect::<Vec<_>>()
+        };
+        run.relist(&root).unwrap();
+        assert_eq!(failed().len(), 5, "all are there");
+        std::fs::remove_dir_all(root.join("old")).unwrap();
+        // A file by that name has nothing to read.
+        std::fs::write(root.join("old"), b"1").unwrap();
+        run.relist(&root).unwrap();
+        assert_eq!(failed(), ["old.x", "other/old", "stays"].map(PathBuf::from));
+        // A walk's listing says it too.
+        std::fs::remove_dir(root.join("stays")).unwrap();
+        run.w.walk_trees(&[root.clone()], &mut |_| Ok(())).unwrap();
+        assert!(!failed().contains(&PathBuf::from("stays")));
+    }
 
     /// A folder that was left out by its attributes (Windows: hidden, system) is walked
     /// whole when it changes, not only put as an entry by its parent's listing.

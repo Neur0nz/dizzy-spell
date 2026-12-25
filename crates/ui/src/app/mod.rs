@@ -114,6 +114,11 @@ impl App {
         self.id("menu-list", "summon-menu-list", "space-menu-list")
     }
 
+    /// What the status panel says, above the speeds.
+    pub fn status_scroll_id(&self) -> Id {
+        self.id("status", "summon-status", "space-status")
+    }
+
     /// The list of running programs.
     pub fn programs_id(&self) -> Id {
         self.id("programs", "summon-programs", "space-programs")
@@ -141,7 +146,7 @@ impl App {
             reading: None,
             walk_clock: None,
             status_panel: None,
-            counting: false,
+            counted: status::Counted::default(),
             engine,
             run: Run::default(),
             line: QueryLine::default(),
@@ -698,12 +703,7 @@ impl App {
                 }
             }
             Message::StatusRefresh => return self.refresh_status(),
-            Message::PlaceCounts(c) => {
-                self.counting = false;
-                if let Some(p) = &mut self.status_panel {
-                    p.counts = Some(c);
-                }
-            }
+            Message::PlaceCounts(c) => self.counted.came(c, Instant::now()),
             Message::SampleUsage => {
                 if self.show_usage {
                     return self.sample_usage();

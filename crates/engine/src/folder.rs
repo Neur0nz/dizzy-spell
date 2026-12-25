@@ -3,7 +3,7 @@
 //! before anything opens it. Not in the settings folder: the file also holds how far a move has
 //! got, and an older copy of it put back there would have the wrong folder cleared.
 
-use crate::{limit, tiny, Engine, Shared, Status};
+use crate::{limit, tiny, Engine, Progress, Shared, Status};
 use oskit::lock;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -492,7 +492,7 @@ impl Engine {
         if let Some(why) = self.no_space_for(size, 0, to) {
             return Err(why);
         }
-        self.report(None, Status::Indexing { entries: 0 });
+        self.report(None, Status::Indexing(Progress::Starting));
         let mut buf = vec![0; BLOCK];
         for f in &files {
             let there = to.join(f.file_name().unwrap_or_default());
@@ -792,7 +792,7 @@ mod tests {
     /// Whether `e` walked for an index of its own rather than open the one saved.
     fn walked(e: &Engine) -> bool {
         let h = e.shared.history.lock().unwrap();
-        h.iter().any(|s| matches!(s, Status::Indexing { .. }))
+        h.iter().any(|s| matches!(s, Status::Indexing(_)))
     }
 
     /// An index of 20 files in `home`, with `other` chosen for it and the app closed.

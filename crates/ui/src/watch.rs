@@ -102,6 +102,7 @@ pub(crate) fn watch(w: &Watch) -> impl iced::futures::Stream<Item = Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use engine::Progress;
 
     #[test]
     fn changes_come_further_apart_the_longer_a_search_takes() {
@@ -135,7 +136,7 @@ mod tests {
         let next = rt.block_on(async { tokio::time::timeout(soon, heard.next()).await });
         assert!(next.is_err(), "the next change waits");
         let began = Instant::now();
-        engine.set_status(Status::CatchingUp { entries: 1 });
+        engine.set_status(Status::CatchingUp(Progress::listing(1, None)));
         assert!(rt.block_on(heard.next()).is_some());
         assert!(began.elapsed() < SLOWEST_CHANGES / 2);
         pace(true, Duration::ZERO);
@@ -153,7 +154,7 @@ mod tests {
             .build()
             .unwrap();
         let mut heard = Box::pin(watch(&Watch(engine.clone(), engine.generation())));
-        engine.set_status(Status::CatchingUp { entries: 1 });
+        engine.set_status(Status::CatchingUp(Progress::listing(1, None)));
         assert!(rt.block_on(heard.next()).is_some());
         let began = Instant::now();
         let ready = async {
@@ -182,7 +183,7 @@ mod tests {
             .unwrap();
         let engine = Engine::new(Vec::new());
         let first = engine.generation();
-        engine.set_status(Status::CatchingUp { entries: 1 });
+        engine.set_status(Status::CatchingUp(Progress::listing(1, None)));
         let told = |seen, limit| {
             let mut changes = Box::pin(watch(&Watch(engine.clone(), seen)));
             let next = async { tokio::time::timeout(limit, changes.next()).await };

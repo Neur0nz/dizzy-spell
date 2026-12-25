@@ -558,6 +558,7 @@ fn entry_bar<'a>(app: &'a App, ways: &Ways) -> El<'a> {
 mod tests {
     use super::*;
     use crate::view::testing::*;
+    use engine::Progress;
     use iced::advanced::layout::Limits;
     use iced::advanced::widget::Tree;
     use iced::Size;
@@ -570,7 +571,7 @@ mod tests {
         let mut app = App::blank(engine::Engine::new(Vec::new()));
         app.summon = true;
         app.width = 720.0;
-        app.status = Status::Indexing { entries: 1_234_567 };
+        app.status = Status::Indexing(Progress::listing(1_234_567, None));
         app.engine.set_speed(engine::Speed::Background);
         app.counts = Some(engine::TypeCounts {
             all: 1_234,
@@ -632,7 +633,7 @@ mod tests {
                 ..Default::default()
             });
             app.status = if busy {
-                Status::Indexing { entries: 1_234_567 }
+                Status::Indexing(Progress::listing(1_234_567, None))
             } else {
                 Status::Ready {
                     unsaved: None,
@@ -888,7 +889,7 @@ mod tests {
                 cpu: Some(3.2),
             });
             app.status = if walking {
-                Status::Indexing { entries: 1_234_567 }
+                Status::Indexing(Progress::listing(1_234_567, None))
             } else {
                 Status::Ready {
                     entries: 2_345_678,

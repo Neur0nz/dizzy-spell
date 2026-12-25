@@ -757,6 +757,7 @@ mod tests {
     use super::*;
     use crate::view::testing::*;
     use appcore::columns::Table;
+    use engine::Progress;
     use iced::advanced::layout::Node;
     use std::path::PathBuf;
 
@@ -781,7 +782,7 @@ mod tests {
                 ..Default::default()
             });
             app.status = if reading {
-                Status::Indexing { entries: 1_234_567 }
+                Status::Indexing(Progress::listing(1_234_567, None))
             } else {
                 Status::Ready {
                     unsaved: None,
@@ -1228,10 +1229,7 @@ mod tests {
             app.engine = engine::Engine::new(vec![PathBuf::from("/storage/emulated/0")]);
             let _ = app.update(Message::OpenMenu(MenuKind::Status));
             app.live_details = true;
-            app.status_panel = Some(crate::status::Panel {
-                counts: Some(vec![(PathBuf::from("/storage/emulated/0"), 1_234_567)]),
-                ..Default::default()
-            });
+            count(&mut app, &[1_234_567]);
             let texts = placed(&app, size);
             let (_, at) = texts.iter().find(|(s, _)| s == "1,234,567").expect("it");
             assert!(at.x >= 0.0 && at.x + at.width <= width - 10.0, "{at:?}");
@@ -1452,7 +1450,7 @@ mod tests {
     fn the_speed_chip_and_menu_lay_out() {
         let mut app = App::blank(engine::Engine::new(Vec::new()));
         app.width = 700.0;
-        app.status = Status::Indexing { entries: 1_234_567 };
+        app.status = Status::Indexing(Progress::listing(1_234_567, None));
         let plain = lay(footer(&app), 700.0);
         app.engine.set_speed(engine::Speed::Background);
         let chosen = lay(footer(&app), 700.0);
@@ -1477,11 +1475,11 @@ mod tests {
         let mut app = App::blank(engine::Engine::new(vec![PathBuf::from("/home/ada")]));
         app.width = width;
         app.height = height;
-        app.status = Status::Indexing { entries: 1_234_567 };
-        let t0 = std::time::Instant::now();
+        let progress = engine::Progress::listing(1_234_567, None);
+        app.status = Status::Indexing(progress);
+        let before = std::time::Instant::now() - std::time::Duration::from_secs(5);
         let mut clock = crate::pace::Clock::default();
-        clock.see(t0, 0);
-        clock.see(t0 + std::time::Duration::from_secs(10), 452_000);
+        clock.see(before, engine::Progress::listing(782_567, None));
         app.walk_clock = Some(clock);
         if std::env::var("SHOT_DARK").is_ok() {
             app.tokens = crate::tokens::DARK;
@@ -1555,12 +1553,8 @@ mod tests {
             p.overview.storage.packed = true;
             p.overview.storage.names_compressed = true;
             p.overview.memory = Some(412 << 20);
-            p.counts = Some(vec![
-                (PathBuf::from("/home/ada"), 1_204_551),
-                (PathBuf::from("/mnt/media"), 2_412_880),
-                (PathBuf::from("/mnt/backup"), 9_301_774),
-            ]);
         }
+        count(&mut app, &[1_204_551, 2_412_880, 9_301_774]);
         app.usage = Some(crate::usage::Usage {
             ram: Some(640 << 20),
             disk: Some(1100 << 20),

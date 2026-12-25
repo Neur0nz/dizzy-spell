@@ -21,7 +21,8 @@ pub enum Message {
     /// Time for the open status panel to read the engine's facts again.
     StatusRefresh,
     /// The entries beneath each place, counted for the status panel.
-    PlaceCounts(Vec<(PathBuf, u64)>),
+    /// `Err` where the count was lost; `None` in it without an index to count in.
+    PlaceCounts(Result<Option<engine::PlaceCounts>, ()>),
     QueryChanged(String),
     /// Typed while no field had focus: it goes into the field that is open (`type_ahead`).
     TypeAhead(String),

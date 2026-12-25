@@ -185,7 +185,7 @@ impl App {
             u.disk = bytes;
         }
         self.settings.hard_drive = need;
-        if self.index_use.take() == Some(true) && self.settings_open {
+        if self.index_use.take() == Some(true) && (self.settings_open || self.status_open()) {
             return self.read_index_use();
         }
         Task::none()

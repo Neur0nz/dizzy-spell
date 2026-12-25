@@ -335,7 +335,7 @@ impl Engine {
     }
 
     /// `search_query` for names alone, which tells `activity` of its calls.
-    fn search_as(&self, mut q: Query, sort: Sort, activity: Arc<Activity>) -> Handle {
+    pub(crate) fn search_as(&self, mut q: Query, sort: Sort, activity: Arc<Activity>) -> Handle {
         self.check_pages();
         let fold = if q.accents.unwrap_or_else(|| self.match_accents()) {
             Fold::Case

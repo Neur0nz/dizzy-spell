@@ -209,7 +209,7 @@ fn read_index(e: &Engine) -> Result<(), String> {
             s.spawn(move || {
                 let tick = Duration::from_millis(100);
                 while wait.recv_timeout(tick) == Err(mpsc::RecvTimeoutError::Timeout) {
-                    if matches!(e.status(), Status::Indexing { .. }) {
+                    if matches!(e.status(), Status::Indexing(_)) {
                         eprintln!("dizzy: reading the folders...");
                         return;
                     }

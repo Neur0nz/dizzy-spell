@@ -1753,7 +1753,7 @@ fn live(source: &Path, entries: usize, work: &Path) {
         |s| {
             matches!(
                 s,
-                Status::CatchingUp { .. } | Status::Ready { .. } | Status::Failed(_)
+                Status::CatchingUp(_) | Status::Ready { .. } | Status::Failed(_)
             )
         },
         Duration::from_secs(600),

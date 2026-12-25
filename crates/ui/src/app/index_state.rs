@@ -35,13 +35,13 @@ impl App {
     /// Keep the walk's clock while one runs. Once it ends, the speed chosen for it goes back
     /// to Auto; the status panel stays open, without the speeds.
     pub(crate) fn follow_walk(&mut self) {
-        match self.status {
-            Status::Indexing { entries } | Status::CatchingUp { entries } => {
+        match self.status.progress() {
+            Some(progress) => {
                 self.walk_clock
                     .get_or_insert_with(pace::Clock::default)
-                    .see(Instant::now(), entries);
+                    .see(Instant::now(), progress);
             }
-            _ => {
+            None => {
                 if self.walk_clock.take().is_some() && self.engine.speed() != Speed::Auto {
                     self.engine.set_speed(Speed::Auto);
                 }
@@ -54,10 +54,7 @@ impl App {
 
     /// Whether a walk runs: the first index, or catching up.
     pub fn walking(&self) -> bool {
-        matches!(
-            self.status,
-            Status::Indexing { .. } | Status::CatchingUp { .. }
-        )
+        matches!(self.status, Status::Indexing(_) | Status::CatchingUp(_))
     }
 
     /// Whether the status menu is open, whose panel `refresh_status` keeps fresh.
@@ -68,8 +65,7 @@ impl App {
     }
 
     /// Read the engine's facts for the open status panel, and the app's own use; count the
-    /// entries beneath each place when they were not counted yet, or a walk (a share's rescan
-    /// too) has ended since the last count began.
+    /// entries of each place when the index changed since that was last done (`status::Counted`).
     pub(crate) fn refresh_status(&mut self) -> Task<Message> {
         if !self.status_open() {
             // Its sheet may still be on its way out, and clears it once gone.
@@ -79,47 +75,45 @@ impl App {
             return Task::none();
         }
         let usage = self.sample_usage();
-        let walking = self.walking();
+        if self.walking() {
+            // A walk that finds nothing for a while says nothing either: its rate falls all the
+            // same, and is not the one from before it got stuck.
+            self.follow_walk();
+            self.reading = engine::admin::reading();
+        }
         let panel = self.status_panel.get_or_insert_with(status::Panel::default);
         panel.overview = self.engine.overview();
-        let walking = walking || panel.overview.walk.is_some();
-        // Kept until a count begins after the walk's end: one under way now began during it.
-        panel.recount |= panel.walking && !walking;
-        panel.walking = walking;
-        if !(panel.counts.is_none() || panel.recount) || self.counting {
+        let places = status::listed_places(&self.engine.roots(), &panel.overview);
+        let generation = self.engine.generation();
+        let now = Instant::now();
+        if !self.counted.begin(&places, generation, &self.status, now) {
             return usage;
         }
-        panel.recount = false;
-        self.counting = true;
         let engine = self.engine.clone();
-        let mut places = engine.roots();
-        for s in &panel.overview.shares {
-            if !places.contains(&s.path) {
-                places.push(s.path.clone());
-            }
-        }
-        let count = move || engine.place_counts(&places);
+        let count = move || Ok(engine.place_counts(&places));
         // The next count waits for this one's answer.
-        let counts = blocking(or_if_lost(count, Vec::new()), Message::PlaceCounts);
+        let counts = blocking(or_if_lost(count, Err(())), Message::PlaceCounts);
         Task::batch([usage, counts])
     }
 
-    /// The speed menu's line: found so far, how fast, and how long is left when the walk can
-    /// tell how many it will find.
-    pub fn walk_line(&self) -> String {
-        if let Some(r) = self.reading {
-            return crate::status::reading_words(r);
-        }
-        let entries = match self.status {
-            Status::Indexing { entries } | Status::CatchingUp { entries } => entries,
-            _ => 0,
-        };
+    /// The status panel's first line.
+    pub fn status_head(&self) -> String {
         let rate = self.walk_clock.as_ref().and_then(pace::Clock::rate);
-        pace::head(entries, self.engine.walk_expected(), rate)
+        status::head_words(&self.status, self.reading, rate, &self.counted)
     }
 
     /// The index changed, or what it is doing did.
     pub(crate) fn engine_changed(&mut self) -> Task<Message> {
+        let walked = self.walking();
+        let task = self.take_engine_change();
+        // What the open panel says of a walk, and what it counted during one, end with it.
+        if walked != self.walking() && self.status_open() {
+            return Task::batch([task, self.refresh_status()]);
+        }
+        task
+    }
+
+    fn take_engine_change(&mut self) -> Task<Message> {
         // Asked before the status, so that a `Ready` read with it is the one after
         // the walk it reports on.
         let follows = self.engine.follows_settings();
@@ -145,7 +139,7 @@ impl App {
         } else {
             Task::none()
         };
-        if matches!(self.status, Status::CatchingUp { .. }) {
+        if matches!(self.status, Status::CatchingUp(_)) {
             startup::index_open();
         }
         if matches!(self.status, Status::Ready { .. }) {

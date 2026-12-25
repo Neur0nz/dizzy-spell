@@ -118,6 +118,21 @@ pub(crate) fn touch_window(table: Table, size: Size, text: f32) -> App {
     app
 }
 
+/// `app`'s places, counted as `each` in turn: the panel's, of the index as it is.
+pub(crate) fn count(app: &mut App, each: &[u64]) {
+    let overview = app.status_panel.clone().unwrap_or_default().overview;
+    let places = crate::status::listed_places(&app.engine.roots(), &overview);
+    let (at, now) = (app.engine.generation(), std::time::Instant::now());
+    let mut counted = crate::status::Counted::default();
+    assert!(counted.begin(&places, at, &app.status, now));
+    let counts = engine::PlaceCounts {
+        total: each.iter().sum(),
+        places: places.into_iter().zip(each.iter().copied()).collect(),
+    };
+    counted.came(Ok(Some(counts)), now);
+    app.counted = counted;
+}
+
 /// The query read on the other keyboard layout, which found `items`.
 pub(crate) fn other_reading(items: Vec<Item>) -> crate::Other {
     crate::Other {
@@ -497,6 +512,20 @@ impl Live {
         let now = iced::time::Instant::now();
         let at = |i| now + i * std::time::Duration::from_micros(16_667);
         (0..n).flat_map(|i| self.frame_at(at(i))).collect()
+    }
+
+    /// The texts of the window, each with where it is (as laid out, not as scrolled).
+    pub fn texts(&mut self) -> Vec<(String, iced::Rectangle)> {
+        self.with(|el, tree, node, renderer, _| texts_at(el, tree, node, renderer))
+    }
+
+    /// Turn the wheel over a place, by so many pixels.
+    pub fn wheel(&mut self, x: f32, y: f32, dy: f32) -> Vec<Message> {
+        self.at = Point::new(x, y);
+        let delta = iced::mouse::ScrollDelta::Pixels { x: 0.0, y: dy };
+        self.event(iced::Event::Mouse(iced::mouse::Event::WheelScrolled {
+            delta,
+        }))
     }
 
     /// Lay the window out.

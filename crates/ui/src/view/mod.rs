@@ -7,6 +7,8 @@ mod header;
 mod home;
 mod kit;
 mod menu;
+#[cfg(test)]
+mod numbers;
 mod pane;
 mod preview;
 mod query;
