@@ -1103,8 +1103,9 @@ mod tests {
             ("0^2.345", "0"),
         ]);
         // With more decimals than an answer may be long, of which ten are shown.
-        let long = told("3.3732^456").unwrap();
-        assert!(long.starts_with("≈ 6,126,237,010,861,57"), "{long}");
+        let long = told("3.3732^456").unwrap().shown;
+        assert!(long.starts_with("≈ 6,126,237,010,861,407,497,"), "{long}");
+        assert!(long.ends_with(",009.7720104823"), "{long}");
     }
 
     #[test]
