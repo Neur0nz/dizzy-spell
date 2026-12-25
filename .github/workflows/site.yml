@@ -59,7 +59,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           book="$RUNNER_TEMP/mdbook/mdbook"
-          if gh api "repos/${GITHUB_REPOSITORY}/releases/latest" >/dev/null 2>&1; then
+          # The download links need files, and a release can be there without any.
+          if gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq '.assets | length > 0' 2>/dev/null | grep -qx true; then
             python3 scripts/site.py build --mdbook "$book"
             python3 scripts/site.py build --released --mdbook "$book"
           else
