@@ -175,6 +175,9 @@ pub enum Message {
     BackSwipe(backswipe::Back),
     /// A preview read for selection `seq`.
     Preview(u64, Option<Arc<preview::Preview>>),
+    /// The preview pane showed the last entry for as long as it may (hold `.0`) while the
+    /// selected one's preview is read.
+    PaneWaited(u64),
     /// The preview was scrolled to its end: read further, if the file goes on.
     PreviewMore,
     /// A text preview shows lines `.0..=.1` and nears the end of the window it holds.
@@ -381,7 +384,7 @@ impl Message {
             | MenuQuery(_) | MenuRun(_) | MenuPage(_) | MenuBack | SheetGone
             | NoticeGone(_)
             // The preview.
-            | TogglePreview | BackSwipe(_) | Preview(..) | PreviewMore | PreviewLines(..)
+            | TogglePreview | BackSwipe(_) | Preview(..) | PaneWaited(_) | PreviewMore | PreviewLines(..)
             | PreviewSheet(_) | OpenLink(_)
             // Settings, but for what is set there, and the status panel.
             | OpenSettings | OpenSettingsAt(_) | CloseSettings

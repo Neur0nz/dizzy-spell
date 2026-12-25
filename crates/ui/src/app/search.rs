@@ -109,8 +109,10 @@ impl App {
         // (Before anything else is shown: no answer or command stays of the text before.)
         self.work_out();
         if let Some(list) = self.list_programs() {
+            self.unstand();
             return list;
         }
+        let hold = self.await_rows();
         self.procs = None;
         if let Some(past) = self.waiting.take() {
             past.end(false);
@@ -122,7 +124,7 @@ impl App {
         self.top_fresh = true;
         self.moved = false;
         let run = self.run();
-        Task::batch([run, self.load_home_item()])
+        Task::batch([hold, run, self.load_home_item()])
     }
 
     /// Whether the window is minimized, where the system says so (`away`).
@@ -358,7 +360,7 @@ impl App {
                 self.set_top_at(None);
                 // Nothing runs, so neither reading has anything to say.
                 self.readings = Readings::default();
-                Task::none()
+                self.load_preview()
             }
             Ok(q) => {
                 self.readings.main_count = None;

@@ -319,6 +319,8 @@ pub struct App {
     asking: Option<preview::Ask>,
     /// Lines a text preview showed while a window was being read: read around them next.
     preview_need: Option<(usize, usize)>,
+    /// The entry the preview pane shows, and whether it still does for one that is being read.
+    standing: app::pane::Standing,
     /// The preview pane's width, as the person dragged it.
     pub pane_width: Option<f32>,
     /// While the pane's edge is dragged: how wide the pane was at the press, and `pane_width` then.

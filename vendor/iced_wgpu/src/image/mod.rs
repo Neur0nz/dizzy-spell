@@ -775,7 +775,7 @@ mod tests {
     }
 
     /// A picture `size` large, with `pixel` at each place, drawn over the whole of a black window
-    /// as large as `shown`, as RGBA.
+    /// as large as `shown`, as RGBA. This is the first frame that has it.
     fn draw(
         renderer: &mut Renderer,
         size: Size<u32>,
@@ -792,29 +792,19 @@ mod tests {
             shown.height as f32,
         ));
 
-        // A large one is uploaded on a thread of its own, and not drawn until it is there.
-        for _ in 0..1_000 {
-            renderer.reset(bounds);
-            renderer.draw_image(
-                Image::new(&handle)
-                    .filter_method(FilterMethod::Linear)
-                    .snap(true),
-                bounds,
-                bounds,
-            );
-            let seen = renderer.screenshot(
-                &Viewport::with_physical_size(shown, 1.0),
-                Color::BLACK,
-            );
+        renderer.reset(bounds);
+        renderer.draw_image(
+            Image::new(&handle)
+                .filter_method(FilterMethod::Linear)
+                .snap(true),
+            bounds,
+            bounds,
+        );
 
-            if seen.chunks_exact(4).any(|p| p[..3] != [0; 3]) {
-                return seen;
-            }
-
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-
-        panic!("a picture of {size:?} never showed");
+        renderer.screenshot(
+            &Viewport::with_physical_size(shown, 1.0),
+            Color::BLACK,
+        )
     }
 
     /// Below and above the size of an atlas's layer, of those that share one and of those with
@@ -832,7 +822,7 @@ mod tests {
     ];
 
     #[test]
-    fn a_picture_is_drawn_as_it_is_whatever_its_shape() {
+    fn a_picture_is_drawn_at_once_and_as_it_is_whatever_its_shape() {
         let Some(mut renderer) = renderer() else {
             return;
         };

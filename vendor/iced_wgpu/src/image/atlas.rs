@@ -25,11 +25,11 @@ use std::sync::Arc;
 #[derive(Debug)]
 pub struct Atlas {
     size: Size<u32>,
-    backend: wgpu::Backend,
+    pub(super) backend: wgpu::Backend,
     /// The texture, made at the first upload: a window that never draws a picture (the hidden
     /// summon window) holds none.
     gpu: Option<Gpu>,
-    texture_layout: wgpu::BindGroupLayout,
+    pub(super) texture_layout: wgpu::BindGroupLayout,
     layers: Vec<Layer>,
 }
 
@@ -217,6 +217,34 @@ impl Atlas {
         }
 
         Some(entry)
+    }
+
+    /// Uploads a picture to a texture of its own, which goes with the bind group (dizzy-spell
+    /// patch).
+    pub fn upload_alone(
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        backend: wgpu::Backend,
+        texture_layout: wgpu::BindGroupLayout,
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+    ) -> Option<(Entry, Arc<wgpu::BindGroup>)> {
+        let mut atlas = Self::with_size(
+            device,
+            backend,
+            texture_layout,
+            Size::new(width, height),
+        );
+
+        // A belt keeps what it was given for the next upload. These are large and rare, so each
+        // gets its own; upstream kept as much as the largest picture ever shown.
+        let mut belt = wgpu::util::StagingBelt::new(1024 * 1024);
+        let entry =
+            atlas.upload(device, encoder, &mut belt, width, height, pixels)?;
+        belt.finish();
+
+        Some((entry, atlas.bind_group().clone()))
     }
 
     pub fn remove(&mut self, entry: &Entry) {
