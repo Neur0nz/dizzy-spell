@@ -120,6 +120,7 @@ impl App {
         self.back = None;
         self.list.restart(true);
         self.top_fresh = true;
+        self.top_window = None;
         self.moved = false;
         let run = self.run();
         Task::batch([run, self.load_home_item()])

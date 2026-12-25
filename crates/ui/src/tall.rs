@@ -107,9 +107,10 @@ impl State {
     }
 }
 
-/// What is known of the first rows: where each starts, and its height.
+/// What is known of the first rows: where each starts, and its height. A widget operation is told
+/// it (`steady`).
 #[derive(Default)]
-struct Known {
+pub(crate) struct Known {
     /// Of what, and at what width.
     of: (u64, f32),
     /// How many rows there were.
@@ -119,6 +120,11 @@ struct Known {
 }
 
 impl Known {
+    /// The top and the height of each row known.
+    pub(crate) fn rows(&self) -> impl Iterator<Item = (f32, f32)> + '_ {
+        self.tops.iter().copied().zip(self.heights.iter().copied())
+    }
+
     /// Keep what still holds for `n` rows of `of`.
     fn renew(&mut self, of: (u64, f32), n: usize) {
         if self.of != of {
@@ -295,12 +301,30 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Rows<'_, Message>
     ) -> layout::Node {
         let width = limits.max().width;
         let s = tree.state.downcast_mut::<State>();
+        // At another width, the first row that starts in view stays where it was in it
+        // (`steady` scrolls there).
+        let (what, was) = s.known.of;
+        let held = (what == self.what && was != width && s.top > 0.0)
+            .then(|| s.known.tops.partition_point(|&y| y < s.top))
+            .and_then(|i| Some((i, s.known.tops.get(i)? - s.top)));
         s.known.renew((self.what, width), self.n);
         // Those made before may have been laid out for another width.
         for ((row, node), tree) in self.made.iter_mut().zip(&mut tree.children) {
             *node = row.as_widget_mut().layout(tree, renderer, &wide(width));
         }
         self.fill(tree, renderer, width);
+        if let Some((row, y)) = held.filter(|&(row, _)| row < self.n) {
+            // Every row above it is laid out to know where it is now.
+            loop {
+                let s = tree.state.downcast_mut::<State>();
+                let there = s.known.tops.get(row).copied();
+                s.top = there.map_or_else(|| s.known.next(self.spacing), |top| top - y);
+                self.fill(tree, renderer, width);
+                if there.is_some() {
+                    break;
+                }
+            }
+        }
         let s = tree.state.downcast_mut::<State>();
         self.room = s.known.room(self.spacing);
         // Shorter than where it was scrolled to: its end shows.
@@ -369,6 +393,8 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Rows<'_, Message>
     ) {
         let bounds = layout.bounds();
         operation.container(None, bounds);
+        let known = &mut tree.state.downcast_mut::<State>().known;
+        operation.custom(None, bounds, known);
         operation.traverse(&mut |operation| {
             for (row, tree, at) in self.placed(tree, bounds) {
                 row.as_widget_mut().operate(tree, at, renderer, operation);

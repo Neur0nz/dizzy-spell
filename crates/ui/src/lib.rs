@@ -56,6 +56,7 @@ mod smoothing;
 pub mod softkeys;
 mod space;
 mod startup;
+mod steady;
 mod styles;
 mod switch;
 pub mod system;
@@ -429,6 +430,9 @@ pub struct App {
     /// Set by a new query until its top hits come: they take the selection unless the person
     /// moved it first.
     top_fresh: bool,
+    /// The window's height as this query's first top hits came, which says how many show
+    /// (`top_hits`). None before that.
+    top_window: Option<f32>,
     /// Whether the selection was moved since the query last changed.
     moved: bool,
     /// What the history holds about the entry the actions menu is for, read as it opens.

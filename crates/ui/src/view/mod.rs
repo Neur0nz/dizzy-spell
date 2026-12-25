@@ -12,6 +12,8 @@ mod numbers;
 mod pane;
 mod preview;
 mod query;
+#[cfg(test)]
+mod resizing;
 mod results;
 mod rows;
 mod status;

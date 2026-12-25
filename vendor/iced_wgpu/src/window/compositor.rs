@@ -796,7 +796,7 @@ pub fn present(
 
 impl graphics::Compositor for Compositor {
     type Renderer = Renderer;
-    type Surface = wgpu::Surface<'static>;
+    type Surface = super::Surface;
 
     async fn with_backend(
         settings: graphics::Settings,
@@ -857,10 +857,11 @@ impl graphics::Compositor for Compositor {
         width: u32,
         height: u32,
     ) -> Self::Surface {
-        let mut surface = self
-            .instance
-            .create_surface(window)
-            .expect("Create surface");
+        let mut surface = super::Surface::new(
+            &self.instance,
+            self.adapter.get_info().backend,
+            window,
+        );
 
         if width > 0 && height > 0 {
             self.configure_surface(&mut surface, width, height);
@@ -911,9 +912,15 @@ impl graphics::Compositor for Compositor {
         on_pre_present: impl FnOnce(),
     ) -> Result<(), compositor::SurfaceError> {
         on_device(&self.lost, || {
+            surface.back(
+                &self.engine.device,
+                &self.engine.queue,
+                self.format,
+                background_color,
+            );
             present(
                 renderer,
-                surface,
+                &mut surface.raw,
                 viewport,
                 background_color,
                 on_pre_present,

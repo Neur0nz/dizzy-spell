@@ -247,6 +247,14 @@ It also allows `deprecated`: upstream calls `try_next`, which newer `futures` de
 - `src/window/compositor.rs`, `Rules::processor`: an adapter that draws with the processor
   (llvmpipe, WARP) is passed over for iced's software renderer, which is better at it
   (`crates/ui/src/launch.rs` has the numbers), but for WARP once a card was lost.
+- `src/window/surface.rs` (new): on Windows with Direct3D 12, a window's frames are the content of a
+  DirectComposition visual, over a sheet of the program's background colour. A swapchain made for
+  the window itself, wgpu's way, has its last frame stretched to the window's new size from each
+  step of a resize until the next frame, so that all in it jumped up or down and back; a visual
+  shows it as it is. The sheet is what shows in the strip that a larger size uncovers, which is
+  see-through without it.
+  Where the visuals cannot be made, and with `WGPU_DX12_PRESENTATION_SYSTEM=hwnd`, it is wgpu's
+  way.
 - `src/window/compositor.rs`, `create_renderer`: what the renderer before it had on the card is let
   go at once; wgpu would hold on to it until the next frame.
 

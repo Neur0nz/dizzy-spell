@@ -103,6 +103,7 @@ fn run_window() -> iced::Result {
     .title(Shell::title)
     .subscription(Shell::subscription)
     .theme(Shell::theme)
+    .style(Shell::style)
     .scale_factor(|_, _| system::ui_scale())
     .default_font(SANS)
     .executor::<executor::Executor>()
@@ -117,6 +118,10 @@ fn run_window() -> iced::Result {
 /// waiting, dragging and resizing the window lagged. Direct3D 12's flip-model swapchain is the one
 /// Windows' compositor handles natively. Mailbox shows the newest frame at the next refresh
 /// without blocking the app and without tearing, and Direct3D 12 always offers it.
+///
+/// A window being resized shows its last frame until there is one of its new size. iced_wgpu has
+/// it shown as it is, not stretched (`vendor/README.md`), and `Shell::style` says what shows in
+/// the strip a larger window uncovers.
 ///
 /// Where the card or its driver has no Direct3D 12 (wgpu also leaves out Intel's Haswell, whose
 /// support Intel removed), Windows still offers WARP, which runs it on the processor, as Linux

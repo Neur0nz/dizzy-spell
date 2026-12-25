@@ -77,6 +77,7 @@ pub(crate) fn preview_box<'a>(
         });
     // A step not near the end says nothing: the scrollable redraws itself as it moves.
     let scroll = crate::quiet::quiet(scroll, |m| !matches!(m, Message::Noop));
+    let scroll = crate::steady::steady(inner, scroll);
     let scroll = crate::touch::pan(crate::lines::release_ends(scroll, file));
     let framed = sunken(t, scroll);
     match &p.body {

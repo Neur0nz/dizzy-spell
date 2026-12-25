@@ -1513,6 +1513,16 @@ impl Shell {
         }
     }
 
+    /// What shows of a window where nothing is drawn: under its content, and on Windows in the
+    /// strip a larger size uncovers until the next frame. The content's own surface, so that the
+    /// strip cannot be told from it.
+    pub fn style(&self, theme: &Theme) -> iced::theme::Style {
+        iced::theme::Style {
+            background_color: crate::tokens::color(self.theming.tokens().surface),
+            ..iced::theme::Base::base(theme)
+        }
+    }
+
     /// The windows whose status panel is open: the full window's, the summon window's, or
     /// both. A panel whose menu closed is not refreshed again.
     fn status_panels(&self) -> Vec<window::Id> {

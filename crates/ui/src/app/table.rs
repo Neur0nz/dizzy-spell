@@ -136,6 +136,8 @@ impl App {
             self.list.set_row(table.row);
         }
         self.table = table;
+        // Other rows in the window as it is now.
+        self.top_window = self.top_window.map(|_| self.window_height);
         if system::touch() && self.touch_row() != self.list.touch_row {
             self.list.set_touch_row(self.touch_row());
         }
