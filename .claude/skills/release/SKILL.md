@@ -5,8 +5,8 @@ description: Prepare a dizzy-spell release, from the changelog section and versi
 
 # Release
 
-Merging into `main` and pushing the tag each need the maintainer's go-ahead: the tag builds and
-publishes the release (`.github/workflows/release.yml`).
+Merging into `main` needs the maintainer's go-ahead, and publishing is theirs to start: that run of
+`.github/workflows/release.yml` cannot be undone.
 
 `CHANGELOG.md` is the record of what changed. The workflow makes each GitHub release's notes from
 its version's section, through `scripts/release_notes.py notes vX.Y.Z`.
@@ -27,5 +27,11 @@ its version's section, through `scripts/release_notes.py notes vX.Y.Z`.
    ref=integration`). It builds everything, installs, uses and removes each installer on a clean
    Windows, Fedora and Ubuntu, starts the Android app on an emulator (look at the picture among its
    artifacts), and publishes nothing.
-6. **Merge into `main` and push the tag `vX.Y.Z`** on that commit. The workflow publishes only if the
-   trials pass, then builds the website again. Open the site's download links afterwards.
+6. **Merge into `main`, then the maintainer publishes:** Actions > release-build > Run workflow, on
+   `main`, with "Publish this version" ticked (or a tag `vX.Y.Z` pushed on that commit). A Claude Code
+   session on the web may neither push a tag nor make a release, and must not start that run instead.
+   The workflow publishes only if the trials pass, makes the tag, then builds the website again. Open
+   the site's download links afterwards.
+
+   Never make the release on GitHub's own page. Releases here are immutable: once published they take
+   no files, and the version number is used up even if the release is deleted. 0.5.0 was lost that way.
