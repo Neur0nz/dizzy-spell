@@ -13,6 +13,10 @@ use engine::FileType;
 use crate::data::shown;
 use crate::{counted, group, store};
 
+mod scans;
+
+pub use scans::{Language, Model, Scans, LANGUAGES};
+
 /// Kinds of files to choose by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
@@ -114,6 +118,8 @@ fn listed(words: &[String]) -> String {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Chosen {
     pub folders: Vec<Folder>,
+    /// Whether their scanned pages are read.
+    pub scans: Scans,
 }
 
 impl Chosen {
@@ -140,7 +146,7 @@ impl Chosen {
     }
 
     /// A folder a line, its fields split by tabs: on or off, the path, the types, and each
-    /// folder left out.
+    /// folder left out. Then a line for `scans`.
     pub fn to_text(&self) -> String {
         let mut text = String::new();
         for f in self.folders.iter().filter(|f| store::storable(&f.path)) {
@@ -155,6 +161,7 @@ impl Chosen {
             }
             text.push('\n');
         }
+        text.extend(self.scans.to_line());
         text
     }
 
@@ -177,6 +184,7 @@ impl Chosen {
         };
         Chosen {
             folders: text.lines().filter_map(folder).collect(),
+            scans: text.lines().find_map(Scans::from_line).unwrap_or_default(),
         }
     }
 }
@@ -196,6 +204,9 @@ pub struct Found {
     /// Those of `ready` that cannot be read, and the first of them.
     pub unread: u64,
     pub unread_first: Vec<PathBuf>,
+    /// Documents with scanned pages, and those of them whose pages were read too.
+    pub scans: u64,
+    pub scanned: u64,
     /// Those on a network share in a folder that is not: reading a share is asked about, and
     /// that was not.
     pub on_shares: u64,
@@ -217,6 +228,8 @@ pub struct Report {
     /// What the words take on disk.
     pub bytes: u64,
     pub doing: Doing,
+    /// The models of the languages chosen for scanned pages, while those are read.
+    pub models: Vec<(&'static Language, Model)>,
     /// Why nothing can be kept.
     pub problem: Option<String>,
 }
@@ -231,6 +244,8 @@ pub enum Doing {
     Counting,
     /// With this long to go, once that can be told.
     Reading(Option<Duration>),
+    /// The same, of scanned pages: all else is read.
+    Scanning(Option<Duration>),
     /// Battery saver is on.
     Paused,
 }
@@ -238,6 +253,49 @@ pub enum Doing {
 impl Report {
     pub fn of(&self, path: &Path) -> Option<&Found> {
         self.folders.iter().find(|f| f.path == path)
+    }
+
+    /// How many documents with scanned pages the folders of `chosen` that are on have, and how
+    /// many of them were read.
+    pub fn scans(&self, chosen: &Chosen) -> (u64, u64) {
+        let on = chosen.folders.iter().filter(|f| f.on);
+        let found = on.filter_map(|f| self.of(&f.path));
+        found.fold((0, 0), |(all, read), f| (all + f.scans, read + f.scanned))
+    }
+}
+
+/// What the switch for scanned pages says beneath it: nothing where there are none to speak of.
+pub fn scan_words(chosen: &Chosen, report: &Report) -> (String, Tone) {
+    let (all, read) = report.scans(chosen);
+    let documents = counted(all, "scanned document");
+    let plain = |words: String| (words, Tone::Plain);
+    if !chosen.scans.on {
+        let there = if all == 1 { "is" } else { "are" };
+        return plain(match all {
+            0 => String::new(),
+            _ => format!("{documents} {there} in the folders above."),
+        });
+    }
+    if chosen.scans.languages.is_empty() {
+        return plain("Choose the languages that they are written in.".into());
+    }
+    let model = |is: fn(&Model) -> bool| report.models.iter().any(|(_, m)| is(m));
+    if model(|m| matches!(m, Model::Coming(_))) {
+        return ("Downloading what it takes to read them.".into(), Tone::Busy);
+    }
+    if !model(|m| *m == Model::Here) || all == 0 {
+        return plain(String::new());
+    }
+    let of = format!("{} of {documents} read", group(read));
+    match &report.doing {
+        _ if read >= all => plain(format!("{documents} read.")),
+        Doing::Scanning(left) => {
+            let left = left.map_or_else(String::new, |l| format!(", {}", left_words(l)));
+            (format!("Reading, {of}{left}."), Tone::Busy)
+        }
+        Doing::Paused => plain(format!("{of}. Paused while battery saver is on.")),
+        Doing::Nothing => plain(format!("{of}. The rest is tried again.")),
+        _ => plain(format!("{of}. The rest is read after the other files.")),
     }
 }
 
@@ -319,7 +377,7 @@ pub fn state_words(folder: &Folder, report: &Report) -> (String, Tone) {
             let left = left.map_or_else(String::new, |l| format!(", {}", left_words(l)));
             (format!("Reading, {of} read{left}."), Tone::Busy)
         }
-        Doing::Nothing => (
+        Doing::Nothing | Doing::Scanning(_) => (
             format!("{of} ready. The rest just changed or could not be read, and is tried again."),
             Tone::Plain,
         ),
@@ -404,6 +462,8 @@ pub struct Page {
     pub naming: Option<PathBuf>,
     /// The type being typed.
     pub type_field: String,
+    /// Every language is shown, not only those chosen.
+    pub languages: bool,
     pub problem: Option<String>,
 }
 
@@ -431,6 +491,13 @@ pub enum Edit {
     Remove(PathBuf),
     /// List a folder's files that cannot be read, or hide them.
     Name(PathBuf),
+    /// Read scanned pages, or not. The first time in these languages, which the window fills in.
+    Scans(bool, Vec<&'static Language>),
+    Language(&'static Language, bool),
+    /// Show every language, or only those chosen.
+    Languages(bool),
+    /// Fetch the models that could not be fetched.
+    Fetch,
     /// Forget every file's words, and turn the folders off.
     Clear,
 }
@@ -523,6 +590,16 @@ impl Page {
             Edit::Name(path) => {
                 self.naming = (self.naming.as_ref() != Some(&path)).then_some(path);
             }
+            Edit::Scans(on, first) => {
+                let scans = &mut self.chosen.scans;
+                if on && scans.languages.is_empty() {
+                    scans.languages = first;
+                }
+                scans.on = on;
+            }
+            Edit::Language(language, on) => self.chosen.scans.turn(language, on),
+            Edit::Languages(all) => self.languages = all,
+            Edit::Fetch => {}
             Edit::Clear => self.chosen.folders.iter_mut().for_each(|f| f.on = false),
         }
         self.chosen != before
@@ -614,6 +691,7 @@ mod tests {
         outer.except = vec!["/p/old".into()];
         let chosen = Chosen {
             folders: vec![folder("/p/old/kept"), outer, folder("/p/off")],
+            ..Chosen::default()
         };
         let of = |p: &str| {
             chosen
@@ -639,6 +717,10 @@ mod tests {
         two.groups.clear();
         let chosen = Chosen {
             folders: vec![one, two],
+            scans: Scans {
+                on: true,
+                languages: Scans::start_with(&[]),
+            },
         };
         assert_eq!(Chosen::from_text(&chosen.to_text()), chosen);
         assert_eq!(Chosen::from_text("not\na list\n"), Chosen::default());
@@ -706,6 +788,7 @@ mod tests {
     fn after_a_slow_search_its_folder_is_offered() {
         let mut chosen = Chosen {
             folders: vec![folder("/work/kept")],
+            ..Chosen::default()
         };
         let slow = |chosen: &Chosen, folder: &str| {
             let took = Duration::from_millis(12_900);
@@ -773,6 +856,41 @@ mod tests {
         assert!(p.problem.as_ref().unwrap().contains("cannot be kept"));
         assert!(p.update(Edit::RemoveExcept(docs, inner), &readable));
         assert!(of(&p).except.is_empty() && p.problem.is_none());
+    }
+
+    #[test]
+    fn the_switch_for_scanned_pages_says_what_they_are_at() {
+        let mut p = page();
+        let nas = PathBuf::from("/nas");
+        p.update(Edit::Turn(nas.clone(), true), &|_| true);
+        p.update(Edit::Answer(nas, true), &|_| true);
+        let say = |p: &Page| scan_words(&p.chosen, &p.report).0;
+        assert_eq!(say(&p), "");
+        p.report.folders[0].scans = 340;
+        assert_eq!(say(&p), "340 scanned documents are in the folders above.");
+        let first = Scans::start_with(&[]);
+        assert!(p.update(Edit::Scans(true, first.clone()), &|_| true));
+        p.report.models = vec![(first[0], Model::Coming(7))];
+        assert!(say(&p).starts_with("Downloading"));
+        p.report.models[0].1 = Model::Failed("no network".into());
+        assert_eq!(say(&p), "", "the language says it");
+        p.report.models[0].1 = Model::Here;
+        p.report.doing = Doing::Scanning(Some(Duration::from_secs(600)));
+        p.report.folders[0].scanned = 12;
+        assert_eq!(
+            say(&p),
+            "Reading, 12 of 340 scanned documents read, about 10 minutes left."
+        );
+        p.report.folders[0].scanned = 340;
+        assert_eq!(say(&p), "340 scanned documents read.");
+        // Turned on again, it has the languages it had.
+        assert!(p.update(Edit::Language(first[0], false), &|_| true));
+        assert!(say(&p).starts_with("Choose the languages"));
+        let french = LANGUAGES.iter().find(|l| l.code == "fr").unwrap();
+        p.update(Edit::Language(french, true), &|_| true);
+        p.update(Edit::Scans(false, Vec::new()), &|_| true);
+        p.update(Edit::Scans(true, first), &|_| true);
+        assert_eq!(p.chosen.scans.languages, [french]);
     }
 
     #[test]

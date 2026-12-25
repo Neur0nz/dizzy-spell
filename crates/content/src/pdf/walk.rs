@@ -28,8 +28,16 @@ const DEEPEST_FORM: u32 = 50;
 /// How many states a page may save: hayro's limit. Past it they are counted, not kept.
 const MOST_STATES: usize = 1 << 16;
 
-/// Hands every page's text to `lines`, until it has enough.
-pub(super) fn pages(pdf: &Pdf, lines: &mut Lines<'_>) {
+/// A page with fewer letters than this may be a scan: scanners and their apps put a page number or
+/// their own name on it.
+const SCAN_LETTERS: usize = 100;
+
+/// Hands every page's text to `lines`, until it has enough. `scan` reads those that are pictures.
+pub(super) fn pages(
+    pdf: &Pdf,
+    scan: &mut dyn FnMut(usize) -> Option<String>,
+    lines: &mut Lines<'_>,
+) {
     let mut walk = Walk {
         fonts: Fonts::new(),
         layers: Layers::read(pdf.xref()),
@@ -37,14 +45,23 @@ pub(super) fn pages(pdf: &Pdf, lines: &mut Lines<'_>) {
         uncounted: 0,
         depth: 0,
         open: None,
+        pictures: 0.0,
         lines,
     };
-    for page in pdf.pages().iter() {
+    for (i, page) in pdf.pages().iter().enumerate() {
         if walk.lines.full() {
             break;
         }
+        let before = walk.lines.out.text.len();
         walk.page(page);
         walk.lines.page_end();
+        let (w, h) = page.render_dimensions();
+        if walk.pictures * 2.0 >= f64::from(w) * f64::from(h) {
+            let text = walk.lines.out.text[before..].chars();
+            if text.filter(|c| c.is_alphanumeric()).count() < SCAN_LETTERS {
+                walk.lines.scanned(scan(i));
+            }
+        }
     }
 }
 
@@ -58,6 +75,8 @@ struct Walk<'a, 'l, 'o> {
     depth: u32,
     /// The last glyph, when only its shape says where it ends.
     open: Option<Open<'a>>,
+    /// How much of the page its images take, those in strips or on top of each other together.
+    pictures: f64,
     lines: &'l mut Lines<'o>,
 }
 
@@ -189,6 +208,7 @@ impl<'a> Walk<'a, '_, '_> {
         self.uncounted = 0;
         self.layers.hidden_by.clear();
         self.open = None;
+        self.pictures = 0.0;
         let resources = page.resources();
         stream::with_buffer(|buffer| {
             if let Some(content) = page_content(page, buffer) {
@@ -360,8 +380,14 @@ impl<'a> Walk<'a, '_, '_> {
                     let Some(stream) = resources.get_x_object(&name) else {
                         continue;
                     };
-                    if stream.dict().get::<Name<'_>>(SUBTYPE).as_deref() == Some(FORM) {
-                        self.form(&stream, resources);
+                    match stream.dict().get::<Name<'_>>(SUBTYPE).as_deref() {
+                        Some(FORM) => self.form(&stream, resources),
+                        // It is drawn on the unit square.
+                        Some(IMAGE) if self.layers.visible() => {
+                            let m = self.state().page;
+                            self.pictures += (m[0] * m[3] - m[1] * m[2]).abs();
+                        }
+                        _ => {}
                     }
                 }
                 Op::BeginMarked => self.layers.begin(true),

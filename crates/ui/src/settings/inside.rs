@@ -4,7 +4,7 @@
 use iced::widget::{column, row};
 
 use super::*;
-use crate::inside::{state_words, Edit, Folder, Group, Page, Tone};
+use crate::inside::{scan_words, state_words, Edit, Folder, Group, Model, Page, Tone, LANGUAGES};
 
 fn say(e: Edit) -> Message {
     Message::Settings(Msg::Inside(e))
@@ -34,6 +34,10 @@ pub(super) fn section_of(app: &App) -> El<'_> {
     adds = adds.extend(problems.map(|p| note_text(p, t.danger)));
     rows.push(container(adds).padding([tk::SPACE_MD, 0.0]).into());
     let mut c = column![boxed(t, head, rows)];
+    if page.chosen.any_on() {
+        c = c.push(Space::new().height(tk::SPACE_MD));
+        c = c.push(card(t, vec![scans(app, page)]));
+    }
     if page.report.bytes > 0 {
         c = c.push(Space::new().height(tk::SPACE_MD));
         c = c.push(card(t, vec![kept(app, page.report.bytes)]));
@@ -181,8 +185,66 @@ fn except<'a>(app: &App, f: &Folder) -> El<'a> {
     choices(app, "Except", left_out.collect(), row![more].into())
 }
 
+/// The switch for scanned pages, and once it is on the languages they are read in.
+fn scans<'a>(app: &'a App, page: &'a Page) -> El<'a> {
+    let t = app.tokens;
+    let chosen = &page.chosen.scans;
+    let (words, _) = scan_words(&page.chosen, &page.report);
+    let switch = switch_row(
+        t,
+        "Read scanned pages",
+        "Finds PDFs that are only pictures of pages by the words on them (OCR). They are read on \
+         this device, in the background, in about a second a page.",
+        words,
+        chosen.on,
+        |on| say(Edit::Scans(on, Vec::new())),
+    );
+    if !chosen.on {
+        return switch;
+    }
+    let shown = LANGUAGES
+        .iter()
+        .filter(|l| page.languages || chosen.languages.contains(l));
+    let chips = shown.map(|l| {
+        let on = chosen.languages.contains(&l);
+        toggle(t, l.name, on, say(Edit::Language(l, !on)))
+    });
+    let all = if page.languages {
+        "Show fewer"
+    } else {
+        "More languages"
+    };
+    let mut more = column![link(t, all.into(), Edit::Languages(!page.languages))];
+    let mut failed = false;
+    for (l, m) in &page.report.models {
+        let words = match m {
+            Model::Here => continue,
+            Model::Coming(got) => {
+                let (got, all) = (data::size(*got), data::size(l.bytes));
+                note_text_owned(format!("{}: {got} of {all} downloaded", l.name), t.busy)
+            }
+            Model::Failed(why) => {
+                failed = true;
+                note_text_owned(format!("{}: {why}.", l.name), t.danger)
+            }
+        };
+        more = more.push(words);
+    }
+    if failed {
+        more = more.push(link(t, "Try again".into(), Edit::Fetch));
+    }
+    if chosen.languages.iter().any(|l| l.model == "heb_rivok") {
+        let credit = "Hebrew is read with heb_rivok by Rivok Labs (CC BY-SA 4.0).";
+        more = more.push(note_text(credit, t.ink_faint));
+    }
+    let more = more.spacing(tk::SPACE_XS);
+    let languages = choices(app, "Languages", chips.collect(), more.into());
+    let languages = container(languages).padding(Padding::ZERO.bottom(tk::SPACE_MD));
+    column![switch, languages].into()
+}
+
 /// How wide the names of `choices` are, so that the chips line up.
-const NAME_W: f32 = 56.0;
+const NAME_W: f32 = 72.0;
 
 fn choices_room(app: &App) -> f32 {
     card_room(app)

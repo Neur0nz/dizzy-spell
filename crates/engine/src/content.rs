@@ -129,6 +129,9 @@ pub trait TextSource: Send + Sync {
     }
 }
 
+/// The hit line of a file found by its scanned pages.
+pub const SCANNED: &str = "On a scanned page";
+
 /// What is known of one search's words without reading files.
 pub trait Recall: Send + Sync {
     /// What is known of the file with this id (`TextSource::recall_id`).
@@ -143,6 +146,9 @@ pub enum Recalled {
     Lacks,
     /// Its text holds every word, with accents ignored.
     Holds,
+    /// Its pages that are pictures hold every word, which reading its text does not show: it is
+    /// found, though the words may not be the phrase they are in the search.
+    Scanned,
     /// Its text cannot be read.
     Unread,
 }
@@ -345,8 +351,10 @@ struct Candidate {
     kind: FileType,
     /// Whether it is on a network share.
     share: bool,
-    /// Its text is known to match: it is not read for the search.
+    /// It is known to match: it is not read for the search.
     holds: bool,
+    /// By its scanned pages ([`Recalled::Scanned`]).
+    scanned: bool,
 }
 
 /// What became of a candidate.
@@ -716,7 +724,8 @@ impl Run<'_> {
                         hit: i as u32,
                         kind: FileType::of(false, r.ext.as_bytes()),
                         share: self.source.on_share(&r.path),
-                        holds: told == Recalled::Holds,
+                        holds: matches!(told, Recalled::Holds | Recalled::Scanned),
+                        scanned: told == Recalled::Scanned,
                     };
                     (c, r.size, told)
                 })
@@ -753,7 +762,7 @@ impl Run<'_> {
                     p.found += 1;
                     let i = g.candidates.len();
                     g.candidates.push(c);
-                    g.decide(i, Decided::Found(None));
+                    g.decide(i, Decided::Found(c.scanned.then(|| SCANNED.into())));
                 }
             }
             if g.cost.over(&self.guard) && !g.go {
@@ -997,6 +1006,9 @@ mod tests {
         recall_mod: u64,
         /// The index tells only what files lack, as for a phrase.
         recall_lacks: bool,
+        /// Of the files the index says hold the word, those whose path hashes to 0 mod this have
+        /// it on scanned pages, and it is not in their text (0: none).
+        scan_mod: u64,
         /// The folders the index is of.
         recalls: Vec<PathBuf>,
     }
@@ -1018,6 +1030,7 @@ mod tests {
                 share_parallel: 2,
                 recall_mod: 0,
                 recall_lacks: false,
+                scan_mod: 0,
                 recalls: Vec::new(),
             }
         }
@@ -1040,6 +1053,11 @@ mod tests {
             }
         }
 
+        /// One in `n` of the files that hold the word has it on scanned pages.
+        pub(super) fn scanning(self, scan_mod: u64) -> Fake {
+            Fake { scan_mod, ..self }
+        }
+
         /// How many files were read.
         pub(super) fn read(&self) -> usize {
             self.reads.load(AtomicOrdering::Relaxed)
@@ -1059,6 +1077,8 @@ mod tests {
                 Recalled::Lacks
             } else if self.recall_lacks {
                 Recalled::Unknown
+            } else if self.scan_mod != 0 && id.is_multiple_of(self.scan_mod) {
+                Recalled::Scanned
             } else {
                 Recalled::Holds
             }
@@ -1163,6 +1183,7 @@ mod tests {
                 refuse_mod: self.refuse_mod,
                 recall_mod: self.recall_mod,
                 recall_lacks: self.recall_lacks,
+                scan_mod: self.scan_mod,
                 ..Fake::new()
             };
             Some(Box::new(files))
@@ -1346,6 +1367,26 @@ mod tests {
             .unwrap();
         assert_eq!(all_rows(&h), want);
         assert_eq!(f.reads.load(AtomicOrdering::Relaxed), want.len());
+    }
+
+    /// Its text would not show the word, so it is not read: not for its line, and not where
+    /// accents count.
+    #[test]
+    fn a_file_with_the_words_on_a_scanned_page_is_found_unread() {
+        for q in ["content:needle", "accents: content:needle"] {
+            let f = Arc::new(Fake {
+                recall_mod: u64::MAX,
+                scan_mod: 1,
+                ..Fake::new()
+            });
+            let e = engine_with(f.clone(), Guard::default());
+            let want = expected(&e, "", Sort::default(), &f);
+            let h = e.search(q, Sort::default()).unwrap();
+            assert_eq!(all_rows(&h), want);
+            let lines = h.read_hit_lines(0, 3, &|| false);
+            assert_eq!(lines, vec![Some(SCANNED.to_string()); 3]);
+            assert_eq!(f.read(), 0);
+        }
     }
 
     #[test]

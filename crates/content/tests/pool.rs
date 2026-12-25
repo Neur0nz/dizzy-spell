@@ -51,6 +51,7 @@ fn text(s: &str) -> Outcome {
     Ok(Text {
         text: s.into(),
         cut: false,
+        scans: false,
     })
 }
 

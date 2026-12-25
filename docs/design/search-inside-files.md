@@ -202,6 +202,35 @@ read (`inside::Slow`), or, where that is the home folder or a drive, to choose f
 holds until the app closes. A folder's right-click menu turns it on and off. A folder that was not
 in the list yet is kept with every type.
 
+### Scanned pages
+
+Tesseract 5 (`crates/ocr`, sources in `vendor/`) reads PDF pages that are pictures, when Settings
+turns it on. It is the one open engine that reads Hebrew, runs on a processor in about a
+second a page, and builds into the program: it adds no file to install.
+
+- **Which pages.** Pictures cover at least half the page, and it holds fewer than 100 letters
+  (`pdf::walk`). A scanner that wrote its own text layer is left as it is. The index marks a
+  document that has such pages as it reads its text, so turning this on needs no second pass over
+  the others.
+- **Where the words go.** The words of the whole document, pages and text together, are kept under a
+  second id (`Id::scanned`), made of the file's and of what read it (engine, languages, model
+  files). Other languages are therefore read afresh, and until then the text's words still count.
+  A document that only its scanned pages match is listed without being opened (`Told::Scanned`), with
+  "On a scanned page" for its line: the text of the pages is not kept.
+- **Helpers of their own** (`--scan-worker`), one at a time, in the background class, with eight times
+  the usual time. They draw a page at 300 dpi in shades of grey, at most 300 pages a file. A file
+  that ends one is not read again until it changes (`scan-skips`).
+- **When.** After every other file, newest first, a minute at a time between looks for changed files;
+  not on battery saver, nor while a search inside files runs. After five failures in a row the rest wait.
+- **Models** (`inside::models`) are downloaded with the system's `curl` to `ocr-models`, beside the index
+  of words, and checked against the SHA-256 in `appcore::inside::LANGUAGES`. A file put there by hand under
+  the same name, such as `eng.traineddata`, is used as it is. They are Tesseract's "fast" ones: the
+  "best" get 1 to 2% more of the words, in more than twice the time. Hebrew's is `heb_rivok`, which read 97.6% of
+  the words of made-up pages where Tesseract's own read 90.2%, and reads English beside it. Its
+  versions 2.0 and 2.1 may not be used commercially; 2.2 is CC BY-SA 4.0, which asks for the credit in Settings.
+- **Left out.** Chinese, Japanese and Thai, whose words the index does not keep (no spaces between
+  them); photos and pictures; pages lying on their side; Android.
+
 What a whole search costs, and how to measure it: [`docs/perf/content.md`](../perf/content.md).
 
 ## Files on network shares
