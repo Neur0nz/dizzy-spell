@@ -112,7 +112,10 @@ pub fn throw(path: &Path) -> Result<(), Stays> {
         e => Stays::Trouble(e.to_string()),
     });
     #[cfg(not(target_os = "linux"))]
-    Err(Stays::Trouble("there is no bin on this system".into()))
+    Err(Stays::Trouble(format!(
+        "{} is on a system with no bin",
+        path.display()
+    )))
 }
 
 pub fn move_all(paths: &[PathBuf]) -> Result<(), String> {

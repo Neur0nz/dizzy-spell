@@ -525,7 +525,12 @@ mod tests {
     fn the_real_bin_lists_and_restores_what_is_thrown() {
         let d = testkit::TempDir::new();
         let d = super::super::real(&d).unwrap();
-        for (name, files) in [("one.txt", 0), ("few", 20), ("many.d", 3000)] {
+        for (name, files) in [
+            ("one.txt", 0),
+            ("two.txt", 0),
+            ("few", 20),
+            ("many.d", 3000),
+        ] {
             let path = d.join(name);
             if files == 0 {
                 std::fs::write(&path, b"12345").unwrap();
@@ -576,7 +581,10 @@ mod tests {
             std::fs::write(path.join(format!("{i}")), b"1").unwrap();
         }
         let _open = std::fs::File::open(path.join("7")).unwrap();
-        println!("{:?}", throw(&path));
+        let Err(Stays::Trouble(why)) = throw(&path) else {
+            panic!("it is still open");
+        };
+        assert!(why.contains("a program has it open"), "{why}");
         assert_eq!(std::fs::read_dir(&path).map(|d| d.count()).ok(), Some(600));
         let all = trash::os_limited::list().unwrap();
         assert!(all.iter().all(|i| i.original_path() != path));

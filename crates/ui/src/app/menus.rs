@@ -1842,6 +1842,7 @@ mod tests {
         // What the index lacks is behind one line, as with a mouse.
         app.set_kept(engine::AttrSet::EMPTY);
         let _ = app.update(Message::OpenMenu(MenuKind::Columns));
+        let owner = usize::from(engine::Attributes::OWNER_INDEXED);
         assert_eq!(
             listed(&app)[..6],
             [
@@ -1850,7 +1851,7 @@ mod tests {
                 "[x] Modified",
                 "[ ] Type",
                 "[ ] Extension",
-                "4 more need indexing"
+                &format!("{} more need indexing", 3 + owner)
             ]
         );
     }
@@ -2181,7 +2182,7 @@ mod tests {
             ("/r/exe", false),
         ] {
             app.list.put(0, vec![Item::new(row(path), &[])], 1);
-            let _ = app.update(Message::OpenMenu(MenuKind::Actions));
+            let _ = app.update(Message::OpenMenu(MenuKind::Item));
             let entries = app.shown_entries();
             let offered = entries.iter().any(|e| e.name == "Run as administrator");
             assert_eq!(offered, runs && cfg!(windows), "{path}");

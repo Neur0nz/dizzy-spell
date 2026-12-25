@@ -8,7 +8,9 @@ use std::process::Command;
 
 use crate::win::CANCELLED;
 use oskit::wide;
-use windows_sys::Win32::Foundation::ERROR_CANCELLED;
+use windows_sys::Win32::Foundation::{
+    ERROR_ACCESS_DENIED, ERROR_CANCELLED, ERROR_SHARING_VIOLATION,
+};
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 use windows_sys::Win32::UI::Shell::{
     SHFileOperationW, SHObjectProperties, SHOpenWithDialog, ShellExecuteExW, FOF_ALLOWUNDO,
@@ -164,7 +166,11 @@ pub fn trash(path: &Path) -> Result<(), String> {
     };
     // SAFETY: `from` is a double-NUL-ended list of paths and outlives the call.
     let r = unsafe { SHFileOperationW(&mut op) };
-    if r != 0 {
+    /// `DE_ACCESSDENIEDSRC`, for a folder in which something is open too.
+    const DENIED: i32 = 0x78;
+    if r == DENIED || r == ERROR_ACCESS_DENIED as i32 || r == ERROR_SHARING_VIOLATION as i32 {
+        Err("a program has it open, or something in it, or you may not delete it".into())
+    } else if r != 0 {
         Err(format!(
             "Windows could not move it to the Recycle Bin (error {r:#x})"
         ))
