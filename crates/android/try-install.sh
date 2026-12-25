@@ -9,7 +9,8 @@ shot=$2
 app=io.github.neur0nz.dizzyspell
 
 adb install "$apk"
-adb shell appops set "$app" MANAGE_EXTERNAL_STORAGE allow
+adb shell appops set --uid "$app" MANAGE_EXTERNAL_STORAGE allow
+adb shell appops get "$app" MANAGE_EXTERNAL_STORAGE
 adb shell "mkdir -p /sdcard/Documents; echo > '/sdcard/Documents/quarterly otter report.txt'"
 adb logcat -c
 adb shell am start -W -n "$app/.MainActivity"

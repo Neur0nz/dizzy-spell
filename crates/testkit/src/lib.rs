@@ -27,10 +27,16 @@ use std::path::{Path, PathBuf};
 /// The proptest configuration for a law whose stated case count is `cases`.
 ///
 /// `PROPTEST_SCALE` multiplies it (a decimal; `0.1` for the fast tier, `20` for a soak). The
-/// result is at least one case. Everything else, including the saved regression seeds, is
-/// proptest's default.
+/// result is at least one case. A law may set aside as many cases (`prop_assume!`) as it runs:
+/// proptest's own limit is a fixed 1024, which a soak passes. Everything else, including the saved
+/// regression seeds, is proptest's default.
 pub fn config(cases: u32) -> Config {
-    Config::with_cases(scaled(cases as usize) as u32)
+    let cases = scaled(cases as usize) as u32;
+    let standard = Config::with_cases(cases);
+    Config {
+        max_global_rejects: standard.max_global_rejects.max(cases),
+        ..standard
+    }
 }
 
 /// `n` multiplied by `PROPTEST_SCALE`, at least one. For tests that run a fixed number of
