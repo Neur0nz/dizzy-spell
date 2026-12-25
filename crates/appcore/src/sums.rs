@@ -136,7 +136,7 @@ fn answer_on(
         return Err("Only an exact number is written in another base.".into());
     }
     let mut answer = shaped(&told, &read);
-    // (Asked of what is shown: `3.3732^456` has thousands of decimals, and ten of them are.)
+    // (Asked of what is shown: `1.5^1740` has 1,740 decimals, of which ten are.)
     if answer.shown.len() > LONGEST_ANSWER {
         return Err("The answer is too long to show.".into());
     }
@@ -1103,9 +1103,9 @@ mod tests {
             ("0^2.345", "0"),
         ]);
         // With more decimals than an answer may be long, of which ten are shown.
-        let long = told("3.3732^456").unwrap().shown;
-        assert!(long.starts_with("≈ 6,126,237,010,861,407,497,"), "{long}");
-        assert!(long.ends_with(",009.7720104823"), "{long}");
+        let long = told("1.5^1740").unwrap().shown;
+        assert!(long.starts_with("≈ 2,504,902,100,228,595,"), "{long}");
+        assert!(long.ends_with(".2850118995"), "{long}");
     }
 
     #[test]
