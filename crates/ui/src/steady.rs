@@ -209,12 +209,12 @@ impl Operation for Places {
     }
 
     fn custom(&mut self, _: Option<&Id>, bounds: Rectangle, state: &mut dyn Any) {
-        let Some(known) = state.downcast_ref::<tall::Known>() else {
+        let Some(known) = tall::rows_known(state) else {
             return;
         };
         if let (Some(seen), true) = (self.seen, self.rows.is_empty()) {
             let from = bounds.y - seen.from;
-            self.rows = known.rows().map(|(top, h)| (from + top, h)).collect();
+            self.rows = known.map(|(top, h)| (from + top, h)).collect();
         }
     }
 }

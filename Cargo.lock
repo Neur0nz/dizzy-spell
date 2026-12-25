@@ -1676,6 +1676,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "dizzy-ocr"
+version = "0.5.1"
+dependencies = [
+ "cc",
+ "dizzy-content",
+ "dizzy-preview",
+ "testkit",
+]
+
+[[package]]
 name = "dizzy-preview"
 version = "0.5.1"
 dependencies = [
@@ -1703,6 +1713,7 @@ dependencies = [
  "clipboard-win",
  "dizzy-appcore",
  "dizzy-content",
+ "dizzy-ocr",
  "dizzy-preview",
  "engine",
  "filetext",
@@ -1726,6 +1737,7 @@ dependencies = [
  "resvg",
  "rfd",
  "serde_json",
+ "sha2 0.10.9",
  "syntect",
  "testkit",
  "tokio",

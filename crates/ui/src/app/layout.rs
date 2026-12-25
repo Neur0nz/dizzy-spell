@@ -76,7 +76,7 @@ impl App {
             return None;
         }
         let sliding = self.motion.pane.moving(self.now);
-        let on = (self.preview_on() || sliding) && (self.selected_item().is_some() || !self.home());
+        let on = (self.preview_on() || sliding) && (self.pane_item().is_some() || !self.home());
         on.then(|| match sliding {
             true => (self.pane_width() * self.motion.pane.at(self.now)).round(),
             false => self.pane_width(),
@@ -85,7 +85,7 @@ impl App {
 
     /// Whether the pane lies over the list, or is a page in its place.
     pub fn pane_over(&self) -> bool {
-        self.narrow() && self.preview_on() && self.selected_item().is_some()
+        self.narrow() && self.preview_on() && self.pane_item().is_some()
     }
 
     /// Whether the bottom bar has the actions of the entry the preview shows: on a phone, whose
@@ -276,6 +276,9 @@ impl App {
         // Wide enough now for a pane that was not shown.
         if self.shown.is_none() {
             return self.load_preview();
+        }
+        if !self.pane_held() {
+            self.stand();
         }
         self.sharpen_preview()
     }

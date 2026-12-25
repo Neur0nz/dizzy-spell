@@ -45,15 +45,24 @@ pub fn rows<'a, Message: 'a>(
     height: impl Fn(usize) -> f32 + 'a,
     make: impl Fn(usize) -> Element<'a, Message> + 'a,
 ) -> Element<'a, Message> {
+    Element::new(Rows::with_heights(what, n, spacing, height, make))
+}
+
+/// [`rows`] that say which they are, the first and the last made: `on_made` is asked for what to
+/// publish as other ones are, or as `have`, what those not in view are waiting for, changes.
+pub fn rows_loaded<'a, Message: 'a>(
+    what: u64,
+    n: usize,
+    spacing: f32,
+    height: impl Fn(usize) -> f32 + 'a,
+    make: impl Fn(usize) -> Element<'a, Message> + 'a,
+    have: u64,
+    on_made: impl Fn(usize, usize) -> Option<Message> + 'a,
+) -> Element<'a, Message> {
+    let rows = Rows::with_heights(what, n, spacing, height, make);
     Element::new(Rows {
-        viewed: fileicons::viewed(),
-        what,
-        n,
-        spacing,
-        height: Some(Box::new(height)),
-        make: Box::new(make),
-        made: Vec::new(),
-        room: 0.0,
+        on_made: Some((have, Box::new(on_made))),
+        ..rows
     })
 }
 
@@ -72,6 +81,7 @@ pub fn blocks<'a, Message: 'a>(
         make: Box::new(make),
         made: Vec::new(),
         room: 0.0,
+        on_made: None,
     })
 }
 
@@ -88,7 +98,10 @@ struct Rows<'a, Message> {
     made: Vec<(Element<'a, Message>, layout::Node)>,
     /// How high it was last laid out.
     room: f32,
+    on_made: Option<(u64, OnMade<'a, Message>)>,
 }
+
+type OnMade<'a, Message> = Box<dyn Fn(usize, usize) -> Option<Message> + 'a>;
 
 struct State {
     /// The first row made, whose widget state is the tree's first child.
@@ -97,6 +110,47 @@ struct State {
     top: f32,
     height: f32,
     known: Known,
+    /// A row whose place is asked for (`Reach`).
+    reach: Option<usize>,
+    /// What `on_made` was last asked with.
+    told: Option<(usize, usize, u64)>,
+}
+
+/// Asks, as a widget operation's `custom`, where a row is, in view or not: the rows above it are
+/// laid out for that where their heights are not known.
+#[derive(Default)]
+pub struct Reach {
+    row: Option<usize>,
+    found: Option<(Rectangle, f32, f32)>,
+}
+
+impl Reach {
+    pub fn to(row: Option<usize>) -> Reach {
+        Reach { row, found: None }
+    }
+
+    /// The bounds of all the rows, and in them the row's top and its height.
+    pub fn found(&self) -> Option<(Rectangle, f32, f32)> {
+        self.found
+    }
+
+    pub fn meet(&mut self, bounds: Rectangle, state: &mut dyn std::any::Any) {
+        let Some((row, s)) = self.row.zip(state.downcast_mut::<State>()) else {
+            return;
+        };
+        let known = s.known.tops.get(row).zip(s.known.heights.get(row));
+        match known {
+            Some((&top, &height)) => self.found = Some((bounds, top, height)),
+            None => s.reach = Some(row),
+        }
+    }
+}
+
+/// The rows of `state` are scrolled to have `top` at the view's top, once laid out again.
+pub fn scrolled_to(state: &mut dyn std::any::Any, top: f32) {
+    if let Some(s) = state.downcast_mut::<State>() {
+        s.top = top;
+    }
 }
 
 impl State {
@@ -107,10 +161,15 @@ impl State {
     }
 }
 
-/// What is known of the first rows: where each starts, and its height. A widget operation is told
-/// it (`steady`).
+/// The top and the height of each row known of those a widget operation is told of as `custom`.
+pub fn rows_known(state: &dyn std::any::Any) -> Option<impl Iterator<Item = (f32, f32)> + '_> {
+    let Known { tops, heights, .. } = &state.downcast_ref::<State>()?.known;
+    Some(tops.iter().copied().zip(heights.iter().copied()))
+}
+
+/// What is known of the first rows: where each starts, and its height.
 #[derive(Default)]
-pub(crate) struct Known {
+struct Known {
     /// Of what, and at what width.
     of: (u64, f32),
     /// How many rows there were.
@@ -120,11 +179,6 @@ pub(crate) struct Known {
 }
 
 impl Known {
-    /// The top and the height of each row known.
-    pub(crate) fn rows(&self) -> impl Iterator<Item = (f32, f32)> + '_ {
-        self.tops.iter().copied().zip(self.heights.iter().copied())
-    }
-
     /// Keep what still holds for `n` rows of `of`.
     fn renew(&mut self, of: (u64, f32), n: usize) {
         if self.of != of {
@@ -184,6 +238,26 @@ fn wide(width: f32) -> layout::Limits {
 }
 
 impl<'a, Message> Rows<'a, Message> {
+    fn with_heights(
+        what: u64,
+        n: usize,
+        spacing: f32,
+        height: impl Fn(usize) -> f32 + 'a,
+        make: impl Fn(usize) -> Element<'a, Message> + 'a,
+    ) -> Self {
+        Rows {
+            viewed: fileicons::viewed(),
+            what,
+            n,
+            spacing,
+            height: Some(Box::new(height)),
+            make: Box::new(make),
+            made: Vec::new(),
+            room: 0.0,
+            on_made: None,
+        }
+    }
+
     /// Make the rows in view, `width` wide, and those above them whose height is not known yet.
     /// Rows already made stay as they are.
     fn fill(&mut self, tree: &mut Tree, renderer: &iced::Renderer, width: f32) {
@@ -235,6 +309,22 @@ impl<'a, Message> Rows<'a, Message> {
         }
     }
 
+    /// Lay out the rows whose heights are not known, down to row `to`, only to know them.
+    fn measure(&self, known: &mut Known, renderer: &iced::Renderer, width: f32, to: usize) {
+        for i in known.tops.len()..self.n.min(to + 1) {
+            let height = match &self.height {
+                Some(height) => height(i),
+                None => {
+                    let mut row = self.viewed.part(|| (self.make)(i));
+                    let mut tree = Tree::new(row.as_widget());
+                    let row = row.as_widget_mut();
+                    row.layout(&mut tree, renderer, &wide(width)).size().height
+                }
+            };
+            known.set(i, height, self.spacing);
+        }
+    }
+
     /// Whether the rows made are not those in view.
     fn moved(&self, s: &State) -> bool {
         let (top, end) = s.around();
@@ -283,6 +373,8 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Rows<'_, Message>
             top: 0.0,
             height: FIRST,
             known: Known::default(),
+            reach: None,
+            told: None,
         })
     }
 
@@ -312,19 +404,12 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Rows<'_, Message>
         for ((row, node), tree) in self.made.iter_mut().zip(&mut tree.children) {
             *node = row.as_widget_mut().layout(tree, renderer, &wide(width));
         }
-        self.fill(tree, renderer, width);
         if let Some((row, y)) = held.filter(|&(row, _)| row < self.n) {
-            // Every row above it is laid out to know where it is now.
-            loop {
-                let s = tree.state.downcast_mut::<State>();
-                let there = s.known.tops.get(row).copied();
-                s.top = there.map_or_else(|| s.known.next(self.spacing), |top| top - y);
-                self.fill(tree, renderer, width);
-                if there.is_some() {
-                    break;
-                }
-            }
+            let s = tree.state.downcast_mut::<State>();
+            self.measure(&mut s.known, renderer, width, row);
+            s.top = s.known.tops[row] - y;
         }
+        self.fill(tree, renderer, width);
         let s = tree.state.downcast_mut::<State>();
         self.room = s.known.room(self.spacing);
         // Shorter than where it was scrolled to: its end shows.
@@ -355,6 +440,17 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Rows<'_, Message>
                 self.fill(tree, renderer, bounds.width);
                 if self.outgrown(&tree.state.downcast_ref::<State>().known) {
                     shell.invalidate_layout();
+                }
+            }
+            if let Some((have, on_made)) = &self.on_made {
+                let s = tree.state.downcast_mut::<State>();
+                let last = (s.from + self.made.len()).saturating_sub(1);
+                let now = Some((s.from, last, *have));
+                if s.told != now && !self.made.is_empty() {
+                    s.told = now;
+                    if let Some(message) = on_made(s.from, last) {
+                        shell.publish(message);
+                    }
                 }
             }
         }
@@ -393,8 +489,13 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Rows<'_, Message>
     ) {
         let bounds = layout.bounds();
         operation.container(None, bounds);
-        let known = &mut tree.state.downcast_mut::<State>().known;
-        operation.custom(None, bounds, known);
+        let s = tree.state.downcast_mut::<State>();
+        operation.custom(None, bounds, s);
+        if let Some(row) = s.reach.take() {
+            self.measure(&mut s.known, renderer, bounds.width, row);
+            operation.custom(None, bounds, s);
+            s.reach = None;
+        }
         operation.traverse(&mut |operation| {
             for (row, tree, at) in self.placed(tree, bounds) {
                 row.as_widget_mut().operate(tree, at, renderer, operation);

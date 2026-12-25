@@ -405,12 +405,21 @@ impl<'w> Search<'w> {
 
     /// Search `piece[at..end]`, a window of it.
     fn search(&mut self, piece: &str, at: usize, end: usize) {
+        if let Some((ends, term)) = self.look(piece, at, end) {
+            if matches!(self.line, Line::None) {
+                self.line = self.shown(piece, ends, &term.text);
+            }
+        }
+    }
+
+    /// Look for the words not found yet in `piece[at..end]`, a window of it. Of those found, the
+    /// one that ends first, and of those that end together the longest, whatever the pieces; and
+    /// where in `piece` it ends.
+    fn look(&mut self, piece: &str, at: usize, end: usize) -> Option<(usize, &'w Term)> {
         let words = self.words;
         let began = (self.tail, self.space);
         let text = &piece[at..end];
         let len = words.fold(text, &mut self.space, &mut self.window, self.tail);
-        // Of the words first found here, the one that ends first, and of those that end
-        // together the longest: whatever the pieces, the same one.
         let mut first: Option<(usize, usize, &Term)> = None;
         for (term, found) in words.terms.iter().zip(&mut self.found) {
             if *found {
@@ -425,14 +434,15 @@ impl<'w> Search<'w> {
                 }
             }
         }
-        if let (Some((ends, _, term)), Line::None) = (first, &self.line) {
-            // Not found before, so it ends in this window.
+        // Not found before, so it ends in this window.
+        let first = first.map(|(ends, _, term)| {
             let ends = self.raw(text, began.1, ends - began.0, len - began.0);
-            self.line = self.shown(piece, at + ends, &term.text);
-        }
+            (at + ends, term)
+        });
         let keep = len.min(words.longest.saturating_sub(1));
         self.window.copy_within(len - keep..len, 0);
         self.tail = keep;
+        first
     }
 
     /// Where in `text`, folded to `len` bytes after `space`, the first `folded` of them end.
@@ -596,6 +606,75 @@ pub(crate) fn folded(text: &str, fold: Fold) -> String {
     out
 }
 
+/// The words of a search, to find where they are in a text that a person is shown. A match is
+/// what it is to the search, with accents ignored, as a row's highlight has it.
+pub struct TextWords(Words);
+
+impl TextWords {
+    pub fn new(words: &[String]) -> TextWords {
+        TextWords(Words::new(words, Fold::Bare))
+    }
+
+    /// Whether there is nothing to look for.
+    pub fn is_empty(&self) -> bool {
+        self.0.terms.is_empty()
+    }
+
+    /// The most spaces in one of them: how many times a match may go on in the next line, but
+    /// for blank ones.
+    pub fn spaces(&self) -> usize {
+        let spaces = |t: &Term| memchr::memchr_iter(b' ', t.text.as_bytes()).count();
+        self.0.terms.iter().map(spaces).max().unwrap_or(0)
+    }
+
+    /// Where the first match in `text` starts: of those that end first, the longest. As fast as
+    /// the search, for texts of any size.
+    pub fn first(&self, text: &str) -> Option<usize> {
+        if self.is_empty() {
+            return None;
+        }
+        let mut search = Search::new(&self.0);
+        let mut at = 0;
+        while at < text.len() {
+            let end = text.floor_char_boundary(at + WINDOW);
+            if let Some((ends, term)) = search.look(text, at, end) {
+                return Some(begins(&text[..ends], &term.text, self.0.fold));
+            }
+            at = end;
+        }
+        None
+    }
+
+    /// Where in `text`, a line or a paragraph, each of them is, every time: the ranges of its
+    /// bytes, in order, those that meet as one.
+    pub fn all(&self, text: &str) -> Vec<(usize, usize)> {
+        // The text folded, and for each byte of it where the character it came from is.
+        let mut folded = String::with_capacity(text.len());
+        let mut from: Vec<(usize, usize)> = Vec::with_capacity(text.len());
+        let mut space = false;
+        for (i, c) in text.char_indices() {
+            if let Some(f) = one(c, self.0.fold, true, &mut space) {
+                folded.push(f);
+                from.resize(folded.len(), (i, i + c.len_utf8()));
+            }
+        }
+        let mut found: Vec<(usize, usize)> = Vec::new();
+        for term in &self.0.terms {
+            let each = term.finder.find_iter(folded.as_bytes());
+            found.extend(each.map(|at| (from[at].0, from[at + term.text.len() - 1].1)));
+        }
+        found.sort_unstable();
+        found.dedup_by(|next, last| {
+            let meet = next.0 <= last.1;
+            if meet {
+                last.1 = last.1.max(next.1);
+            }
+            meet
+        });
+        found
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -692,6 +771,26 @@ mod tests {
             l.ends_with('…') && l.chars().count() == LINE_CHARS + 1,
             "{l}"
         );
+    }
+
+    /// Every match, in the text as it is: across lines, with accents, and two that meet as one.
+    #[test]
+    fn all_matches_are_found_where_they_are() {
+        let all = |of: &[&str], text: &str| -> Vec<String> {
+            let of: Vec<String> = of.iter().map(|w| w.to_string()).collect();
+            let found = TextWords::new(&of).all(text);
+            found.iter().map(|&(a, b)| text[a..b].into()).collect()
+        };
+        assert_eq!(
+            all(&["budget"], "Budget, BUDGETS, bud"),
+            ["Budget", "BUDGET"]
+        );
+        assert_eq!(all(&["resume"], "a Résumé"), ["Résumé"]);
+        let text = "the annual \n\t review";
+        assert_eq!(all(&["annual review"], text), ["annual \n\t review"]);
+        assert_eq!(all(&["ann", "nual"], text), ["annual"]);
+        assert_eq!(all(&["שלום"], "אמר שלום!"), ["שלום"]);
+        assert!(all(&["x"], "").is_empty() && all(&[], "x").is_empty());
     }
 
     #[test]
@@ -798,6 +897,36 @@ mod tests {
 
     proptest! {
         #![proptest_config(testkit::config(4000))]
+
+        /// What is highlighted is what the search finds: a word that the text holds, whole, and
+        /// from the same place on.
+        #[test]
+        fn what_is_highlighted_is_what_is_found(
+            text in text(),
+            words in some_words(),
+            pad in 0usize..3,
+        ) {
+            let text = "- .\n".repeat(pad * (WINDOW / 4 - 20)) + &text;
+            let all = folded(&text, Fold::Bare);
+            let words: Vec<String> = words.iter().map(|w| folded(w, Fold::Bare)).collect();
+            let held = |w: &&String| !w.is_empty() && all.contains(w.as_str());
+            let w = TextWords::new(&words);
+            let found = w.all(&text);
+            for word in words.iter().filter(held) {
+                let holds = |&(a, b): &(usize, usize)| {
+                    folded(&text[a..b], Fold::Bare).contains(word.as_str())
+                };
+                prop_assert!(found.iter().any(holds), "{:?} in {:?}", word, found);
+            }
+            let first = w.first(&text);
+            prop_assert_eq!(first.is_some(), words.iter().any(|w| held(&w)));
+            prop_assert_eq!(found.is_empty(), first.is_none());
+            if let Some(at) = first {
+                // Of matches that overlap, the first to end may start after another.
+                let (a, b) = found[0];
+                prop_assert!((a..b).contains(&at), "{} in {:?}", at, found);
+            }
+        }
 
         /// In any pieces, a text matches when all of it folded holds every word, and shows the
         /// same line, which holds the start of a word.

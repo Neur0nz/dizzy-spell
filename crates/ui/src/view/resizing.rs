@@ -46,9 +46,9 @@ impl Operation for Drawn {
 
     /// The rows of a document, whose words are not told.
     fn custom(&mut self, _: Option<&Id>, at: Rectangle, state: &mut dyn std::any::Any) {
-        if let Some(known) = state.downcast_ref::<crate::tall::Known>() {
+        if let Some(known) = crate::tall::rows_known(state) {
             self.texts
-                .extend(known.rows().enumerate().map(|(i, (top, height))| {
+                .extend(known.enumerate().map(|(i, (top, height))| {
                     let row = Rectangle {
                         y: at.y + top - self.inside,
                         height,
@@ -319,11 +319,8 @@ fn a_preview_stays_scrolled_to_what_it_shows() {
         .path
         .clone();
     let ask = crate::preview::Ask::new(path, 1, 0, false);
-    app.shown = Some(std::sync::Arc::new(Preview {
-        ask,
-        body: Body::Doc((0..200).map(block).collect()),
-        more: false,
-    }));
+    let body = Body::Doc((0..200).map(block).collect());
+    app.shown = Some(std::sync::Arc::new(Preview::of(ask, body)));
     app.pane_width = Some(900.0);
     let (from, to) = (Size::new(1500.0, 700.0), Size::new(950.0, 700.0));
     keeps_its_place(Window::new(app), from, to);

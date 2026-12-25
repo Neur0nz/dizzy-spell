@@ -44,11 +44,16 @@ impl App {
         inside::count(rows.filter(|f| !f.on).map(|f| f.path).collect());
     }
 
-    pub(crate) fn edit_inside(&mut self, edit: Edit) -> Task<Message> {
+    pub(crate) fn edit_inside(&mut self, mut edit: Edit) -> Task<Message> {
         let Some(page) = &mut self.settings.inside else {
             return Task::none();
         };
         let clear = matches!(edit, Edit::Clear);
+        match &mut edit {
+            Edit::Scans(true, first) => *first = inside::first_languages(),
+            Edit::Fetch => inside::fetch_again(),
+            _ => {}
+        }
         let changed = page.update(edit, &inside::readable);
         if !changed && !clear {
             return Task::none();
@@ -185,6 +190,14 @@ impl App {
         let page = self.settings.inside.as_ref();
         let page = page.filter(|_| self.settings_open && !self.is_away())?;
         Some(Duration::from_millis(match page.report.doing {
+            _ if page
+                .report
+                .models
+                .iter()
+                .any(|(_, m)| matches!(m, inside::Model::Coming(_))) =>
+            {
+                200
+            }
             inside::Doing::Counting | inside::Doing::Reading(_) => 200,
             // It goes on when files change.
             _ => 1000,
@@ -281,6 +294,7 @@ mod tests {
         };
         let chosen = inside::Chosen {
             folders: vec![kept("/a", true), kept("/a/off", false), kept("/b", false)],
+            ..Default::default()
         };
         let turns = |path: &str| keep_words(&chosen, path.as_ref()).map(|(_, on)| on);
         assert_eq!(turns("/a"), Some(false));

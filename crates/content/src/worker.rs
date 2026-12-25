@@ -14,7 +14,8 @@
 //!
 //! An answer is the request's number (u32), a tag (u8), the helper's peak memory (u64) as of its
 //! last look, which may be 31 files ago, and a payload's length (u32) and bytes: the text in
-//! UTF-8 for tags 0 (whole) and 1 (cut short), otherwise the refusal ([`Refusal`]) and its
+//! UTF-8 for tags 0 (whole) and 1 (cut short), or 11 and 12 where pages that are pictures were not
+//! read; otherwise the refusal ([`Refusal`]) and its
 //! detail. Before it, once the file is open, comes a frame that says what it is ([`Opened`]):
 //! only the helper asks the file system about a file, as on a share that is gone the answer may
 //! never come. Then, for a file read in several pieces, one for each but the last (tag 9): the
@@ -32,7 +33,7 @@ use std::time::{Duration, Instant};
 use oskit::path;
 
 use crate::skip::Version;
-use crate::{Kind, Limits, Open, Refusal, Text};
+use crate::{Kind, Limits, Open, Refusal, Scans, Text};
 
 /// The first argument that makes a process a helper.
 pub const ARG: &str = "--content-worker";
@@ -86,7 +87,7 @@ pub fn serve_if_asked() {
         return;
     }
     let setup = start(&args);
-    let served = pipes().and_then(|(input, output)| serve(input, output, &setup, &|_, _| ()));
+    let served = pipes().and_then(|(input, output)| serve(input, output, &setup, &|_, _| (), None));
     std::process::exit(served.is_err() as i32);
 }
 
@@ -147,16 +148,18 @@ const STACK: usize = 8 << 20;
 /// has come.
 pub type Before<'a> = &'a (dyn Fn(&Path, &dyn Fn()) + Sync);
 
-/// The helper's work: one answer per request, until the end of the input.
+/// The helper's work: one answer per request, until the end of the input. `scans` reads the pages of
+/// PDFs that are pictures; without it they are only noted.
 pub fn serve(
     input: impl Read + Send,
     output: impl Write + Send,
     setup: &Setup,
     before: Before,
+    scans: Option<Scans>,
 ) -> io::Result<()> {
     let input = Mutex::new(BufReader::new(input));
     let output = Mutex::new(BufWriter::new(output));
-    let read_files = || read_files(&input, &output, setup, before);
+    let read_files = || read_files(&input, &output, setup, before, scans);
     thread::scope(|s| {
         for _ in 1..setup.at_once {
             thread::Builder::new()
@@ -178,6 +181,7 @@ fn read_files(
     output: &Mutex<impl Write>,
     setup: &Setup,
     before: Before,
+    scans: Option<Scans>,
 ) -> io::Result<()> {
     if setup.background {
         // As a walk of a hard drive, whatever the disk: nobody waits for this. In the thread, not
@@ -200,7 +204,7 @@ fn read_files(
                         let _ = write_frame(output, request.number, READ, 0, &[]);
                     };
                     before(&request.path, &piece);
-                    crate::extract_open(kind, open, &setup.limits, &piece)
+                    crate::extract_open(kind, open, &setup.limits, &piece, scans)
                 }
                 Ok(None) => Ok(Text::default()),
                 Err(r) => Err(r),
@@ -379,7 +383,7 @@ fn write_response(
 ) -> io::Result<()> {
     let too_big;
     let (tag, payload): (u8, &[u8]) = match r {
-        Ok(t) => (t.cut as u8, t.text.as_bytes()),
+        Ok(t) => (t.cut as u8 + 11 * t.scans as u8, t.text.as_bytes()),
         Err(Refusal::Unsupported) => (2, &[]),
         Err(Refusal::TooBig(n)) => {
             too_big = n.to_le_bytes();
@@ -431,7 +435,7 @@ pub(crate) fn read_answer(r: &mut impl Read) -> io::Result<(u32, Said)> {
     }
     // A helper whose output is not frames is broken: say so now rather than wait for bytes
     // that a garbled length asks for.
-    if !matches!(tag, 0..=7 | 10) || len > MAX_PAYLOAD {
+    if !matches!(tag, 0..=7 | 10..=12) || len > MAX_PAYLOAD {
         return Err(io::ErrorKind::InvalidData.into());
     }
     // Room for a text of the usual size at once; a length far past any text is not believed.
@@ -444,9 +448,10 @@ pub(crate) fn read_answer(r: &mut impl Read) -> io::Result<(u32, Said)> {
         String::from_utf8(p).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
     };
     let result = match tag {
-        0 | 1 => Ok(Text {
+        0 | 1 | 11 | 12 => Ok(Text {
             text: text(payload)?,
-            cut: tag == 1,
+            cut: matches!(tag, 1 | 12),
+            scans: tag >= 11,
         }),
         2 => Err(Refusal::Unsupported),
         3 => Err(Refusal::TooBig(u64::from_le_bytes(
@@ -496,10 +501,17 @@ mod tests {
             Ok(Text {
                 text: "שלום\nworld".into(),
                 cut: false,
+                scans: true,
             }),
             Ok(Text {
                 text: String::new(),
                 cut: true,
+                scans: false,
+            }),
+            Ok(Text {
+                text: String::new(),
+                cut: true,
+                scans: true,
             }),
             Err(Refusal::Unsupported),
             Err(Refusal::TooBig(300 << 20)),
@@ -526,7 +538,7 @@ mod tests {
 
     #[test]
     fn a_frame_with_a_bad_tag_or_length_fails_at_once() {
-        let mut bad_tag = vec![0, 0, 0, 0, 11];
+        let mut bad_tag = vec![0, 0, 0, 0, 13];
         bad_tag.extend([0; 12]);
         assert_eq!(read_error(&bad_tag), io::ErrorKind::InvalidData);
         let mut huge = vec![0; 13];
@@ -543,6 +555,7 @@ mod tests {
             &Ok(Text {
                 text: "abc".into(),
                 cut: false,
+                scans: false,
             }),
             0,
         )
@@ -566,7 +579,7 @@ mod tests {
         for (number, (path, failed)) in files.iter().enumerate() {
             write_request(&mut input, number as u32, path, *failed).unwrap();
         }
-        serve(&input[..], &mut output, &setup(at_once), &|_, _| ()).unwrap();
+        serve(&input[..], &mut output, &setup(at_once), &|_, _| (), None).unwrap();
         let mut r = &output[..];
         std::iter::from_fn(|| (!r.is_empty()).then(|| read_answer(&mut r).unwrap())).collect()
     }

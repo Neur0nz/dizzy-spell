@@ -1,7 +1,8 @@
 # Search inside files
 
 `content:budget` reads the files that match the rest of the search and lists those whose text holds
-the word.
+the word. The preview of a file found this way (Ctrl+I) opens at the first match, with every match
+marked: in text, code, Markdown, documents, spreadsheets and PDFs.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../images/inside-dark.png">
@@ -13,3 +14,23 @@ and the ones that hold your words show under the names as you type. Turn on Docu
 any folder you add (its right-click menu does it too), and choose the types and the folders in it to
 leave out. Only which words each file holds is kept, not its text: under 2% of the documents' size,
 encrypted on Windows.
+
+## Scanned pages
+
+A PDF from a scanner holds pictures of pages, with no text to search. With **Read scanned pages** on
+(Settings > Inside files, off at first), Dizzy Spell reads those pages with
+[Tesseract](https://github.com/tesseract-ocr/tesseract) in the folders you keep, and finds such a
+PDF by the words on them, marked "On a scanned page". It works on this device and sends nothing
+anywhere, in the background after all other files, at about a second a page.
+
+- Choose the languages your documents are in. It starts with those of your keyboards. After a change
+  the pages are read again. Each is
+  downloaded once, from GitHub, 0.4 to 8 MB. With no internet, put its file (the folder and names are in
+  [the design notes](../design/search-inside-files.md#scanned-pages)) in place by hand.
+- A few misread words are normal: on clean test pages it got 97 to 99% of the words right, and
+  a poor scan does worse.
+- Not read: photos and screenshots, pages lying on their side, pages past the first 300 of a file, and
+  Chinese, Japanese and Thai.
+
+Hebrew is read with [heb_rivok](https://github.com/RivoksLab/tesseract-heb-rivok) by Rivok Labs
+(CC BY-SA 4.0).

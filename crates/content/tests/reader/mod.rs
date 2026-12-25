@@ -26,6 +26,7 @@ impl Recall for Recalls {
             Told::Lacks => Recalled::Lacks,
             Told::Holds => Recalled::Holds,
             Told::Unread => Recalled::Unread,
+            Told::Scanned => Recalled::Scanned,
         }
     }
 }

@@ -1038,6 +1038,7 @@ impl Shell {
                 | Message::HomeItem(..)
                 | Message::LayoutsRead(_)
                 | Message::Preview(..)
+                | Message::PaneWaited(_)
                 | Message::EngineChanged
                 | Message::Resized(_)
                 | Message::ListSize(_)

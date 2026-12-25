@@ -15,6 +15,9 @@ the published crate, as a diff to carry to the next version; this page says why.
 
 The tests of every copy but `winit` run in the gate's `ui` step.
 
+Two more are not crates and are not changed: [`tesseract`](#tesseract-and-leptonica) and
+`leptonica`, C++ and C, built by `crates/ocr/build.rs`.
+
 ## iced_graphics
 
 - `src/text/paragraph.rs` (`grapheme_position` and the new `caret_x`): the text caret is placed
@@ -195,6 +198,10 @@ It also allows `deprecated`: upstream calls `try_next`, which newer `futures` de
   far side too (`atlas/allocator.rs`): upstream's had none, and blended with what the texture
   held there. `image::tests` draws pictures of every shape and reads them back, where there is a
   graphics driver.
+- `src/image/cache.rs` and `src/image/atlas.rs` (`upload_alone`): a picture of 2 MB or more is
+  uploaded with the first frame that has it. Upstream gave it to its worker thread and drew
+  nothing in its place until a later frame, so the preview flashed at every photo and page it
+  went to, or back to. `image::tests` reads back that first frame.
 - `src/window/compositor.rs`, `window::prepare` (new): the app starts making the wgpu instance on
   a thread of its own once it knows it will open a window, and the compositor takes it when it
   is made for the backends it asks for. Making the instance loads the system's graphics
@@ -344,3 +351,16 @@ hardware keys reached the app.
   setting changes, the window keeps the new scale. Upstream sent the event with it but went on
   answering `scale_factor` with the old one, so the resize that follows put the window back to
   the old scale: a larger window with everything drawn small.
+
+## tesseract and leptonica
+
+Tesseract 5.5.6 reads scanned pages, and Leptonica 1.87.0 is the picture library it stands on. Both
+are the released sources, with nothing changed but files left out: Tesseract's training tools,
+older recognizer and output formats, and every Leptonica file that the program does not link.
+Neither is built with a library for reading picture files, since pages come as pixels.
+
+`crates/ocr/build.rs` compiles them with the `cc` crate, so a build needs a C++ compiler but no
+CMake. What their own build systems would generate (`config_auto.h`, `version.h`, `endianness.h`)
+is in `crates/ocr/native`. For a new version, copy its files over these, and add one that the
+linker asks for. A pull request that touches them is built and tested with Microsoft's
+compiler too (`.github/workflows/ocr.yml`).

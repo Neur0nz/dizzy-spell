@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use oskit::lock;
 
-use super::{read_each, Recalled, TextSource, Words};
+use super::{read_each, Recalled, TextSource, Words, SCANNED};
 use crate::handle::{Hits, Pinned, Scope};
 use crate::{fold_name, path_of, Engine, Fold, Handle, Query, Row, Sort, SortBy};
 
@@ -22,6 +22,8 @@ pub struct KnownInside {
     files: Arc<KnownFiles>,
     /// Those of `files` that hold every word.
     found: Vec<u32>,
+    /// Those of `found` whose scanned pages hold them (`Recalled::Scanned`).
+    scanned: Vec<u32>,
     known: u64,
     words: Words,
 }
@@ -118,7 +120,7 @@ impl KnownFiles {
         let words = Words::new(&q.content, self.all.fold);
         let listed = self.list(stop)?;
         let recall = self.source.recall(&words.texts(), stop)?;
-        let mut found = Vec::new();
+        let (mut found, mut scanned) = (Vec::new(), Vec::new());
         let mut known = 0;
         for (i, &id) in listed.ids.iter().enumerate() {
             if i.is_multiple_of(PAGE) && stop() {
@@ -126,13 +128,17 @@ impl KnownFiles {
             }
             let told = recall.of(id);
             known += u64::from(told != Recalled::Unknown);
-            if told == Recalled::Holds {
+            if matches!(told, Recalled::Holds | Recalled::Scanned) {
                 found.push(i as u32);
+            }
+            if told == Recalled::Scanned {
+                scanned.push(i as u32);
             }
         }
         Some(KnownInside {
             files: self.clone(),
             found,
+            scanned,
             known,
             words,
         })
@@ -328,15 +334,18 @@ impl KnownInside {
         put: &(dyn Fn(usize, String) + Sync),
     ) {
         let rows = self.rows(offset, limit);
+        let scanned = |i: &usize| self.scanned.binary_search(&self.found[offset + i]).is_ok();
+        let (scanned, read): (Vec<usize>, Vec<usize>) = (0..rows.len()).partition(scanned);
+        scanned.into_iter().for_each(|i| put(i, SCANNED.into()));
         let source = &*self.files.source;
-        let shared = rows.iter().any(|r| source.on_share(&r.path));
+        let shared = read.iter().any(|&i| source.on_share(&rows[i].path));
         read_each(
             source,
             &self.words,
-            (rows.len(), shared),
-            &|i| rows.get(i).cloned(),
+            (read.len(), shared),
+            &|i| Some(rows[read[i]].clone()),
             stop,
-            &|i, line| put(i, line.into()),
+            &|i, line| put(read[i], line.into()),
         );
     }
 }
@@ -472,6 +481,31 @@ mod tests {
         }
         assert!(some > 100, "{some}");
         assert_eq!(f.read(), 0);
+    }
+
+    #[test]
+    fn a_line_on_a_scanned_page_is_not_looked_for() {
+        let f = Arc::new(Fake::recalling(vec!["/r".into()], u64::MAX).scanning(2));
+        let e = engine_with(f.clone(), Default::default());
+        let k = look(&e, &parse("content:needle"), Sort::default()).unwrap();
+        let rows = k.rows(1, 12);
+        let lines = Mutex::new(vec![String::new(); rows.len()]);
+        k.read_lines(1, 12, &|| false, &|i, line| lock(&lines)[i] = line);
+        let scanned = |r: &Row| f.told(&r.path) == Recalled::Scanned;
+        let want: Vec<&str> = rows
+            .iter()
+            .map(|r| {
+                if scanned(r) {
+                    SCANNED
+                } else {
+                    "Hello NEEDLE world"
+                }
+            })
+            .collect();
+        assert_eq!(lock(&lines)[..], want[..]);
+        let read = rows.iter().filter(|r| !scanned(r)).count();
+        assert!(read > 0 && read < rows.len());
+        assert_eq!(f.read(), read);
     }
 
     /// The lines are read when they are asked for, as many as that.

@@ -19,6 +19,12 @@ fn main() {
                         d.pages(),
                         img.map(|i| (i.width, i.height))
                     );
+                    let t = Instant::now();
+                    let text = (0..d.pages()).filter_map(|i| d.text(i).ok());
+                    let bytes: usize = text.map(|p| p.text.len()).sum();
+                    let took = t.elapsed().as_secs_f64() * 1000.0;
+                    println!("{bytes} bytes of text in {took:.2} ms");
+                    print!("{}", d.text(0).map(|p| p.text).unwrap_or_default());
                 }
                 Err(e) => println!("error: {e}"),
             },
