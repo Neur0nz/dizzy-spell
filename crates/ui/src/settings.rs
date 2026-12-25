@@ -171,7 +171,7 @@ const PAGE_GUTTER: f32 = 2.0 * tk::SPACE_XXL;
 /// The section list's width, at the left of a wide window.
 const NAV_W: f32 = 184.0;
 /// The hotkey field's least width, and the width of a field that adds a name or folder.
-const HOTKEY_FIELD_W: f32 = 180.0;
+const HOTKEY_FIELD_W: f32 = 200.0;
 const ADD_FIELD_W: f32 = 320.0;
 /// A switch's height, and on a touch screen, where it is tapped.
 const SWITCH_H: f32 = 16.0;
@@ -610,7 +610,7 @@ fn nav(app: &App) -> El<'_> {
 
 fn header(app: &App) -> El<'_> {
     let t = app.tokens;
-    let title = label("Settings", tk::QUERY, t.ink).font(SANS_SEMIBOLD);
+    let title = label("Settings", tk::sizes().query, t.ink).font(SANS_SEMIBOLD);
     let bar: El = if crate::system::touch() {
         // A phone's app bar: the way back is an arrow at the top left, as in every Android
         // app, tall enough for a finger; Back does the same.

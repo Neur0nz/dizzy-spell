@@ -132,7 +132,6 @@ fn run_window() -> iced::Result {
 fn choose_graphics() {
     // The software renderer after a crash in the graphics stack.
     renderer::choose();
-    crate::smoothing::choose();
     #[cfg(windows)]
     if std::env::var_os("WGPU_BACKEND").is_none() && std::env::var_os("ICED_PRESENT_MODE").is_none()
     {
@@ -140,4 +139,6 @@ fn choose_graphics() {
         renderer::set_env("WGPU_BACKEND", "dx12");
         renderer::set_env("ICED_PRESENT_MODE", "mailbox");
     }
+    // This one starts a thread.
+    crate::smoothing::choose();
 }

@@ -1,6 +1,7 @@
 //! How the edges of letters are smoothed: by shades of grey, or by the red, green and blue
 //! stripes of an LCD's pixels (what Windows calls ClearType), which is sharper on a screen at
-//! 100%. `iced_graphics`'s `text::glyph` (vendor/README.md) draws them.
+//! 100%; and how much thin strokes are strengthened. `iced_graphics`'s `text::glyph`
+//! (vendor/README.md) draws them.
 
 use iced::advanced::graphics::text::glyph::{self, Smoothing};
 
@@ -16,6 +17,32 @@ pub fn choose() {
         TextSmoothing::Rgb => Smoothing::Rgb,
         TextSmoothing::Bgr => Smoothing::Bgr,
     });
+    // Elsewhere as Windows does until its tuner is run. Asking takes DirectWrite about 3 ms.
+    #[cfg(windows)]
+    let _ = std::thread::Builder::new()
+        .name("text-tone".into())
+        .spawn(|| glyph::find_tone(|| tone_of_the_system().unwrap_or_default()));
+}
+
+/// The gamma and contrast DirectWrite draws text with on the main screen: Windows' own, or what
+/// the person chose in the ClearType tuner.
+#[cfg(windows)]
+fn tone_of_the_system() -> Option<glyph::Tone> {
+    use windows::core::Interface;
+    use windows::Win32::Graphics::DirectWrite::{
+        DWriteCreateFactory, IDWriteFactory, IDWriteRenderingParams1, DWRITE_FACTORY_TYPE_SHARED,
+    };
+    // SAFETY: plain DirectWrite calls that take no pointers of ours.
+    unsafe {
+        let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok()?;
+        let params = factory.CreateRenderingParams().ok()?;
+        let params: IDWriteRenderingParams1 = params.cast().ok()?;
+        Some(glyph::Tone {
+            gamma: params.GetGamma(),
+            contrast: params.GetEnhancedContrast(),
+            grey_contrast: params.GetGrayscaleEnhancedContrast(),
+        })
+    }
 }
 
 /// As Windows smooths text itself: the person may have turned ClearType off, or told its

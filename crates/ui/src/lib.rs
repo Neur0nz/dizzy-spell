@@ -1,4 +1,4 @@
-//! Dizzy Spell interface: the full window and the 720px summon window (`shell`), built to
+//! Dizzy Spell interface: the full window and the small summon window (`shell`), built to
 //! docs/design/design-system.md and its tokens. What the window works out rather than draws is
 //! in the `appcore` crate.
 //!

@@ -31,7 +31,7 @@ const HINT_PAD: Padding = Padding {
 /// line; typing searches.
 pub(crate) fn home(app: &App, width: f32) -> El<'_> {
     let t = app.tokens;
-    let (row_w, inner) = row_width(width, tk::CONTENT_MAX);
+    let (row_w, inner) = row_width(width, tk::content_max());
     // On a touch screen no line is highlighted: a tap uses the line it lands on.
     let at = app
         .home_line()
@@ -86,7 +86,10 @@ pub(crate) fn home(app: &App, width: f32) -> El<'_> {
     let mut last = None;
     // A line's room for its name and folder (or description). A narrow window's (a phone's)
     // time column is the result rows' short one.
-    let date_w = if app.narrow() { short_date(sz) } else { DATE_W };
+    let date_w = match app.narrow() {
+        true => short_date(sz),
+        false => long_date(sz),
+    };
     let room = (inner - sz.icon - date_w - 3.0 * COL_GAP).max(0.0);
     // On a phone, the whole line under the name's.
     let line_room = (inner - lead - COL_GAP).max(0.0);
@@ -579,6 +582,36 @@ mod tests {
         }
     }
 
+    /// The time of what was opened is the last thing in its line and ends where the line does,
+    /// however long it is in words.
+    #[test]
+    fn times_end_in_line_in_the_first_view() {
+        for width in [720.0, 1000.0, 1900.0] {
+            let mut app = App::blank(engine::Engine::new(Vec::new()));
+            app.width = width;
+            app.first.saved.clear();
+            let day = |i: i64| crate::store::Opened {
+                path: format!("/home/ada/plan-{i}.txt").into(),
+                at: oskit::now() - i * 86_400,
+                is_dir: false,
+            };
+            app.first.suggested = (0..3).map(day).collect();
+            let (_, inner) = row_width(width, tk::content_max());
+            let end = tk::LIST_PAD + tk::ROW_PAD + inner;
+            let texts = placed_in(view(&app), Size::new(width, 700.0));
+            for i in 0..3 {
+                let at = day(i).at;
+                let words = match width < tk::NARROW {
+                    true => data::when_short(at),
+                    false => data::when(at),
+                };
+                let (_, is) = texts.iter().find(|(s, _)| *s == words).expect("its time");
+                let off = is.x + is.width - end;
+                assert!(off.abs() < 0.5, "{width}, {words}: {off}");
+            }
+        }
+    }
+
     /// The first view needs no scrollbar in the summon window, and leaves no hole under it.
     #[test]
     fn the_summoned_window_fits_its_first_view() {
@@ -601,10 +634,10 @@ mod tests {
             let (_, hint) = hint.expect("the hint");
             let end = hint.y + hint.height + HINT_PAD.bottom + tk::LIST_PAD;
             let bar = high - SUMMON_EDGE - crate::bar::height(&app);
-            // Each line of text is counted as whole pixels, so there may be one or two more.
+            // Each line of text is counted as whole pixels, so there may be a few more.
             let over = bar - end;
             assert!(
-                (0.0..=2.0).contains(&over),
+                (0.0..=3.0).contains(&over),
                 "{saved}, {opened}: {end}, {bar}"
             );
         }

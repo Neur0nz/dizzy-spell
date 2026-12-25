@@ -25,7 +25,7 @@ impl App {
 
     /// The widest a row's content gets.
     pub(crate) fn content_max(&self) -> f32 {
-        self.table.content_max(self.kept) * table_unit()
+        (self.table.content_max(self.kept) * table_unit()).round()
     }
 
     /// This window's widths as they show: while a line between two is dragged, what that makes

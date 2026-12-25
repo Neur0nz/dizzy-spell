@@ -36,7 +36,8 @@ pub(crate) enum Drag {
 pub(crate) struct Landing {
     /// The column it was dropped before; none after the last.
     before: Option<Column>,
-    /// Where it starts then, from the start of the first cell: in the middle of a gap.
+    /// Where it starts then, from the start of the first cell: in the middle of a gap, in the
+    /// table's pixels (`tokens::table_unit`).
     pub line: f32,
 }
 
@@ -66,7 +67,7 @@ impl App {
         if self.menu.is_some() {
             return Task::none();
         }
-        let from = self.table_now();
+        let (from, unit) = (self.table_now(), tokens::table_unit());
         self.drag = match grip {
             Grip::Divider(after) => {
                 let again = self.clicked_again(Clicked::Divider(after));
@@ -83,7 +84,7 @@ impl App {
             }
             Grip::Title(column) => {
                 let cell = from.cells.iter().find(|c| c.column == column);
-                cell.map(|c| c.x + at.x).map(|x| Drag::Title {
+                cell.map(|c| c.x + at.x / unit).map(|x| Drag::Title {
                     column,
                     x,
                     lands: self.landing(&from, column, x),
@@ -112,6 +113,7 @@ impl App {
         let Some(mut drag) = self.drag.take() else {
             return false;
         };
+        let along = by.x / tokens::table_unit();
         let changed = match &mut drag {
             Drag::Divider {
                 after,
@@ -128,7 +130,7 @@ impl App {
                     self.drag = Some(drag);
                     return false;
                 }
-                let now = from.trade(&self.table_pane().widths, *after, by.x);
+                let now = from.trade(&self.table_pane().widths, *after, along);
                 std::mem::replace(widths, now) != now
             }
             Drag::Title {
@@ -137,7 +139,7 @@ impl App {
                 from,
                 lands,
             } => {
-                let now = self.landing(from, *column, *x + by.x);
+                let now = self.landing(from, *column, *x + along);
                 std::mem::replace(lands, now) != now
             }
             Drag::Row { from, now, .. } => {
@@ -329,6 +331,7 @@ mod tests {
     fn line(app: &App, i: usize) -> Point {
         let cells = app.table_now().cells;
         let gap = (cells[i].x + cells[i].w + cells[i + 1].x) / 2.0;
+        let gap = gap * tokens::table_unit();
         Point::new(LEFT + gap.floor() + 0.5, results_top(app) - 14.0)
     }
 
@@ -336,7 +339,8 @@ mod tests {
     fn title(app: &App, column: Column) -> Point {
         let cells = app.table_now().cells;
         let c = cells.iter().find(|c| c.column == column).unwrap();
-        Point::new(LEFT + c.x + c.w / 2.0, results_top(app) - 14.0)
+        let middle = (c.x + c.w / 2.0) * tokens::table_unit();
+        Point::new(LEFT + middle, results_top(app) - 14.0)
     }
 
     /// Where the top and the bottom of row `i` are in the window.
@@ -370,7 +374,8 @@ mod tests {
                     let now = live.app.table_now();
                     let went = line(&live.app, i).x - at.x;
                     let said = format!("line {i} of {width}, {by}: {:?}", now.cells);
-                    if went == by {
+                    // Widths are whole in the table's pixels, and `line` in the window's.
+                    if (went - by).abs() <= 0.5 + tokens::table_unit() {
                         continue;
                     }
                     stopped += 1;
@@ -421,7 +426,10 @@ mod tests {
         // Whatever it is over.
         assert_eq!(live.shape(300.0, 300.0), Interaction::ResizingHorizontally);
         let now = (place(&live, "Folder"), place(&live, "/home"));
-        assert_eq!(now, (was.0 - 40.0, was.1 - 40.0));
+        assert_eq!(now.0, now.1);
+        // Widths are whole in the table's pixels.
+        let off = was.0 - 40.0 - now.0;
+        assert!(off.abs() <= tokens::table_unit() / 2.0, "{was:?}, {now:?}");
         live.release();
         assert_eq!(live.shape(300.0, 300.0), Interaction::Pointer);
     }
@@ -719,7 +727,13 @@ mod tests {
         let dragged = fourth(&live);
         assert_eq!(dragged.len(), 2, "the folder and the size: {dragged:?}");
         live.release();
-        assert_eq!(fourth(&live), dragged);
+        for ((s, at), (was, at_first)) in fourth(&live).iter().zip(&dragged) {
+            assert!(
+                s == was && (at - at_first).abs() < 0.01,
+                "{s} at {at}, {at_first}"
+            );
+        }
+        assert_eq!(fourth(&live).len(), dragged.len());
         assert!(folders(&live) > 5);
         assert!(!label(&live));
     }

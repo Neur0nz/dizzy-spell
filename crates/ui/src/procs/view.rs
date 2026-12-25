@@ -29,7 +29,7 @@ const ARROW: f32 = 12.0;
 /// Less room than this for what tells a program from others says nothing.
 const ABOUT_LEAST: f32 = 72.0;
 /// From this width the bar has room for how busy the computer is.
-const TOTALS_FROM: f32 = 560.0;
+const TOTALS_FROM: f32 = 660.0;
 
 pub fn view<'a>(app: &'a App, w: &'a Window) -> El<'a> {
     let (t, s) = (app.tokens, tk::sizes());

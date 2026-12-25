@@ -577,7 +577,7 @@ mod tests {
     fn a_long_note_leaves_the_bar_its_actions() {
         let mut app = App::blank(engine::Engine::new(Vec::new()));
         app.summon = true;
-        app.width = 720.0;
+        app.width = crate::shell::SUMMON.width;
         app.status = Status::Indexing(Progress::listing(1_234_567, None));
         app.engine.set_speed(engine::Speed::Background);
         app.counts = Some(engine::TypeCounts {
@@ -601,10 +601,10 @@ mod tests {
                 order: true,
             }
         );
-        let foot = lay(footer(&app), 720.0);
+        let foot = lay(footer(&app), app.width);
         let actions = cells(&cells(&foot)[1]).last().unwrap().bounds();
         assert!(actions.width > 80.0, "{actions:?}");
-        assert!(actions.x + actions.width <= 720.0, "{actions:?}");
+        assert!(actions.x + actions.width <= app.width, "{actions:?}");
         app.engine.set_speed(engine::Speed::Auto);
     }
 
@@ -881,11 +881,17 @@ mod tests {
         for (name, summon, settings, width, walking) in [
             ("full", false, false, 1300.0, false),
             ("full-walk", false, false, 1300.0, true),
-            ("summon", true, false, 720.0, false),
-            ("summon-walk", true, false, 720.0, true),
+            ("summon", true, false, crate::shell::SUMMON.width, false),
+            ("summon-walk", true, false, crate::shell::SUMMON.width, true),
             ("settings", false, true, 1300.0, false),
             ("settings-walk", false, true, 1300.0, true),
-            ("summon-notice", true, false, 720.0, true),
+            (
+                "summon-notice",
+                true,
+                false,
+                crate::shell::SUMMON.width,
+                true,
+            ),
             ("narrow-notice", false, false, 800.0, true),
         ] {
             let mut app = App::blank(engine::Engine::new(vec![home.clone()]));

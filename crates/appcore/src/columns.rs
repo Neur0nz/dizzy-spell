@@ -292,8 +292,8 @@ pub struct Layout {
     pub dropped: Vec<Column>,
     /// Whether every date shows in its short form for want of room.
     pub short_dates: bool,
-    /// How many pixels one of the table's is: more than one where text is larger than a mouse's
-    /// (`scaled`).
+    /// How many pixels one of the table's is: more than one where text is larger than the 12 px
+    /// that the widths here were measured with (`scaled`).
     pub unit: f32,
 }
 
@@ -308,7 +308,7 @@ impl Layout {
         self.short_dates || cell.w < cell.column.facts().default * self.unit
     }
 
-    /// The layout to draw where text is `unit` times a mouse's: solved for as much less room,
+    /// The layout to draw where text is `unit` times 12 px: solved for as much less room,
     /// with every width as much wider, a column holds the same words whatever their size.
     pub fn scaled(mut self, unit: f32) -> Layout {
         if unit != 1.0 {

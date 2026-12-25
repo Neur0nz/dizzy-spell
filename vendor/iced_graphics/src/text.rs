@@ -2,6 +2,7 @@
 pub mod cache;
 pub mod editor;
 mod emoji;
+mod fitted;
 pub mod glyph;
 pub mod paragraph;
 

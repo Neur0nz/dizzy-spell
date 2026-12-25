@@ -198,7 +198,7 @@ pub(crate) fn pane(app: &App) -> El<'_> {
     let fact = |k: &'static str, v: String| -> El<'static> {
         row![
             container(label(k, s.caption, t.ink_muted))
-                .width((FACT_KEY * s.caption / tk::CAPTION).ceil()),
+                .width((FACT_KEY * s.caption / tk::MEASURED_AT).ceil()),
             text(v).size(s.caption).color(t.ink).font(sans())
         ]
         .align_y(Alignment::Start)

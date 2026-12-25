@@ -311,11 +311,12 @@ pub const SPACE_XL: f32 = 16.0;
 /// Outer margin of a page or dialog; before a settings section.
 pub const SPACE_XXL: f32 = 24.0;
 
-// Type sizes. The faces are `SANS`, `SANS_SEMIBOLD` and `MONO` in the window crate.
-pub const BODY: f32 = 13.0;
-pub const CAPTION: f32 = 12.0;
-pub const HEADING: f32 = 15.0;
-pub const QUERY: f32 = 18.0;
+// Type sizes. The faces are `SANS`, `SANS_SEMIBOLD` and `MONO` in the window crate. At a display
+// scale of 100% an "x" of 16 px is 8 pixels high, one of 13 or 14 px only 7.
+pub const BODY: f32 = 16.0;
+pub const CAPTION: f32 = 14.0;
+pub const HEADING: f32 = 18.0;
+pub const QUERY: f32 = 20.0;
 
 // Touch sizes: what a finger needs (Android, or `DIZZY_TOUCH=1`). Material 3 and Android's
 // accessibility guidance: a 48 dp target at least, two-line list items 64-72 dp with 16 sp
@@ -344,6 +345,8 @@ pub const TOUCH_BODY: f32 = 16.0;
 pub const TOUCH_CAPTION: f32 = 14.0;
 /// The preview's title and section titles on a touch screen.
 pub const TOUCH_HEADING: f32 = 18.0;
+/// The search field and the settings page title on a touch screen, whose line has less room.
+pub const TOUCH_QUERY: f32 = 18.0;
 
 /// The sizes that differ between a mouse and a finger. A view reads them from `DESKTOP` or
 /// `TOUCH` (in the Iced window, `tokens::sizes()` picks, and may scale the text), never from the constants, so one
@@ -369,6 +372,8 @@ pub struct Sizes {
     pub caption: f32,
     /// The preview's title, section titles.
     pub heading: f32,
+    /// The search field, the settings page title, the answer to a sum.
+    pub query: f32,
 }
 
 /// A mouse and keyboard.
@@ -382,6 +387,7 @@ pub const DESKTOP: Sizes = Sizes {
     body: BODY,
     caption: CAPTION,
     heading: HEADING,
+    query: QUERY,
 };
 
 /// A finger.
@@ -396,6 +402,7 @@ pub const TOUCH: Sizes = Sizes {
     body: TOUCH_BODY,
     caption: TOUCH_CAPTION,
     heading: TOUCH_HEADING,
+    query: TOUCH_QUERY,
 };
 
 impl Sizes {
@@ -428,6 +435,7 @@ impl Sizes {
             body,
             caption,
             heading,
+            query: text(self.query),
         }
     }
 }
@@ -633,6 +641,7 @@ mod tests {
             ("type", "TOUCH_BODY", TOUCH_BODY),
             ("type", "TOUCH_CAPTION", TOUCH_CAPTION),
             ("type", "TOUCH_HEADING", TOUCH_HEADING),
+            ("type", "TOUCH_QUERY", TOUCH_QUERY),
         ]
     }
 

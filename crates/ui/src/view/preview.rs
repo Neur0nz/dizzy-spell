@@ -358,7 +358,7 @@ impl Listed<'_> {
 
 /// The room for a listed entry's size.
 fn size_w() -> f32 {
-    (SIZE_W * tk::sizes().caption / tk::CAPTION).ceil()
+    (SIZE_W * tk::sizes().caption / tk::MEASURED_AT).ceil()
 }
 
 /// An entry's line: the path (a folder's with a trailing slash) and its size.

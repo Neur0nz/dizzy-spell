@@ -1,4 +1,4 @@
-//! The windows over one engine: the full window and the 720px summon window. Each window has
+//! The windows over one engine: the full window and the small summon window. Each window has
 //! its own search; the shell routes each window's events to it, and the engine's changes to
 //! both. The desktop (`desk`: the hotkey, the tray icon and later copies of the program)
 //! shows and hides them.
@@ -34,7 +34,7 @@ use crate::{after, blocking, let_go, on_event, slow, startup, store, view};
 use crate::{Acted, App, ForShell, Message, Shows};
 
 /// The summon window's size.
-pub const SUMMON: Size = Size::new(720.0, 460.0);
+pub const SUMMON: Size = Size::new(840.0, 460.0);
 
 /// The hotkey or a click on the tray icon takes the focus from the summon window just before
 /// it asks to show or hide it; within this long after the window went that way, the ask was to
@@ -1727,7 +1727,7 @@ fn recorded(event: Event, _status: event::Status, id: window::Id) -> Option<Msg>
     }
 }
 
-/// The summon window: 720px, centred, on top, without a title bar.
+/// The summon window: small, centred, on top, without a title bar.
 fn summon_settings(visible: bool) -> window::Settings {
     window::Settings {
         size: SUMMON,

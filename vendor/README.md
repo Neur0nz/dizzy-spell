@@ -65,6 +65,11 @@ The tests of every copy but `winit` run in the gate's `ui` step.
     ways, so the same height could give two rows of pixels.
   - Bold text in a font with no bold face is thickened: of a system font for some script the app
     loads only the regular file.
+- `src/text/fitted.rs` (new): small letters drawn as Windows draws them. A font says in its `gasp`
+  table up to which size its letters are to be fitted to the rows of pixels and not smoothed from
+  top to bottom (16 pixels for IBM Plex); swash smooths them at every size, which spread the flat
+  parts of a letter over two rows and read as blur. The rule and the shades of an edge (6 or 8
+  samples of a pixel's middle line) were measured on what DirectWrite draws.
 - `src/text/emoji.rs` (new): emoji drawn with gradients (`COLR` version 1, the Noto Color Emoji
   of recent Linux distributions), which swash does not draw. Gradients that go around a point
   are drawn in one colour, as tiny-skia has none.
@@ -268,8 +273,8 @@ references and the area of centred text.
 - `src/raster.rs`, `dimensions`: a picture given as pixels is measured by the size it says, not
   by making the copy it is drawn from. Laying out a PDF's pages made one of every page, in view
   or not: 4 MB each.
-- `src/text.rs`: glyphs are placed and drawn as with the graphics card (`text::glyph`), light
-  text's coverage raised alike. They are blended directly instead of through a tiny-skia pipeline each, and
+- `src/text.rs`: glyphs are placed and drawn as with the graphics card (`text::glyph`), their
+  coverage corrected alike. They are blended directly instead of through a tiny-skia pipeline each, and
   cached as coverage, not once per colour, so fading text is not rasterized again every frame.
 - `src/window/compositor.rs`: a font loaded since the last frame redraws the whole window.
 - `src/vector.rs`: installed fonts are read only once an SVG asks for one, for its words. Upstream
@@ -282,10 +287,10 @@ iced's wgpu text renderer. Where a glyph goes and its picture come from `iced_gr
 `text::glyph` (above), as they do for the software renderer.
 
 - `src/shader.wgsl`, `text_coverage`: iced blends on sRGB values (`web-colors`, an iced default),
-  which draws the anti-aliased edges of light text too faint, so light letters looked thin and
-  soft on dark grounds. Coverage is raised by `pow(coverage, exponent)`, the exponent going from
-  1 for dark text to `LIGHT_TEXT_EXPONENT` (0.7) for light text, part of the way to the
-  gamma-correct 1/2.2. Dark text is unchanged. `text::glyph::coverage` is the same in Rust.
+  which draws the edges of light text too faint and of dark text too heavy. Coverage is corrected
+  for the text's colour as DirectWrite does it, by a gamma and a contrast (`text::glyph::Tone`,
+  given to the pipeline as constants), which on Windows are the system's own. `Tone::corrected` is
+  the same in Rust. The formula is Windows Terminal's (MIT, `iced_graphics/LICENSE-MICROSOFT`).
 - `src/stripes.wgsl` and `src/cache.rs` (`BY_CHANNEL`): text smoothed by an LCD's stripes, whose
   pictures sit in the colour atlas. Each channel is covered by an amount of its own, which takes
   dual-source blending: `iced_wgpu`'s compositor asks the card for it only when such text is

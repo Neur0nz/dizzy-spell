@@ -28,6 +28,7 @@ SHIPPED = ["cli", "dizzy-ui"]
 ASSETS = [
     ("IBM Plex fonts", "OFL-1.1", ROOT / "crates/ui/fonts/LICENSE-OFL.txt"),
     ("Material Symbols (interface icons)", "Apache-2.0", ROOT / "LICENSE-APACHE"),
+    ("Windows Terminal (contrast of text)", "MIT", ROOT / "vendor/iced_graphics/LICENSE-MICROSOFT"),
 ]
 # Crates that ship no licence file, whose text is in another crate of the same repository.
 SIBLINGS = {"alloc-stdlib": "alloc-no-stdlib"}
