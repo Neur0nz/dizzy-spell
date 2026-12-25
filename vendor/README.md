@@ -11,7 +11,7 @@ the published crate, as a diff to carry to the next version; this page says why.
 | [`iced_wgpu`](#iced_wgpu) | 0.14.0 | less GPU memory, a limit on how long a graphics driver may take to start, going on when the graphics card is lost | iced makes the atlas size a setting or starts it small, and falls back from a driver that hangs |
 | [`iced_tiny_skia`](#iced_tiny_skia) | 0.14.1 | the software renderer's speed | iced's software renderer does the same |
 | [`cryoglyph`](#cryoglyph) | 0.1.0 | sharper text | iced's own text renderer does gamma-aware coverage and subpixel smoothing, or the UI moves past iced 0.14 |
-| [`winit`](#winit) | 0.30.13, without examples, tests, the changelog, and the web, iOS and Orbital back ends | the soft keyboard and dark theme on Android, scale changes on X11 | winit's Android backend sends `Ime` events itself and its X11 one keeps the scale |
+| [`winit`](#winit) | 0.30.13, without examples, tests, the changelog, and the web, iOS and Orbital back ends | the soft keyboard and dark theme on Android, scale changes on X11, a window with a shadow and no title bar on Windows | winit's Android backend sends `Ime` events itself, its X11 one keeps the scale, and `with_undecorated_shadow` shows the whole client area |
 
 The tests of every copy but `winit` run in the gate's `ui` step.
 
@@ -337,6 +337,12 @@ hardware keys reached the app.
   left out.
 - `src/platform/windows.rs` (`WindowExtWindows::set_cloaked`): keeps a shown window off the
   screen, for `iced_winit`'s `Window::show`.
+- `src/platform_impl/windows/event_loop.rs` (`WM_NCCALCSIZE`) and `window_state.rs`
+  (`adjust_rect`): a window without decorations that has a shadow (the summon window) has one line
+  above its client area, which Windows needs for the shadow, and is that much higher. Upstream
+  moved the client area down by the line but left the window as high as it, so the last line lay
+  outside. Windows then squeezed each frame into the lines that show, 460 into 459, which blurred
+  all the text. The sizes winit answers do not tell.
 - `src/platform_impl/linux/x11/window.rs` (`refresh_dpi_for_monitor`): when the desktop's scale
   setting changes, the window keeps the new scale. Upstream sent the event with it but went on
   answering `scale_factor` with the old one, so the resize that follows put the window back to

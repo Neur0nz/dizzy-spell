@@ -245,6 +245,10 @@ impl MouseProperties {
     }
 }
 
+/// The lines at the top of a window without decorations that are not its client area, for Windows
+/// to give it a shadow (`WM_NCCALCSIZE`).
+pub(crate) const UNDECORATED_SHADOW_TOP: i32 = 1;
+
 impl WindowFlags {
     fn mask(mut self) -> WindowFlags {
         if self.contains(WindowFlags::MARKER_EXCLUSIVE_FULLSCREEN) {
@@ -447,6 +451,11 @@ impl WindowFlags {
                     AdjustWindowRectEx(&mut rect, style, b_menu.into(), style_ex)
                 }
             })?;
+            if !self.contains(WindowFlags::MARKER_DECORATIONS)
+                && self.contains(WindowFlags::MARKER_UNDECORATED_SHADOW)
+            {
+                rect.top -= UNDECORATED_SHADOW_TOP;
+            }
             Ok(rect)
         }
     }
