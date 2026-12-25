@@ -324,9 +324,9 @@ mod tests {
         assert!(home[2..].iter().all(|h| matches!(h, Home::Saved(_))));
         assert_eq!(app.home_line(), Some(Home::Opened(0)));
         app.first.saved.clear();
-        // The actions menu over a suggestion can stop it being suggested.
+        // The menu of a suggestion can stop it being suggested.
         let names: Vec<String> = app
-            .menu_entries(MenuKind::Actions)
+            .menu_entries(MenuKind::Item)
             .into_iter()
             .map(|e| e.name)
             .collect();
@@ -480,7 +480,7 @@ mod tests {
         assert_eq!(app.selected_item().unwrap().row.path, one);
         assert_eq!(app.selected_item().unwrap().row.size, 5);
         let names = |app: &App| -> Vec<String> {
-            app.menu_entries(MenuKind::Actions)
+            app.menu_entries(MenuKind::Item)
                 .into_iter()
                 .map(|e| e.name)
                 .collect()
@@ -499,7 +499,7 @@ mod tests {
         assert_eq!(app.home_line(), Some(Home::Opened(0)));
         assert!(app.menu.is_none());
         let _ = app.update(read(&one));
-        assert_eq!(app.menu.as_ref().map(|m| m.kind), Some(MenuKind::Actions));
+        assert_eq!(app.menu.as_ref().map(|m| m.kind), Some(MenuKind::Item));
         assert!(names(&app).iter().any(|n| n == "Show in folder"));
         assert!(names(&app).iter().any(|n| n == "Never suggest it"));
         // A late timer for it opens nothing more.
@@ -525,7 +525,7 @@ mod tests {
         let _ = app.update(Message::HomeMenu(1));
         std::fs::remove_file(&two).unwrap();
         let _ = app.update(read(&two));
-        assert_eq!(app.menu.as_ref().map(|m| m.kind), Some(MenuKind::Actions));
+        assert_eq!(app.menu.as_ref().map(|m| m.kind), Some(MenuKind::Item));
         assert!(!names(&app).iter().any(|n| n == "Copy path"));
     }
 

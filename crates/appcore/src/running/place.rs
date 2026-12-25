@@ -139,11 +139,12 @@ impl Place {
 }
 
 #[cfg(windows)]
-pub use win::user_sid;
+pub use win::{owner_of_file, user_sid};
 
-/// This user's SID and who owns a pipe, from the Windows security API.
+/// This user's SID and who owns a pipe, a file or a folder, from the Windows security API.
 #[cfg(windows)]
 mod win {
+    use std::fs::File;
     use std::os::windows::io::AsRawHandle;
     use std::ptr::null_mut;
     use std::sync::OnceLock;
@@ -151,7 +152,7 @@ mod win {
     use windows_sys::core::PWSTR;
     use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE};
     use windows_sys::Win32::Security::Authorization::{
-        ConvertSidToStringSidW, GetSecurityInfo, SE_KERNEL_OBJECT,
+        ConvertSidToStringSidW, GetSecurityInfo, SE_FILE_OBJECT, SE_KERNEL_OBJECT, SE_OBJECT_TYPE,
     };
     use windows_sys::Win32::Security::{
         GetTokenInformation, TokenUser, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
@@ -207,17 +208,24 @@ mod win {
     }
 
     /// Whether this user owns the pipe that `pipe` is open on.
-    pub fn owned_by_me(pipe: &std::fs::File) -> bool {
-        let Some(me) = user_sid() else {
-            return false;
-        };
+    pub fn owned_by_me(pipe: &File) -> bool {
+        let owner = owner(pipe, SE_KERNEL_OBJECT);
+        owner.is_some() && owner.as_deref() == user_sid()
+    }
+
+    /// The SID of who owns the file or folder that `file` is open on, with `READ_CONTROL`.
+    pub fn owner_of_file(file: &File) -> Option<String> {
+        owner(file, SE_FILE_OBJECT)
+    }
+
+    fn owner(of: &File, kind: SE_OBJECT_TYPE) -> Option<String> {
         let mut owner: PSID = null_mut();
         let mut sd: PSECURITY_DESCRIPTOR = null_mut();
         // SAFETY: an open handle; `owner` points into `sd`, which is freed below.
         let err = unsafe {
             GetSecurityInfo(
-                pipe.as_raw_handle(),
-                SE_KERNEL_OBJECT,
+                of.as_raw_handle(),
+                kind,
                 OWNER_SECURITY_INFORMATION,
                 &mut owner,
                 null_mut(),
@@ -227,13 +235,13 @@ mod win {
             )
         };
         if err != 0 {
-            return false;
+            return None;
         }
         // SAFETY: `owner` is the valid SID GetSecurityInfo returned.
-        let mine = unsafe { sid_text(owner) }.is_some_and(|s| s == me);
+        let owner = unsafe { sid_text(owner) };
         // SAFETY: allocated by GetSecurityInfo, freed once.
         unsafe { LocalFree(sd) };
-        mine
+        owner
     }
 }
 

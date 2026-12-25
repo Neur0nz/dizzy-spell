@@ -1,6 +1,6 @@
 //! What the disk and the system say of entries that are to be deleted together
-//! (`appcore::aside`), and the two ways they go: into the Recycle Bin in one operation, or for
-//! good once the person said so. All of it waits for the disk: off the interface thread.
+//! (`appcore::aside`), and the two ways they go: into the bin, or for good once the person said
+//! so. All of it waits for the disk: off the interface thread.
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -8,6 +8,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
 
+use appcore::actions::Stays;
 use appcore::aside::{Held, Kept, Reach, Stamp};
 use oskit::path::below;
 
@@ -17,6 +18,9 @@ mod imp;
 #[cfg(not(windows))]
 #[path = "recycle/unix.rs"]
 mod imp;
+
+#[cfg(any(windows, test))]
+mod whole;
 
 /// What happens to an entry of a drive that is sent to the bin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -248,7 +252,12 @@ pub fn bin(path: &Path) -> Bin {
     imp::bin(path)
 }
 
-/// Send all of `paths` to the bin in one operation. `Err` says what the system said; some may
+/// Move `path` to the bin. It is never deleted for good: where no bin takes it, it stays.
+pub fn throw(path: &Path) -> Result<(), Stays> {
+    imp::throw(path)
+}
+
+/// Send all of `paths` to the bin. `Err` says what the system said; some may
 /// have gone all the same (`left`).
 pub fn move_all(paths: &[PathBuf]) -> Result<(), String> {
     if paths.is_empty() {

@@ -97,6 +97,8 @@ libc.workspace = true
 # A file on the clipboard (CF_HDROP), for the right-click menu's Copy; already in the tree
 # through iced's clipboard.
 clipboard-win = "5.4"
+# A file to the Recycle Bin by the shell's ITransferSource, which only ever recycles.
+trash = { version = "5", default-features = false, features = ["coinit_apartmentthreaded"] }
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Security",

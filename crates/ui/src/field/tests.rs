@@ -600,7 +600,8 @@ fn press(
     let renderer = crate::view::testing::renderer();
     let mut field = super::Field::new("", "abcd")
         .on_input(|s| s)
-        .before(Some("before".into()));
+        .before(Some("before".into()))
+        .after(Some(|shift| format!("after, shift {shift}")));
     let mut tree = Tree::new(&field as &dyn Widget<String, iced::Theme, iced::Renderer>);
     let bounds = Size::new(300.0, 40.0);
     let limits = iced::advanced::layout::Limits::new(Size::ZERO, bounds);
@@ -649,6 +650,25 @@ fn backspace_at_the_start_goes_to_what_is_before_the_field() {
     assert_eq!(back(0..0).as_deref(), Some("before"));
     assert_eq!(back(0..2).as_deref(), Some("cd"));
     assert_eq!(back(1..1).as_deref(), Some("bcd"));
+}
+
+#[test]
+fn delete_at_the_end_goes_to_what_is_after_the_field() {
+    use iced::keyboard::{key::Named, Key, Modifiers};
+    let delete = |selected, held| press(selected, Key::Named(Named::Delete), None, held).0;
+    let none = Modifiers::empty();
+    assert_eq!(delete(4..4, none).as_deref(), Some("after, shift false"));
+    assert_eq!(
+        delete(4..4, Modifiers::SHIFT).as_deref(),
+        Some("after, shift true")
+    );
+    // Text to delete comes first.
+    assert_eq!(delete(3..3, none).as_deref(), Some("abc"));
+    assert_eq!(delete(2..4, none).as_deref(), Some("ab"));
+    assert_ne!(
+        delete(4..4, Modifiers::COMMAND).as_deref(),
+        Some("after, shift false")
+    );
 }
 
 #[test]

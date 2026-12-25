@@ -74,7 +74,7 @@ pub(crate) fn with_menu<'a>(app: &'a App, window: El<'a>, top: f32) -> El<'a> {
                 },
             )
         }
-        (MenuKind::Actions, None) => (
+        (MenuKind::Item | MenuKind::Actions, None) => (
             Alignment::End,
             Alignment::End,
             Padding {
@@ -215,7 +215,8 @@ fn menu_box<'a>(
         );
     } else if menu.kind != MenuKind::Order && !pointed {
         let (lead, hint) = match menu.kind {
-            MenuKind::Actions => (
+            MenuKind::Actions => (String::new(), "Search actions"),
+            MenuKind::Item => (
                 app.menu_is_of()
                     .map(|name| fit_text(&name, lead_room, tk::CAPTION))
                     .unwrap_or_default(),
@@ -535,7 +536,7 @@ pub(crate) fn sheet_title(app: &App, menu: &Menu) -> String {
     if of_table(menu.kind) {
         return menu_heading(menu).unwrap_or(app.columns_title()).into();
     }
-    let item = app.selected_item().filter(|_| !app.window_actions_only());
+    let item = app.selected_item().filter(|_| menu.kind == MenuKind::Item);
     let room = menu_width(app, menu) - 2.0 * (MENU_FRAME + tk::SPACE_MD);
     item.map(|i| fit_text(&data::shown(&i.name), room, tk::sizes().body))
         .unwrap_or_default()
@@ -564,7 +565,7 @@ fn menu_width(app: &App, menu: &Menu) -> f32 {
         MenuKind::Title(_) | MenuKind::Order => 220.0,
         MenuKind::Status => STATUS_W,
         MenuKind::Filter | MenuKind::Save => 340.0,
-        MenuKind::Actions | MenuKind::Columns => tk::MENU_W,
+        MenuKind::Item | MenuKind::Actions | MenuKind::Columns => tk::MENU_W,
     }
 }
 
@@ -608,7 +609,10 @@ fn entry_height(e: &crate::Entry, width: f32) -> f32 {
 /// the actions, as Android's overflow actions do, and the order. A long press's menu stays at the
 /// finger, and a tablet's others at their button, columns under their header.
 pub(crate) fn sheet(app: &App, menu: &Menu) -> bool {
-    let kind = matches!(menu.kind, MenuKind::Actions | MenuKind::Order) || of_table(menu.kind);
+    let kind = matches!(
+        menu.kind,
+        MenuKind::Item | MenuKind::Actions | MenuKind::Order
+    ) || of_table(menu.kind);
     crate::system::touch() && menu.anchor.is_none() && (kind || app.phone())
 }
 
@@ -707,7 +711,7 @@ fn list_room(app: &App, menu: &Menu, title: &str) -> f32 {
     }
     let around = match menu.kind {
         // Over the footer, with a margin above.
-        MenuKind::Actions | MenuKind::Order | MenuKind::Status => {
+        MenuKind::Item | MenuKind::Actions | MenuKind::Order | MenuKind::Status => {
             crate::bar::height(app) + tk::SPACE_MD + tk::SPACE_MD
         }
         // Under the query line, with a margin below.

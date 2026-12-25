@@ -207,7 +207,10 @@ pub enum Press {
     /// Ctrl+Shift+Enter: start the selected app as administrator (Windows).
     CtrlShiftEnter,
     Esc,
+    /// Ctrl+K: the Actions menu, of what the window does.
     CtrlK,
+    /// Shift+F10 or the Menu key: the selected entry's menu.
+    Menu,
     CtrlI,
     CtrlC,
     CtrlShiftC,

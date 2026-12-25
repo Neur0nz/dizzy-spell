@@ -195,10 +195,9 @@ impl App {
                     return page.map_or_else(Task::none, |p| self.update(Message::MenuPage(p)));
                 }
                 Press::Esc => return self.close_menu(),
-                // From a right-click's menu, Ctrl+K goes to the searchable one.
-                Press::CtrlK if m.kind == MenuKind::Actions && m.anchor.is_none() => {
-                    return self.close_menu()
-                }
+                Press::CtrlK if m.kind == MenuKind::Actions => return self.close_menu(),
+                Press::Menu if m.kind == MenuKind::Item => return self.close_menu(),
+                Press::Menu => return self.open_item_menu(),
                 Press::CtrlK => {
                     self.drop_menu();
                     return self.open_menu(MenuKind::Actions);
@@ -213,9 +212,14 @@ impl App {
                 | Press::Tab
                 | Press::ShiftTab
                 | Press::Left
-                | Press::Backspace
-                | Press::Delete
-                | Press::ShiftDelete => {}
+                | Press::Backspace => {}
+                // The menu is of what these take away.
+                Press::Delete | Press::ShiftDelete => {
+                    if m.kind == MenuKind::Item && self.deleting.is_none() {
+                        let close = self.close_menu();
+                        return Task::batch([close, self.press(key)]);
+                    }
+                }
                 Press::CtrlF if m.kind == MenuKind::Filter => return self.close_menu(),
                 // Filters are of files.
                 Press::CtrlF | Press::CtrlS if self.procs.is_some() => {}
@@ -227,7 +231,7 @@ impl App {
                     self.drop_menu();
                     return self.open_menu(MenuKind::Save);
                 }
-                // The actions menu lists these keys as working from anywhere: close the
+                // The menus list these keys as working from anywhere: close the
                 // menu, then act.
                 Press::CtrlEnter
                 | Press::CtrlShiftEnter
@@ -294,18 +298,16 @@ impl App {
             Press::CtrlEnter | Press::CtrlShiftEnter => self.update(Message::Reveal),
             Press::Esc => self.update(Message::ClearQuery),
             Press::CtrlK => self.open_menu(MenuKind::Actions),
+            Press::Menu => self.open_item_menu(),
             Press::CtrlI => self.update(Message::TogglePreview),
             Press::CtrlC => self.update(Message::CopyPath),
             Press::CtrlShiftC => self.update(Message::CopyName),
             Press::F12 => self.update(Message::Shell(ForShell::ToggleTheme)),
             Press::CtrlComma => self.update(Message::OpenSettings),
             Press::CtrlO if self.summon => Task::done(Message::Shell(ForShell::OpenFull)),
-            Press::CtrlO
-            | Press::Left
-            | Press::Right
-            | Press::Backspace
-            | Press::Delete
-            | Press::ShiftDelete => Task::none(),
+            Press::CtrlO | Press::Left | Press::Right | Press::Backspace => Task::none(),
+            Press::Delete => self.delete_key(false),
+            Press::ShiftDelete => self.delete_key(true),
             Press::CtrlShiftD if space::offered() => {
                 Task::done(Message::Shell(ForShell::OpenSpace(None, String::new())))
             }

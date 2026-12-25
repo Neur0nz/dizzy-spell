@@ -1,7 +1,7 @@
 //! The watcher's thread: takes events in, batches them, and applies them when they settle.
 
 use super::aside::{Aside, Probed};
-use super::catch_up::{send_found, Found};
+use super::catch_up::{remove_entries, send_found, Found};
 use super::handle::{is_wake, wake_event, ShareNow};
 use super::idle::IDLE_CHECK;
 use super::lost::RETRY_CHECK;
@@ -15,6 +15,7 @@ use crate::changes;
 use notify::event::{AccessKind, ModifyKind, RenameMode};
 use notify::{Event, EventKind};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
@@ -124,6 +125,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         while !self.stop.load(Relaxed) {
             self.aside_tick()?;
             self.places_tick()?;
+            self.gone_tick()?;
             self.idle_tick()?;
             self.waited_tick()?;
             if PER_FOLDER {
@@ -242,6 +244,25 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         } else {
             self.lists.insert(dir.to_path_buf());
         }
+    }
+
+    /// Take out of the index what this program took off the disk (`WatchHandle::gone`).
+    pub(super) fn gone_tick(&mut self) -> Result<(), Closed> {
+        let gone = std::mem::take(&mut *self.w.gone.lock().unwrap());
+        for p in &gone {
+            // A root's own entry stays, as when its drive goes.
+            let root = self.w.root_of(p).filter(|r| *r != p);
+            let there = std::fs::symlink_metadata(p);
+            if root.is_none() || !there.is_err_and(|e| e.kind() == ErrorKind::NotFound) {
+                continue;
+            }
+            self.w.forget(p);
+            if let Some(a) = self.aside.as_mut().filter(|a| p.starts_with(&a.tree)) {
+                a.gone.push(p.clone());
+            }
+            remove_entries(&*self.sink, p)?;
+        }
+        Ok(())
     }
 
     /// List the folders that waited long enough.
@@ -611,6 +632,41 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         handle.stop();
+    }
+
+    /// What this program took away leaves the index at once, with what is in it, though its
+    /// folder would wait to be listed; what is there, or in no root, changes nothing.
+    #[test]
+    fn what_this_program_deleted_does_not_wait_for_its_folder() {
+        let d = testkit::TempDir::new();
+        let root = crate::path::normalise(d.path()).unwrap();
+        std::fs::create_dir_all(root.join("sub/in")).unwrap();
+        for f in ["file", "stays", "sub/in/deep"] {
+            std::fs::write(root.join(f), b"1").unwrap();
+        }
+        let watcher = Watcher::new(std::slice::from_ref(&root), &WatchOptions::default()).unwrap();
+        let ix = live(&watcher.walk());
+        let mut run = Run::new(watcher, Live(ix.0.clone()));
+        let tell = |run: &mut Run<Live>, names: &[&str]| {
+            let paths = names.iter().map(|n| root.join(n));
+            run.w.gone.lock().unwrap().extend(paths);
+            run.gone_tick().unwrap();
+        };
+        std::fs::remove_file(root.join("file")).unwrap();
+        std::fs::remove_dir_all(root.join("sub")).unwrap();
+        tell(&mut run, &["file", "stays", "sub", "../elsewhere"]);
+        for gone in ["file", "sub", "sub/in", "sub/in/deep"] {
+            assert!(ix.find(&root.join(gone)).is_none(), "{gone}");
+        }
+        assert!(ix.find(&root.join("stays")).is_some());
+        assert!(run.w.gone.lock().unwrap().is_empty());
+        // Its drive went, say: a root keeps its entry.
+        std::fs::remove_dir_all(&root).unwrap();
+        tell(&mut run, &[""]);
+        run.w.gone.lock().unwrap().push(root.clone());
+        run.gone_tick().unwrap();
+        assert!(ix.find(&root).is_some());
+        std::fs::create_dir(&root).unwrap();
     }
 
     /// A folder let through that waits for a long walk is listed when the walk is done, however
