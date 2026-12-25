@@ -7,14 +7,21 @@
 //! own would cost every frame. `Drawn` is the sheet laid out once (offsets of every row and
 //! column, each cell's box and look); the widget only culls and paints.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+use iced::advanced::graphics::text::{current_version, Version};
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer::{self, Quad, Renderer as _};
-use iced::advanced::text::{self, Renderer as _};
+use iced::advanced::text::{self, Paragraph as _, Renderer as _};
 use iced::advanced::widget::{tree, Tree, Widget};
 use iced::alignment::Vertical;
 use iced::{mouse, Border, Color, Element, Font, Length, Pixels, Point, Rectangle, Size};
 
+use crate::found::Find;
 use crate::tokens::Tokens;
+
+type Paragraph = <iced::Renderer as text::Renderer>::Paragraph;
 
 /// Room for the row numbers at the left and the column letters on top.
 pub const HEAD_W: f32 = 34.0;
@@ -121,6 +128,20 @@ impl Drawn {
         HEAD_H + self.ys.last().copied().unwrap_or(0.0)
     }
 
+    /// Where cell `i` of `cells` is in the grid, with the row number and column letter that stay
+    /// in view before it.
+    pub fn spot(&self, i: usize) -> Option<Rectangle> {
+        let p = self.cells.get(i)?;
+        let (x, y) = (self.xs[p.col as usize], self.ys[p.row as usize]);
+        let right = (p.col + p.cols) as usize;
+        let foot = (p.row + p.rows) as usize;
+        let size = Size::new(
+            HEAD_W + self.xs[right.min(self.xs.len() - 1)] - x,
+            HEAD_H + self.ys[foot.min(self.ys.len() - 1)] - y,
+        );
+        Some(Rectangle::new(Point::new(x, y), size))
+    }
+
     /// The cells that reach into rows `r0..r1`: merged ones that start above them, then the
     /// rest in the order of `cells`.
     pub fn in_rows(&self, r0: usize, r1: usize) -> impl Iterator<Item = &Placed> {
@@ -145,13 +166,36 @@ fn span(edges: &[f32], from: f32, to: f32) -> (usize, usize) {
     (a, b.max(a))
 }
 
+/// The cells with a match drawn so far, laid out. A renderer draws a paragraph after the widget
+/// is done, so it has to be kept.
+#[derive(Default)]
+struct Marked {
+    of: Option<Of>,
+    /// By row and column: the text, and where in it the matches are.
+    cells: HashMap<(u32, u32), (Paragraph, Vec<Rectangle>)>,
+}
+
+/// What `Marked` holds for: the sheet by its address, and what else tells how a cell looks.
+#[derive(PartialEq)]
+struct Of {
+    sheet: usize,
+    find: Find,
+    ink: Color,
+    fonts: Version,
+}
+
+/// More cells than this are let go before the next frame: some screens of them.
+const KEEP_MARKED: usize = 2_000;
+
 pub struct Grid<'a> {
     drawn: &'a Drawn,
     t: Tokens,
+    find: &'a Find,
 }
 
-pub fn grid(drawn: &Drawn, t: Tokens) -> Grid<'_> {
-    Grid { drawn, t }
+/// `drawn`, with what `find` finds in its cells marked.
+pub fn grid<'a>(drawn: &'a Drawn, t: Tokens, find: &'a Find) -> Grid<'a> {
+    Grid { drawn, t, find }
 }
 
 /// Light text on a dark fill, dark on a light one.
@@ -188,6 +232,37 @@ impl Grid<'_> {
         }
     }
 
+    /// A cell's text laid out from its left with `hits` marked, and where in it those are.
+    fn marked(
+        &self,
+        p: &Placed,
+        hits: &[(usize, usize)],
+        width: f32,
+        ink: Color,
+    ) -> (Paragraph, Vec<Rectangle>) {
+        let look = &self.drawn.looks[p.look as usize];
+        let spans: Vec<text::Span<'_, (), Font>> =
+            vec![text::Span::new(p.text.as_str()).color(ink)];
+        let (spans, marked) = crate::found::mark_at(self.t, spans, hits);
+        let para = Paragraph::with_spans(text::Text {
+            content: spans.as_slice(),
+            bounds: Size::new(width, UNBOUNDED),
+            size: Pixels(look.size),
+            line_height: text::LineHeight::Relative(1.2),
+            font: look.font,
+            align_x: text::Alignment::Default,
+            align_y: Vertical::Top,
+            shaping: text::Shaping::Advanced,
+            wrapping: if look.wrap {
+                text::Wrapping::WordOrGlyph
+            } else {
+                text::Wrapping::None
+            },
+        });
+        let marks = marked.iter().flat_map(|&i| para.span_bounds(i)).collect();
+        (para, marks)
+    }
+
     fn edge_color(&self, e: &Edge) -> Color {
         match e.color {
             Some(c) if !(self.t.dark && c.r.max(c.g).max(c.b) < 0.3) => c,
@@ -209,7 +284,11 @@ fn quad(renderer: &mut iced::Renderer, r: Rectangle, color: Color) {
 
 impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Grid<'_> {
     fn tag(&self) -> tree::Tag {
-        tree::Tag::stateless()
+        tree::Tag::of::<RefCell<Marked>>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(RefCell::new(Marked::default()))
     }
 
     fn size(&self) -> Size<Length> {
@@ -230,7 +309,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Grid<'_> {
 
     fn draw(
         &self,
-        _tree: &Tree,
+        tree: &Tree,
         renderer: &mut iced::Renderer,
         _theme: &iced::Theme,
         _style: &renderer::Style,
@@ -269,6 +348,20 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Grid<'_> {
             )
         };
 
+        let mut marked = tree.state.downcast_ref::<RefCell<Marked>>().borrow_mut();
+        let of = Of {
+            sheet: std::ptr::from_ref(d) as usize,
+            find: self.find.clone(),
+            ink: t.match_ink,
+            fonts: current_version(),
+        };
+        if marked.of.as_ref() != Some(&of) || marked.cells.len() > KEEP_MARKED {
+            *marked = Marked {
+                of: Some(of),
+                cells: HashMap::new(),
+            };
+        }
+        let kept = &mut marked.cells;
         renderer.with_layer(cells_view, |renderer| {
             quad(renderer, cells_view, t.surface);
             // Grid lines, under fills and merged cells as in Excel.
@@ -353,6 +446,14 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Grid<'_> {
                     UNBOUNDED
                 };
                 let ink = self.ink(look, p.ink);
+                let hits = match kept.contains_key(&(p.row, p.col)) {
+                    false => self.find.all(&p.text),
+                    true => Vec::new(),
+                };
+                if !hits.is_empty() {
+                    let marked = self.marked(p, &hits, width, ink);
+                    kept.insert((p.row, p.col), marked);
+                }
                 let content = text::Text {
                     content: p.text.clone(),
                     bounds: Size::new(width, UNBOUNDED),
@@ -374,7 +475,33 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Grid<'_> {
                 let lines = 1 + p.text.matches('\n').count();
                 let reach = p.text.chars().count() as f32 * look.size * 0.62 + 2.0 * PAD;
                 let tall = look.size * 1.2 * lines as f32 > r.height;
-                if look.wrap || tall || reach > clip.width {
+                if let Some((para, marks)) = kept.get(&(p.row, p.col)) {
+                    // Its place is its top left; the text's, the side it is aligned to.
+                    let size = para.min_bounds();
+                    let corner = Point::new(
+                        match p.align_x {
+                            text::Alignment::Center => x - size.width / 2.0,
+                            text::Alignment::Right => x - size.width,
+                            _ => x,
+                        },
+                        match look.align_y {
+                            Vertical::Top => y,
+                            Vertical::Center => y - size.height / 2.0,
+                            Vertical::Bottom => y - size.height,
+                        },
+                    );
+                    renderer.with_layer(clip, |renderer| {
+                        for mark in marks {
+                            let mark = Quad {
+                                bounds: *mark + (corner - Point::ORIGIN),
+                                border: crate::styles::hit_edge(),
+                                ..Quad::default()
+                            };
+                            renderer.fill_quad(mark, t.match_bg);
+                        }
+                        renderer.fill_paragraph(para, corner, ink, clip.expand(1.0));
+                    });
+                } else if look.wrap || tall || reach > clip.width {
                     // tiny-skia masks text only when its own clip is not within the layer's.
                     let wider = clip.expand(1.0);
                     renderer.with_layer(clip, |renderer| {

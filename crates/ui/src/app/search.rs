@@ -1316,6 +1316,9 @@ mod tests {
         run(&mut app, task);
         assert_eq!(quotes(&app), ["The budget for 2027", "BUDGET again"]);
         assert_eq!(source.0.load(Ordering::Relaxed), 2);
+        // What the preview of one marks.
+        let budget = crate::found::Find::new(&["budget".into()]);
+        assert_eq!(app.found_by(), budget);
     }
 
     #[test]

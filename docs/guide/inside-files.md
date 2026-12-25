@@ -1,7 +1,8 @@
 # Search inside files
 
 `content:budget` reads the files that match the rest of the search and lists those whose text holds
-the word.
+the word. The preview of a file found this way (Ctrl+I) opens at the first match, with every match
+marked: in text, code, Markdown, documents, spreadsheets and PDFs.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../images/inside-dark.png">

@@ -180,7 +180,8 @@ pub enum Message {
     PaneWaited(u64),
     /// The preview was scrolled to its end: read further, if the file goes on.
     PreviewMore,
-    /// A text preview shows lines `.0..=.1` and nears the end of the window it holds.
+    /// A text preview shows lines `.0..=.1` and nears the end of the window it holds, or a PDF
+    /// shows those pages.
     PreviewLines(usize, usize),
     /// Show another sheet of the previewed workbook.
     PreviewSheet(usize),

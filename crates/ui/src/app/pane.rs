@@ -1,5 +1,6 @@
 //! What the preview pane shows, and reading it.
 
+use crate::found::Find;
 use crate::*;
 
 /// How long the pane goes on showing the last entry while the preview of the one selected since is
@@ -189,10 +190,14 @@ impl App {
         }
         let mut ask = preview::Ask::new(row.path.clone(), row.size, row.modified, self.tokens.dark)
             .folder(row.is_dir)
-            .sized(self.pane_width(), self.scale.unwrap_or(1.0));
+            .sized(self.pane_width(), self.scale.unwrap_or(1.0))
+            .finding(self.found_by());
         // The same file again (the index changed, the theme did): keep the depth, sheet and
-        // window shown, so the pane does not jump back to the first lines.
-        if let Some(p) = shown {
+        // window shown, so the pane does not jump back to the first lines. Found by other words,
+        // it goes to where those are.
+        let same_words = |p: &&Arc<preview::Preview>| !ask.seek || p.ask.find == ask.find;
+        if let Some(p) = shown.filter(same_words) {
+            ask.seek = false;
             ask.depth = p.ask.depth;
             ask.part = p.ask.part;
             ask.from = p.ask.from;
@@ -213,6 +218,18 @@ impl App {
             return read;
         }
         Task::batch([self.hold_pane(reading), read])
+    }
+
+    /// The words that found the selected file by its text: its row shows a line of that. None for
+    /// one found by its name.
+    pub(crate) fn found_by(&self) -> Find {
+        let inside = self.selected_item().is_some_and(|i| i.quote.is_some());
+        let run = self.run.handle.as_ref().filter(|_| self.list.quotes);
+        match run {
+            _ if !inside => Find::default(),
+            Some(h) => Find::new(&h.query().content),
+            None => Find::new(&self.list_words()),
+        }
     }
 
     /// Nothing to preview: the pane goes empty, and what is still being read is not waited for.
@@ -275,9 +292,13 @@ impl App {
     }
 
     pub(crate) fn show(&mut self, p: Option<Arc<preview::Preview>>) {
-        let path = |p: &Option<Arc<preview::Preview>>| p.as_ref().map(|p| p.ask.path.clone());
-        // Lines the last file showed are not to be read in this one.
-        if path(&self.shown) != path(&p) {
+        let of = |p: &Option<Arc<preview::Preview>>| {
+            let ask = p.as_ref().map(|p| &p.ask)?;
+            Some((ask.path.clone(), ask.find.clone()))
+        };
+        // Lines the last file showed are not to be read in this one, nor in the same one found by
+        // other words, which starts where those are.
+        if of(&self.shown) != of(&p) {
             self.preview_need = None;
         }
         // The same one again, as after each re-run while files change, is there already.
@@ -301,6 +322,14 @@ impl App {
             md.put_back(drawn);
         }
         self.markdown = markdown(&p).map(|md| md.take()).unwrap_or_default();
+        // Read again in part or in colour, the file still starts at its first match.
+        let again = self.shown.as_ref().zip(p.as_ref()).is_some_and(|(a, b)| {
+            let of = |p: &preview::Preview| (p.ask.path.clone(), p.ask.part, p.ask.find.clone());
+            b.at.is_none() && of(a) == of(b)
+        });
+        if !again {
+            self.preview_at = p.as_ref().and_then(|p| p.at);
+        }
         self.shown = p;
     }
 
@@ -353,12 +382,9 @@ impl App {
         Task::none()
     }
 
-    /// Lines `first` to `last` of a long file are in view.
+    /// Lines `first` to `last` of a long file, or those pages of a PDF, are in view.
     pub(crate) fn preview_lines(&mut self, first: usize, last: usize) -> Task<Message> {
         let Some(p) = self.shown.as_ref() else {
-            return Task::none();
-        };
-        let preview::Body::Lines(l) = &p.body else {
             return Task::none();
         };
         // On its way out, a file reads no further, unless it is gone back to.
@@ -366,6 +392,17 @@ impl App {
             self.preview_need = Some((first, last));
             return Task::none();
         }
+        let l = match &p.body {
+            preview::Body::Lines(l) => l,
+            preview::Body::Pages(pages) if !pages.has(first, last) => {
+                let ask = p.ask.pages(first, last);
+                return match ask == p.ask {
+                    true => Task::none(),
+                    false => self.read_preview(ask),
+                };
+            }
+            _ => return Task::none(),
+        };
         // The window centred on the view, starting on a multiple of 64 lines so that
         // small moves ask for the same one.
         let mid = (first + last) / 2;

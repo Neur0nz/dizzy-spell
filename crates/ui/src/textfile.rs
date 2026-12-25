@@ -193,6 +193,39 @@ impl Index {
         }))
     }
 
+    /// The first line shown that holds a match. None without one, or once `stopped`. Reads the
+    /// file a block of whole lines at a time, so one that goes on over the end of a block is
+    /// passed over.
+    pub fn first(
+        &self,
+        path: &Path,
+        find: &crate::found::Find,
+        stopped: impl Fn() -> bool,
+    ) -> std::io::Result<Option<usize>> {
+        const BLOCK: u64 = 1 << 20;
+        let mut f = std::fs::File::open(path)?;
+        let mut bytes = Vec::new();
+        let mut mark = 0;
+        while mark < self.marks.len() && !stopped() {
+            let from = self.marks[mark];
+            let next = self.marks.partition_point(|&m| m < from + BLOCK);
+            let next = next.max(mark + 1);
+            let to = self.marks.get(next).copied().unwrap_or(self.end);
+            // Of one endless line no more than its start is shown.
+            let len = to.saturating_sub(from).min(16 * BLOCK);
+            f.seek(SeekFrom::Start(from))?;
+            bytes.clear();
+            (&mut f).take(len).read_to_end(&mut bytes)?;
+            let (text, _) = self.encoding.decode_without_bom_handling(&bytes);
+            if let Some(at) = find.first(&text) {
+                let before = memchr::memchr_iter(b'\n', &text.as_bytes()[..at]).count();
+                return Ok(Some(mark * STEP + before));
+            }
+            mark = next;
+        }
+        Ok(None)
+    }
+
     /// Lines `from..from + n` (fewer at the end), without their line ends; what the encoding
     /// does not know is replaced.
     pub fn read(&self, path: &Path, from: usize, n: usize) -> std::io::Result<Vec<String>> {

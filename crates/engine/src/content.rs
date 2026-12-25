@@ -42,6 +42,7 @@ mod known;
 mod words;
 
 pub use known::{KnownFiles, KnownInside};
+pub use words::TextWords;
 
 // Under `--cfg shuttle` this module's own tests run on shuttle's locks and threads, which
 // choose the schedule (`shuttle_tests`).

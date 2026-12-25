@@ -47,7 +47,7 @@ mod users;
 pub use apps::{App, AppHit, APPS_SHOWN};
 pub use content::{
     ContentProgress, Guard as ContentGuard, KnownFiles, KnownInside, Recall, Recalled, TextSource,
-    Unread,
+    TextWords, Unread,
 };
 pub use folder::{index_folder_path, IndexFolder};
 pub use handle::{Count, Handle, TypeCounts};
