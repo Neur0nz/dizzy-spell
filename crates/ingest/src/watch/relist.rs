@@ -488,7 +488,9 @@ mod tests {
         assert_eq!(failed(), ["old.x", "other/old", "stays"].map(PathBuf::from));
         // A walk's listing says it too.
         std::fs::remove_dir(root.join("stays")).unwrap();
-        run.w.walk_trees(&[root.clone()], &mut |_| Ok(())).unwrap();
+        run.w
+            .walk_trees(std::slice::from_ref(&root), &mut |_| Ok(()))
+            .unwrap();
         assert!(!failed().contains(&PathBuf::from("stays")));
     }
 
