@@ -2,13 +2,16 @@
 
 use std::io::Read;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use super::colour::{colour_lines, syntax_for, theme};
 use super::{
-    Ask, Block, BlockKind, Body, DocRun, Entry, FileSlot, Kind, Lines, Markdown, Page, Picture,
-    Preview, Previews, Run, CACHE_BYTES, FILES, FIRST_DEPTH, MAX_DEPTH, MAX_PAGES, PAGE_WIDTH,
+    Ask, Block, BlockKind, Body, DocRun, Entry, FileSlot, Kind, Lines, Markdown, Page, Pages,
+    Picture, Preview, Previews, Run, CACHE_BYTES, FILES, FIRST_DEPTH, MAX_DEPTH, MAX_PAGES,
+    PAGE_WIDTH, WINDOW,
 };
+use crate::found::{At, Find};
 use crate::textfile::{self, TextFile};
 
 /// Pixels decoded for a picture when the window did not say (`Ask::sized`).
@@ -28,8 +31,23 @@ fn note(why: &str) -> Loaded {
 }
 
 impl Previews {
-    /// What `ask` shows; nothing when it was given up part way.
-    pub(super) fn load_body(&self, ask: &Ask) -> Option<Loaded> {
+    /// What `ask` shows, and with `seek` where the first match of its words is: `ask` is then
+    /// changed to what has it. Nothing when it was given up part way.
+    pub(super) fn load_body(&self, ask: &mut Ask, seek: bool) -> Option<(Body, bool, Option<At>)> {
+        loop {
+            let (body, more) = self.shown(ask, seek)?;
+            let at = seek.then(|| first_match(&body, &ask.find)).flatten();
+            // The kinds that are read from their start: on until it comes, or to the end.
+            let on = seek && at.is_none() && more && ask.depth < MAX_DEPTH;
+            if !on || self.moved_on(ask) {
+                return Some((body, more, at));
+            }
+            *ask = ask.deeper();
+        }
+    }
+
+    /// With `seek`, the kinds that need not be read from their start go to the first match.
+    fn shown(&self, ask: &mut Ask, seek: bool) -> Option<Loaded> {
         let kind = ask.kind();
         if kind != Kind::Folder
             && std::fs::metadata(&ask.path).is_ok_and(|m| m.is_file() && m.len() == 0)
@@ -37,7 +55,7 @@ impl Previews {
             return Some(note("Empty file"));
         }
         Some(match kind {
-            Kind::Text | Kind::Code => self.text(ask)?,
+            Kind::Text | Kind::Code => self.text(ask, seek)?,
             // These decoders run in the window's process, where nothing stops one that never
             // ends or fills the memory.
             Kind::Pdf | Kind::Doc(_) | Kind::Workbook if (self.broke)(&ask.path) => {
@@ -45,19 +63,63 @@ impl Previews {
             }
             // Read as text once, as it nests too deep further down, it stays text: the start
             // alone, asked for again while scrolling, may not.
-            Kind::Markdown if self.has_text(ask) => self.text(ask)?,
+            Kind::Markdown if self.has_text(ask) => self.text(ask, seek)?,
             Kind::Markdown => match markdown(ask) {
                 Some(shown) => shown,
-                None => self.text(ask)?,
+                None => self.text(ask, seek)?,
             },
             Kind::Picture => picture(ask, &|| self.moved_on(ask))?,
-            Kind::Workbook => decoded(workbook(ask)),
+            Kind::Workbook => {
+                if seek {
+                    self.find_sheet(ask);
+                }
+                decoded(workbook(ask))
+            }
             Kind::Csv => csv(ask),
-            Kind::Pdf => decoded(self.pdf(ask).transpose()?),
+            Kind::Pdf => decoded(self.pdf(ask, seek).transpose()?),
             Kind::Doc(format) => decoded(document(ask, format)),
             Kind::Archive(format) => decoded(listing(ask, format)),
             Kind::Folder => folder(ask),
         })
+    }
+}
+
+/// Where the first match in what `body` shows is.
+fn first_match(body: &Body, find: &Find) -> Option<At> {
+    let top = |row| At { row, part: 0.0 };
+    match body {
+        Body::Lines(l) => {
+            let mut text = String::new();
+            for line in &l.lines {
+                text.extend(line.iter().map(|r| r.text.as_str()));
+                text.push('\n');
+            }
+            let before = &text[..find.first(&text)?];
+            Some(top(
+                l.start + memchr::memchr_iter(b'\n', before.as_bytes()).count()
+            ))
+        }
+        Body::Doc(blocks) => blocks.iter().enumerate().find_map(|(row, b)| {
+            let text: String = b.runs.iter().map(|r| r.text.as_str()).collect();
+            let part = find.first(&text)? as f32 / text.len() as f32;
+            Some(At { row, part })
+        }),
+        Body::Markdown(md) => {
+            let items = md.items.lock().unwrap_or_else(PoisonError::into_inner);
+            crate::view::first_in_markdown(&items, find)
+        }
+        Body::Sheet(s) => {
+            let cells = s.drawn.cells.iter();
+            cells
+                .enumerate()
+                .find_map(|(i, c)| find.first(&c.text).map(|_| top(i)))
+        }
+        Body::Pages(p) => p.drawn.iter().find_map(|p| {
+            let marks = p.marks.iter().map(|m| m.y);
+            let part = marks.min_by(f32::total_cmp)?;
+            Some(At { row: p.index, part })
+        }),
+        _ => None,
     }
 }
 
@@ -108,16 +170,16 @@ impl Previews {
 
     /// A text file, or what stands for one that turns out not to be; nothing when it was given
     /// up part way.
-    fn text(&self, ask: &Ask) -> Option<Loaded> {
-        match self.lines(ask) {
+    fn text(&self, ask: &mut Ask, seek: bool) -> Option<Loaded> {
+        match self.lines(ask, seek) {
             Ok(lines) => Some(lines),
             Err(NoLines::NotText) => Some(binary(ask)),
             Err(NoLines::Stopped) => None,
         }
     }
 
-    /// A text file's window of lines.
-    fn lines(&self, ask: &Ask) -> Result<Loaded, NoLines> {
+    /// A text file's window of lines; with `seek` the one around the first match.
+    fn lines(&self, ask: &mut Ask, seek: bool) -> Result<Loaded, NoLines> {
         if !std::fs::metadata(&ask.path)?.is_file() {
             return Err(NoLines::NotText);
         }
@@ -134,6 +196,14 @@ impl Previews {
         }
         let file = file.as_mut().expect("read above");
         let total = file.index.lines;
+        if seek {
+            let stopped = || self.moved_on(ask);
+            let line = file.index.first(&ask.path, &ask.find, stopped)?;
+            // The first look has it, unless it is further down.
+            if let Some(line) = line.filter(|&l| l + FIRST_DEPTH / 2 > ask.depth) {
+                *ask = ask.window(line.saturating_sub(WINDOW / 2) / 64 * 64);
+            }
+        }
         let from = ask.from.min(total.saturating_sub(1));
         let mut raw = file.index.read(&ask.path, from, ask.depth)?;
         if from == 0 && raw.len() == total && raw.iter().all(|l| l.trim().is_empty()) {
@@ -311,61 +381,153 @@ fn decoded(got: dizzy_preview::Result<Loaded>) -> Loaded {
     }
 }
 
-/// How wide to draw pages for a pane that asks for `px`, when together they are `tall` times
-/// as high as they are wide: as wide as asked while they fit in `CACHE_BYTES`, but never
-/// under `PAGE_WIDTH`. The first pages of a long PDF are so drawn sharp on a wide pane, and
-/// reading on through many costs no more memory than on a narrow one.
-pub(super) fn page_width(px: u32, tall: f32) -> u32 {
-    let fits = (CACHE_BYTES as f32 / 4.0 / tall.max(0.01)).sqrt() as u32;
-    px.min(fits).max(PAGE_WIDTH)
-}
+/// How long a PDF or a workbook is searched for the first match before its preview shows from the
+/// top: about 500 pages of text take a second.
+const SEEK_FOR: Duration = Duration::from_millis(1_500);
 
 impl Previews {
-    /// The first pages: two at first (one would fill the box, leaving nothing to scroll that
-    /// asks for more), then eight, then up to `MAX_PAGES`. Nothing when the selection moves on
-    /// while they are drawn.
-    fn pdf(&self, ask: &Ask) -> dizzy_preview::Result<Option<Loaded>> {
+    /// Make `ask` one for the sheet with the first match, as deep as that is.
+    fn find_sheet(&self, ask: &mut Ask) {
+        let began = Instant::now();
+        let read = |tab| {
+            let cols = crate::sheets::MAX_COLS;
+            dizzy_preview::sheet::read(&ask.path, tab, MAX_DEPTH as u32, cols).ok()
+        };
+        // The sheet shown first, then the others in order.
+        let Some(first) = read(ask.part) else { return };
+        let (shown, sheets) = (first.sheet, first.sheets.len());
+        let row = |g: &dizzy_preview::sheet::Grid| {
+            let cell = g.cells.iter().find(|c| ask.find.first(&c.text).is_some())?;
+            Some((g.sheet, cell.row as usize))
+        };
+        let others = || {
+            (0..sheets)
+                .filter(|&tab| tab != shown)
+                .take_while(|_| began.elapsed() < SEEK_FOR && !self.moved_on(ask))
+                .find_map(|tab| row(&read(Some(tab))?))
+        };
+        if let Some((sheet, row)) = row(&first).or_else(others) {
+            ask.part = (sheet != shown).then_some(sheet).or(ask.part);
+            while ask.depth <= row && ask.depth < MAX_DEPTH {
+                *ask = ask.deeper();
+            }
+        }
+    }
+
+    /// The pages `ask` is for, and those drawn before that are near them. Nothing when the
+    /// selection moves on while they are drawn.
+    fn pdf(&self, ask: &mut Ask, seek: bool) -> dizzy_preview::Result<Option<Loaded>> {
         let doc = dizzy_preview::pdf::Document::open(&ask.path)?;
         let total = doc.pages();
-        // How many pages an ask is for, and how wide.
-        let sizes = |ask: &Ask| {
-            let want = (ask.depth / FIRST_DEPTH * 2).clamp(2, MAX_PAGES).min(total);
-            let heights = (0..want)
-                .filter_map(|i| doc.page_size(i))
-                .map(|(w, h)| h / w);
-            (want, page_width(ask.px, heights.sum()))
-        };
-        let (want, width) = sizes(ask);
-        // Reading on, the pages shown are the same again: drawn a second time they would also
-        // be new pictures to the renderer, which would upload them all once more.
-        let shown = self.latest_of(ask);
-        let mut pages = match shown.as_deref() {
+        if seek {
+            let began = Instant::now();
+            let found = (0..total)
+                .take_while(|_| began.elapsed() < SEEK_FOR && !self.moved_on(ask))
+                .find(|&i| {
+                    let text = doc.text(i);
+                    text.is_ok_and(|page| ask.find.first(&page.text).is_some())
+                });
+            if let Some(i) = found.filter(|&i| i > 0) {
+                *ask = ask.pages(i - 1, i + 1);
+            }
+        }
+        let from = ask.from.min(total.saturating_sub(1));
+        let want = from..(from + ask.depth.clamp(1, MAX_PAGES)).min(total);
+        let mut ends = Vec::with_capacity(total);
+        let mut end = 0.0;
+        for i in 0..total {
+            let high = doc.page_size(i).map_or(1.0, |(w, h)| h / w);
+            end += if high.is_finite() {
+                high.clamp(0.01, 1000.0)
+            } else {
+                1.0
+            };
+            ends.push(end);
+        }
+        // The pages shown are the same again: drawn a second time they would also be new
+        // pictures to the renderer, which would upload them all once more.
+        let before = self.latest_of(ask);
+        let mut had: Vec<Page> = match before.as_deref() {
             Some(Preview {
                 ask: before,
-                body: Body::Pages { pages, .. },
+                body: Body::Pages(p),
                 ..
-            }) if sizes(before).1 == width => pages.iter().take(want).cloned().collect(),
-            _ => Vec::with_capacity(want),
+            }) if before.px == ask.px => p.drawn.clone(),
+            _ => Vec::new(),
         };
-        for i in pages.len()..want {
+        let same_words = before.is_some_and(|b| b.ask.find == ask.find);
+        let mut drawn: Vec<Page> = Vec::with_capacity(want.len());
+        for i in want.clone() {
             if self.moved_on(ask) {
                 return Ok(None);
             }
-            let img = match doc.render(i, width) {
-                Ok(img) => img,
-                // A page that fails ends the preview there; the first one failing is an error.
+            if let Some(at) = had.iter().position(|p| p.index == i) {
+                drawn.push(had.swap_remove(at));
+                continue;
+            }
+            let page = match doc.render(i, ask.px.max(PAGE_WIDTH)) {
+                Ok(img) => Page {
+                    index: i,
+                    width: img.width,
+                    height: img.height,
+                    image: Some(iced::widget::image::Handle::from_rgba(
+                        img.width, img.height, img.rgba,
+                    )),
+                    marks: marks(&doc, i, &ask.find),
+                },
+                // A page that fails stays blank; the first one failing is an error.
                 Err(e) if i == 0 => return Err(e),
-                Err(_) => break,
+                Err(_) => Page {
+                    index: i,
+                    width: 0,
+                    height: 0,
+                    image: None,
+                    marks: Arc::default(),
+                },
             };
-            pages.push(Page {
-                width: img.width,
-                height: img.height,
-                image: iced::widget::image::Handle::from_rgba(img.width, img.height, img.rgba),
-            });
+            drawn.push(page);
         }
-        let more = pages.len() == want && want < total.min(MAX_PAGES) && ask.depth < MAX_DEPTH;
-        Ok(Some((Body::Pages { pages, total }, more)))
+        if !same_words {
+            for page in drawn.iter_mut().chain(&mut had) {
+                page.marks = marks(&doc, page.index, &ask.find);
+            }
+        }
+        // The nearest of the others, for scrolling back, as far as there is room.
+        had.sort_by_key(|p| p.index.abs_diff(want.start).min(p.index.abs_diff(want.end)));
+        let mut bytes: usize = drawn.iter().map(Page::weight).sum();
+        for page in had {
+            bytes += page.weight();
+            if drawn.len() == MAX_PAGES || bytes > CACHE_BYTES {
+                break;
+            }
+            drawn.push(page);
+        }
+        drawn.sort_by_key(|p| p.index);
+        let pages = Pages {
+            ends: ends.into(),
+            drawn,
+        };
+        Ok(Some((Body::Pages(pages), false)))
     }
+}
+
+/// Where on page `i` the words are.
+fn marks(doc: &dizzy_preview::pdf::Document, i: usize, find: &Find) -> Arc<[iced::Rectangle]> {
+    if find.is_empty() {
+        return Arc::default();
+    }
+    let Ok(page) = doc.text(i) else {
+        return Arc::default();
+    };
+    let found = find.all(&page.text).into_iter();
+    let spots = found.flat_map(|(from, to)| page.spots(from, to));
+    let mark = |s: dizzy_preview::pdf::Spot| iced::Rectangle {
+        x: s.x,
+        y: s.y,
+        width: s.width,
+        height: s.height,
+    };
+    spots.map(mark).collect()
 }
 
 /// About 80 characters a line of depth: 16 thousand at first.

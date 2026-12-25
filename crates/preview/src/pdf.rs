@@ -15,6 +15,10 @@ use hayro::{render, PixmapSettings, RenderCache, RenderSettings};
 
 use crate::{Error, Image, Result};
 
+mod text;
+
+pub use text::{PageText, Spot};
+
 /// The tallest page image made, in pixels: a long receipt or a poster at pane width stops here.
 pub const MAX_HEIGHT: u32 = 8192;
 

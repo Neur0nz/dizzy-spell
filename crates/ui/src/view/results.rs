@@ -821,11 +821,7 @@ mod tests {
             Body::Note("password protected".into()),
             sheet_body(tricky),
         ] {
-            app.shown = Some(std::sync::Arc::new(Preview {
-                ask: ask.clone(),
-                body,
-                more: false,
-            }));
+            app.shown = Some(std::sync::Arc::new(Preview::of(ask.clone(), body)));
             lay(view(&app), 1300.0);
         }
     }

@@ -9,11 +9,15 @@
 //! - **A few at once.** Reads take turns (`turns`), so that files that never answer or take
 //!   long do not take the threads search needs.
 //! - **A cache** of the last `CACHE_ENTRIES` previews, keyed by path, size, modified time,
-//!   depth and theme, so that going back to a file is instant.
+//!   depth, theme and words found, so that going back to a file is instant.
 //! - **No crash from a file.** A loader that panics shows the plain facts instead.
 //! - **A memory bound.** Rendered PDF pages are big, and so are long sheets; the cache drops the
 //!   oldest previews once it holds more than `CACHE_BYTES`, and all but the one shown while no
 //!   pane shows it (`Previews::let_go`).
+//!
+//! A file that a search inside files found starts at the first match of its words
+//! (`Ask::finding`): its loader reads on until that is in what it read, and `Preview::at` says
+//! where. The views mark the matches (`found::Find`).
 //!
 //! To add a format: a `Kind` (picked in `Kind::of`), a `Body` variant, a loader in
 //! `load.rs`, and a drawing arm in `view::preview_body`. Loaders read at most what the pane
@@ -29,6 +33,7 @@ use std::time::Duration;
 use iced::widget::markdown;
 use iced::Color;
 
+use crate::found::{At, Find};
 use crate::textfile::TextFile;
 
 mod colour;
@@ -60,7 +65,8 @@ pub const PAGE_WIDTH: u32 = 900;
 /// Wider pages go in steps of this many pixels, up to `PAGE_WIDEST`.
 const PAGE_STEP: u32 = 300;
 const PAGE_WIDEST: u32 = 2100;
-/// The most PDF pages one preview draws.
+/// PDF pages drawn for a first look, and the most a preview holds: those around the view.
+pub const FIRST_PAGES: usize = 2;
 pub const MAX_PAGES: usize = 24;
 /// Lines of a text file read at a time as it scrolls (`lines::View` asks for them).
 pub const WINDOW: usize = 1_000;
@@ -81,7 +87,7 @@ pub struct Ask {
     pub path: PathBuf,
     pub size: u64,
     pub modified: i64,
-    /// Lines or rows wanted.
+    /// Lines or rows wanted; of a PDF, pages.
     pub depth: usize,
     /// Colours follow the theme.
     pub dark: bool,
@@ -90,10 +96,15 @@ pub struct Ask {
     pub px: u32,
     /// Which part of the file: a workbook's sheet (`None`: the first visible one).
     pub part: Option<usize>,
-    /// For a text file, the first line of the window read (`depth` lines from there).
+    /// For a text file, the first line of the window read (`depth` lines from there); of a PDF,
+    /// the first page.
     pub from: usize,
     /// A folder: the preview lists what it holds.
     pub dir: bool,
+    /// The words that found the file, which are marked in it.
+    pub find: Find,
+    /// Start where the first of them is, wherever that is, rather than as the fields above say.
+    pub seek: bool,
 }
 
 impl Ask {
@@ -108,7 +119,16 @@ impl Ask {
             part: None,
             from: 0,
             dir: false,
+            find: Find::default(),
+            seek: false,
         }
+    }
+
+    /// Of a file that these words found: what is shown starts at the first of them.
+    pub fn finding(mut self, find: Find) -> Self {
+        self.seek = !find.is_empty();
+        self.find = find;
+        self
     }
 
     /// A folder, whose preview is what it holds, whatever its name looks like.
@@ -143,6 +163,7 @@ impl Ask {
                 let want = (pane.max(1.0) * scale).ceil() as u32;
                 self.px = want.div_ceil(PAGE_STEP).saturating_mul(PAGE_STEP);
                 self.px = self.px.clamp(PAGE_WIDTH, PAGE_WIDEST);
+                self.depth = FIRST_PAGES;
             }
             _ => {}
         }
@@ -159,6 +180,17 @@ impl Ask {
         Ask {
             from,
             depth: WINDOW,
+            seek: false,
+            ..self.clone()
+        }
+    }
+
+    /// Pages `first..=last` of a PDF.
+    pub fn pages(&self, first: usize, last: usize) -> Self {
+        Ask {
+            from: first,
+            depth: (last + 1).saturating_sub(first).clamp(1, MAX_PAGES),
+            seek: false,
             ..self.clone()
         }
     }
@@ -180,10 +212,28 @@ impl Ask {
 
 #[derive(Debug, Clone)]
 pub struct Preview {
+    /// What was asked for. Where that was to start at a match, what brings the same again.
     pub ask: Ask,
+    /// What was asked for, as it was.
+    pub asked: Ask,
     pub body: Body,
     /// Whether the file holds more than was read: scrolling to the end asks for more.
     pub more: bool,
+    /// Where the first match is, when it was asked for (`Ask::seek`) and is in `body`.
+    pub at: Option<At>,
+}
+
+#[cfg(test)]
+impl Preview {
+    pub fn of(ask: Ask, body: Body) -> Preview {
+        Preview {
+            asked: ask.clone(),
+            ask,
+            body,
+            more: false,
+            at: None,
+        }
+    }
 }
 
 /// A run of text in one colour, made safe to lay out (`data::shown`). Weights and slants of
@@ -209,11 +259,7 @@ pub enum Body {
     Sheet(Arc<crate::sheets::Sheet>),
     /// Nothing to show, and why (password protected, damaged, too big, empty).
     Note(String),
-    /// Pages of a PDF, drawn; `total` is the document's page count.
-    Pages {
-        pages: Vec<Page>,
-        total: usize,
-    },
+    Pages(Pages),
     /// A word-processor document or a slide deck as headings, paragraphs, lists and rows.
     Doc(Vec<Block>),
     /// What an archive holds; `total` when known.
@@ -293,7 +339,9 @@ impl Body {
             Body::None => 0,
             Body::Note(why) => why.len(),
             Body::Picture(p) => pixels(p.width, p.height),
-            Body::Pages { pages, .. } => pages.iter().map(|p| pixels(p.width, p.height)).sum(),
+            Body::Pages(p) => {
+                size_of_val(&*p.ends) + p.drawn.iter().map(Page::weight).sum::<usize>()
+            }
             Body::Lines(l) => all(&l.lines, |runs| all(runs, |r| r.text.len())),
             Body::Markdown(md) => md.bytes,
             Body::Sheet(s) => {
@@ -311,11 +359,53 @@ impl Body {
     }
 }
 
+/// The pages of a PDF: how high each is, and those around the view drawn. The pane shows the
+/// others as blank paper and asks for them as they come into view.
+#[derive(Debug, Clone)]
+pub struct Pages {
+    /// Where each page ends when they stand one under another, all shown equally wide: in that
+    /// width.
+    pub ends: Arc<[f32]>,
+    /// In their order.
+    pub drawn: Vec<Page>,
+}
+
+impl Pages {
+    pub fn total(&self) -> usize {
+        self.ends.len()
+    }
+
+    /// How high page `i` is, in widths.
+    pub fn height(&self, i: usize) -> f32 {
+        self.ends[i] - i.checked_sub(1).map_or(0.0, |i| self.ends[i])
+    }
+
+    pub fn page(&self, i: usize) -> Option<&Page> {
+        let at = self.drawn.binary_search_by_key(&i, |p| p.index).ok()?;
+        Some(&self.drawn[at])
+    }
+
+    /// Whether all of pages `first..=last` are drawn.
+    pub fn has(&self, first: usize, last: usize) -> bool {
+        (first..=last).all(|i| self.page(i).is_some())
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Page {
-    pub image: iced::widget::image::Handle,
+    pub index: usize,
+    /// Nothing for a page that cannot be drawn.
+    pub image: Option<iced::widget::image::Handle>,
     pub width: u32,
     pub height: u32,
+    /// Where the words found are, in parts of the page's width and height.
+    pub marks: Arc<[iced::Rectangle]>,
+}
+
+impl Page {
+    fn weight(&self) -> usize {
+        self.width as usize * self.height as usize * 4 + size_of_val(&*self.marks)
+    }
 }
 
 pub use dizzy_preview::doc::Kind as BlockKind;
@@ -452,7 +542,9 @@ impl Previews {
     /// From the cache, without reading anything. It is then the last to be dropped from it.
     pub fn cached(&self, ask: &Ask) -> Option<Arc<Preview>> {
         let mut cache = self.cache.lock().ok()?;
-        let at = cache.iter().position(|p| p.ask == *ask)?;
+        let at = cache
+            .iter()
+            .position(|p| p.ask == *ask || p.asked == *ask)?;
         let p = cache.remove(at)?;
         cache.push_front(p.clone());
         Some(p)
@@ -486,9 +578,20 @@ impl Previews {
         if self.stale(seq) {
             return None;
         }
-        let (body, more) = catch_unwind(AssertUnwindSafe(|| self.load_body(&ask)))
-            .unwrap_or(Some((Body::None, false)))?;
-        let p = Arc::new(Preview { ask, body, more });
+        let mut now = Ask {
+            seek: false,
+            ..ask.clone()
+        };
+        let read = || self.load_body(&mut now, ask.seek);
+        let (body, more, at) =
+            catch_unwind(AssertUnwindSafe(read)).unwrap_or(Some((Body::None, false, None)))?;
+        let p = Arc::new(Preview {
+            ask: now,
+            asked: ask,
+            body,
+            more,
+            at,
+        });
         // A window still catching up on colours is asked for again; it is not kept.
         let grey = matches!(&p.body, Body::Lines(l) if l.grey);
         if !grey {
@@ -588,13 +691,12 @@ pub mod testing {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::load::page_width;
+pub(crate) mod tests {
     use super::*;
 
     impl Previews {
         /// Select what `ask` is for, and load it.
-        fn show(&self, ask: Ask) -> Arc<Preview> {
+        pub(crate) fn show(&self, ask: Ask) -> Arc<Preview> {
             self.want(0, Some(&ask));
             self.load(ask, 0).unwrap()
         }
@@ -618,15 +720,6 @@ mod tests {
         assert_eq!(px(700.0, 1.5), 1200);
         assert_eq!(px(700.0, 2.0), 1500);
         assert_eq!(px(3000.0, 3.0), PAGE_WIDEST);
-
-        // Two letter pages get what was asked; the most pages stay within the cache's bytes
-        // or at the least width.
-        let letter = 11.0 / 8.5;
-        assert_eq!(page_width(1500, 2.0 * letter), 1500);
-        let many = page_width(1500, 8.0 * letter);
-        assert!((many * many) as f32 * 8.0 * letter * 4.0 <= CACHE_BYTES as f32);
-        assert_eq!(page_width(1500, MAX_PAGES as f32 * letter), PAGE_WIDTH);
-        assert_eq!(page_width(0, letter), PAGE_WIDTH);
     }
 
     #[test]
@@ -997,18 +1090,20 @@ mod tests {
         let pv = Previews::default();
         let big = |i: usize| {
             let (w, h) = (2000u32, 2000u32); // 16 MB of pixels
-            Arc::new(Preview {
-                ask: Ask::new(PathBuf::from(format!("/p{i}.pdf")), 1, 0, false),
-                body: Body::Pages {
-                    pages: vec![Page {
-                        image: iced::widget::image::Handle::from_rgba(w, h, vec![0u8; 4]),
-                        width: w,
-                        height: h,
-                    }],
-                    total: 1,
-                },
-                more: false,
-            })
+            let ask = Ask::new(PathBuf::from(format!("/p{i}.pdf")), 1, 0, false);
+            let image = iced::widget::image::Handle::from_rgba(w, h, vec![0u8; 4]);
+            let page = Page {
+                index: 0,
+                image: Some(image),
+                width: w,
+                height: h,
+                marks: Arc::default(),
+            };
+            let pages = Pages {
+                ends: [1.0].into(),
+                drawn: vec![page],
+            };
+            Arc::new(Preview::of(ask, Body::Pages(pages)))
         };
         if let Ok(mut c) = pv.cache.lock() {
             for i in 0..10 {
@@ -1082,11 +1177,8 @@ mod tests {
         }
         let pv = Previews::default();
         for i in 0..CACHE_ENTRIES {
-            pv.keep(Arc::new(Preview {
-                ask: Ask::new(PathBuf::from(format!("/{i}")), 1, 0, false),
-                body: Body::Note(text(10 * MIB)),
-                more: false,
-            }));
+            let ask = Ask::new(PathBuf::from(format!("/{i}")), 1, 0, false);
+            pv.keep(Arc::new(Preview::of(ask, Body::Note(text(10 * MIB)))));
         }
         assert_eq!(pv.cache.lock().unwrap().len(), CACHE_BYTES / (10 * MIB));
     }
@@ -1112,6 +1204,11 @@ mod tests {
 
     /// A PDF of `n` letter pages, each with a box on it.
     fn pdf_of(path: &Path, n: usize) {
+        pdf_saying(path, n, |_| "");
+    }
+
+    /// The same, page `i` with the line `says(i)`.
+    pub(crate) fn pdf_saying(path: &Path, n: usize, says: impl Fn(usize) -> &'static str) {
         let kids: String = (0..n).map(|i| format!("{} 0 R ", 3 + 2 * i)).collect();
         let mut parts = vec![
             "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
@@ -1120,9 +1217,15 @@ mod tests {
         for i in 0..n {
             let at = 4 + 2 * i;
             parts.push(format!(
-                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {at} 0 R >>"
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {at} 0 R \
+                 /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 \
+                 /BaseFont /Helvetica >> >> >> >>"
             ));
-            let draws = format!("100 100 200 {} re f", 20 * (i + 1));
+            let line = says(i);
+            let draws = format!(
+                "100 100 200 {} re f BT /F1 12 Tf 72 400 Td ({line}) Tj ET",
+                20 * (i + 1)
+            );
             let len = draws.len();
             parts.push(format!("<< /Length {len} >>\nstream\n{draws}\nendstream"));
         }
@@ -1140,7 +1243,11 @@ mod tests {
 
     fn pages_of(p: &Preview) -> Vec<iced::advanced::image::Id> {
         match &p.body {
-            Body::Pages { pages, .. } => pages.iter().map(|p| p.image.id()).collect(),
+            Body::Pages(p) => p
+                .drawn
+                .iter()
+                .map(|p| p.image.as_ref().unwrap().id())
+                .collect(),
             other => panic!("not pages: {other:?}"),
         }
     }
@@ -1153,11 +1260,11 @@ mod tests {
         let pv = Previews::default();
         let first = pv.show(ask(&f).sized(420.0, 1.0));
         assert_eq!(pages_of(&first).len(), 2);
-        let more = pv.show(first.ask.deeper());
+        let more = pv.show(first.ask.pages(1, 7));
         let (two, eight) = (pages_of(&first), pages_of(&more));
         assert_eq!(eight.len(), 8);
         assert_eq!(eight[..2], two, "the same pictures, not drawn again");
-        let all = pv.show(more.ask.deeper());
+        let all = pv.show(more.ask.pages(8, 9));
         assert_eq!(pages_of(&all).len(), 10);
         assert_eq!(pages_of(&all)[..8], eight);
         // For a wider pane they are drawn again, all of them, and for a changed file.
@@ -1170,6 +1277,131 @@ mod tests {
             .any(|p| eight.contains(p)));
     }
 
+    fn found(f: &Path, words: &str) -> Ask {
+        let find = Find::new(&[words.to_string()]);
+        ask(f).sized(420.0, 1.0).finding(find)
+    }
+
+    /// A PDF starts at the page with the first match, however far down, with its neighbours, and
+    /// says where on it the words are.
+    #[test]
+    fn a_pdf_starts_at_the_page_with_the_words() {
+        let d = testkit::TempDir::new();
+        let f = d.join("a.pdf");
+        let says = |i| {
+            if i == 37 {
+                "The Annual  budget"
+            } else {
+                "nothing"
+            }
+        };
+        pdf_saying(&f, 60, says);
+        let pv = Previews::default();
+        let p = pv.show(found(&f, "annual budget"));
+        let Body::Pages(pages) = &p.body else {
+            panic!("{:?}", p.body)
+        };
+        let drawn: Vec<usize> = pages.drawn.iter().map(|p| p.index).collect();
+        assert_eq!((pages.total(), drawn), (60, vec![36, 37, 38]));
+        let at = p.at.unwrap();
+        assert_eq!(at.row, 37);
+        assert!((0.47..0.5).contains(&at.part), "{at:?}");
+        let marks = |i: usize| pages.page(i).unwrap().marks.len();
+        assert_eq!([36, 37, 38].map(marks), [0, 1, 0]);
+        // Asked again, it is at hand, and scrolling on draws others beside these.
+        assert!(Arc::ptr_eq(
+            &p,
+            &pv.cached(&found(&f, "annual budget")).unwrap()
+        ));
+        let on = pv.show(p.ask.pages(38, 40));
+        let Body::Pages(pages) = &on.body else {
+            panic!("{:?}", on.body)
+        };
+        assert!(pages.has(36, 40) && on.at.is_none());
+        // Without a match it starts at its top.
+        let p = pv.show(found(&f, "absent"));
+        assert_eq!((p.at, p.ask.from), (None, 0));
+        // By name, it has no marks; by other words, others, on the same pictures.
+        let plain = pv.show(p.ask.clone().finding(Find::default()).pages(37, 37));
+        let again = pv.show(p.ask.clone().finding(Find::new(&["the".into()])));
+        let page = |p: &Preview| match &p.body {
+            Body::Pages(p) => p.page(37).unwrap().clone(),
+            other => panic!("{other:?}"),
+        };
+        assert!(page(&plain).marks.is_empty() && page(&again).marks.len() == 1);
+        let id = |p: &Preview| page(p).image.unwrap().id();
+        assert_eq!(id(&plain), id(&again));
+    }
+
+    /// However far one scrolls in a PDF, the preview holds the pages around the view.
+    #[test]
+    fn a_long_pdf_holds_the_pages_around_the_view() {
+        let d = testkit::TempDir::new();
+        let f = d.join("a.pdf");
+        pdf_of(&f, 80);
+        let pv = Previews::default();
+        let mut p = pv.show(ask(&f).sized(420.0, 1.0));
+        for i in (4..80).step_by(4) {
+            p = pv.show(p.ask.pages(i, (i + 3).min(79)));
+        }
+        let Body::Pages(pages) = &p.body else {
+            panic!("{:?}", p.body)
+        };
+        assert!(pages.has(76, 79) && !pages.has(0, 0));
+        assert!(pages.drawn.len() <= MAX_PAGES && p.body.weight() <= CACHE_BYTES);
+        assert!(pages.drawn.is_sorted_by_key(|p| p.index));
+    }
+
+    /// A text file starts with the window its first match is in, wherever that is.
+    #[test]
+    fn a_long_text_starts_at_the_words() {
+        let d = testkit::TempDir::new();
+        let f = d.join("a.log");
+        let line = |i: usize| match i {
+            20 | 90_000 => "the annual\n".to_string(),
+            90_001 => "Budget\n".to_string(),
+            i => format!("{i} nothing here to be found, but a line to fill the file\n"),
+        };
+        std::fs::write(&f, (0..100_000).map(line).collect::<String>()).unwrap();
+        let start = |words: &str| {
+            let p = Previews::default().show(found(&f, words));
+            let l = lines_of(&p);
+            (p.at.map(|at| at.row), l.start, l.lines.len())
+        };
+        assert_eq!(start("annual"), (Some(20), 0, FIRST_DEPTH));
+        // Over a line's end, past the first MiB.
+        let from = (90_000 - WINDOW / 2) / 64 * 64;
+        assert_eq!(start("annual budget"), (Some(90_000), from, WINDOW));
+        assert_eq!(start("absent"), (None, 0, FIRST_DEPTH));
+    }
+
+    /// The kinds that are read from their start are read on until the first match.
+    #[test]
+    fn documents_and_tables_are_read_on_to_the_words() {
+        use std::io::Write;
+        let d = testkit::TempDir::new();
+        let at = |name: &str, words: &str| {
+            let p = Previews::default().show(found(&d.join(name), words));
+            p.at.map(|at| at.row)
+        };
+        let nothing = "nothing\n\n".repeat(900);
+        let md = format!("{nothing}| a | b |\n|---|---|\n| 1 | *annual* budget |\n");
+        std::fs::write(d.join("a.md"), md).unwrap();
+        assert_eq!(at("a.md", "annual budget"), Some(900));
+        assert_eq!(at("a.md", "absent"), None);
+        std::fs::write(d.join("a.csv"), "1,2\n".repeat(900) + "3,Annual\n").unwrap();
+        assert_eq!(at("a.csv", "annual"), Some(1801));
+        let mut z = zip::ZipWriter::new(std::fs::File::create(d.join("a.docx")).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        z.start_file("word/document.xml", options).unwrap();
+        let para = |s: &str| format!("<w:p><w:r><w:t>{s}</w:t></w:r></w:p>");
+        let body = para("nothing").repeat(900) + &para("the annual budget");
+        let body = format!(r#"<w:document xmlns:w="w"><w:body>{body}</w:body></w:document>"#);
+        z.write_all(body.as_bytes()).unwrap();
+        z.finish().unwrap();
+        assert_eq!(at("a.docx", "budget"), Some(900));
+    }
+
     #[test]
     fn a_pdf_or_a_picture_passed_over_is_dropped_part_way() {
         let d = testkit::TempDir::new();
@@ -1178,11 +1410,11 @@ mod tests {
         image::RgbImage::new(30, 20).save(&photo).unwrap();
         for f in [doc, photo] {
             let pv = Previews::default();
-            let ask = ask(&f).sized(420.0, 1.0);
+            let mut ask = ask(&f).sized(420.0, 1.0);
             pv.want(1, Some(&Ask::new(d.join("b.txt"), 1, 0, false)));
-            assert!(pv.load_body(&ask).is_none());
+            assert!(pv.load_body(&mut ask, false).is_none());
             pv.want(2, Some(&ask));
-            assert!(pv.load_body(&ask).is_some());
+            assert!(pv.load_body(&mut ask, false).is_some());
         }
     }
 
@@ -1287,7 +1519,7 @@ mod tests {
         let ask = ask(&f);
         let other = Ask::new(d.join("b.txt"), 1, 0, false);
         let pv = Previews::default();
-        let window = || pv.load_body(&ask).map(|(body, _)| body);
+        let window = || Some(pv.load_body(&mut ask.clone(), false)?.0);
         // Stopped: nothing half read is kept, and it is not taken for a binary file.
         pv.want(1, Some(&other));
         assert!(window().is_none());

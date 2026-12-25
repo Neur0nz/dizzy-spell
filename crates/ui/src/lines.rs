@@ -25,6 +25,7 @@ use iced::{
     keyboard, mouse, window, Element, Event, Length, Pixels, Point, Rectangle, Size, Vector,
 };
 
+use crate::found::{scrolled, At, Find, Goal};
 use crate::preview::{Lines, Run};
 use crate::tokens::{self as tk, Tokens};
 use crate::wrap::forward;
@@ -68,14 +69,22 @@ pub struct View<'a, Message> {
     file: u64,
     t: Tokens,
     on_need: Box<dyn Fn(usize, usize) -> Message + 'a>,
+    /// What is marked, where the first match is, and a number for these words in this file: the
+    /// view scrolls there once for each.
+    find: &'a Find,
+    at: Option<At>,
+    goal: u64,
 }
 
 /// The lines of `lines` in a view that scrolls; `on_need(first, last)` asks for the window
-/// around lines `first..=last` when the view nears the end of the one it has.
+/// around lines `first..=last` when the view nears the end of the one it has. What `find` finds
+/// is marked, and for each new `goal` it scrolls to the match given with it.
 pub fn view<'a, Message: 'a>(
     lines: &'a Lines,
     file: u64,
     t: Tokens,
+    find: &'a Find,
+    (goal, at): (u64, Option<At>),
     on_need: impl Fn(usize, usize) -> Message + 'a,
 ) -> Element<'a, Message> {
     Element::new(View {
@@ -83,6 +92,9 @@ pub fn view<'a, Message: 'a>(
         file,
         t,
         on_need: Box::new(on_need),
+        find,
+        at,
+        goal,
     })
 }
 
@@ -115,6 +127,8 @@ struct State {
     shift: bool,
     /// The body the window last checked it covers (`Lines` by address).
     checked: usize,
+    /// The last goal scrolled to.
+    reached: Option<u64>,
     /// Lines laid out so far.
     paras: RefCell<Paras>,
     /// Width of a character of the mono face, measured once.
@@ -128,36 +142,51 @@ struct State {
 struct Paras {
     /// The body they are from (`Lines` by address).
     body: usize,
+    /// What is marked in them (`View::goal`).
+    goal: u64,
     /// The font system's version they were shaped with. A font loaded since, for characters
     /// no loaded font had (`crate::fonts`), draws what these show as boxes.
     fonts: Version,
-    laid: HashMap<usize, P>,
+    laid: HashMap<usize, Laid>,
     /// About how many characters `laid` has.
     chars: usize,
 }
 
+struct Laid {
+    para: P,
+    /// Where in it the marked words are.
+    marks: Vec<Rectangle>,
+}
+
 impl Paras {
-    /// Forget every line unless they are from `body` and shaped with the fonts of `fonts`.
+    /// Forget every line unless they are from `body`, marked for `goal` and shaped with the fonts of `fonts`.
     /// Another body may hold other text or colours under a line number (the same window
     /// coloured once the grammar caught up, say).
-    fn keep_for(&mut self, body: usize, fonts: Version) {
-        if (self.body, self.fonts) != (body, fonts) {
-            self.body = body;
+    fn keep_for(&mut self, body: usize, goal: u64, fonts: Version) {
+        if (self.body, self.goal, self.fonts) != (body, goal, fonts) {
+            (self.body, self.goal) = (body, goal);
             self.fonts = fonts;
             self.laid.clear();
             self.chars = 0;
         }
     }
 
-    /// Line `i`, laid out from `runs` unless it is already.
-    fn line(&mut self, i: usize, runs: &[Run]) -> &P {
+    /// Line `i` of `lines`, which has it, laid out unless it is already.
+    fn line(&mut self, i: usize, lines: &Lines, find: &Find, t: Tokens) -> &Laid {
         self.laid.entry(i).or_insert_with(|| {
+            let runs = &lines.lines[i - lines.start];
             self.chars += chars(runs);
             let spans: Vec<text::Span<'_, (), iced::Font>> = runs
                 .iter()
                 .map(|r| text::Span::new(r.text.as_str()).color_maybe(r.color))
                 .collect();
-            P::with_spans(text_of(spans.as_slice()))
+            let (spans, marked) = crate::found::mark_at(t, spans, &hits(i, lines, find));
+            let para = P::with_spans(text_of(spans.as_slice()));
+            let marks = marked.iter().flat_map(|&k| para.span_bounds(k));
+            Laid {
+                marks: marks.collect(),
+                para,
+            }
         })
     }
 
@@ -185,6 +214,29 @@ impl Paras {
 /// Characters in a line, or a few more: counted in bytes.
 fn chars(runs: &[Run]) -> usize {
     runs.iter().map(|r| r.text.len()).sum()
+}
+
+/// Where in line `i` the matches are: of one that goes on over lines, what is in this one.
+fn hits(i: usize, lines: &Lines, find: &Find) -> Vec<(usize, usize)> {
+    if find.is_empty() {
+        return Vec::new();
+    }
+    let on = find.lines_on();
+    let mut text = String::new();
+    let mut own = 0..0;
+    for k in (i.saturating_sub(on)..=i + on).filter(|&k| lines.has(k)) {
+        let from = text.len();
+        let runs = &lines.lines[k - lines.start];
+        text.extend(runs.iter().map(|r| r.text.as_str()));
+        if k == i {
+            own = from..text.len();
+        }
+        text.push('\n');
+    }
+    let found = find.all(&text).into_iter();
+    let found = found.map(|(a, b)| (a.max(own.start), b.min(own.end)));
+    let found = found.filter(|(a, b)| a < b);
+    found.map(|(a, b)| (a - own.start, b - own.start)).collect()
 }
 
 /// Where the parts of the view are, for a state and bounds.
@@ -267,6 +319,43 @@ impl<Message> View<'_, Message> {
         let short_below = end < l.total && last + MARGIN > end;
         if short_above || short_below || l.grey {
             shell.publish((self.on_need)(first, last));
+        }
+    }
+
+    /// Scroll to the first match, once for each goal.
+    fn reach(&self, s: &mut State, b: Rectangle) {
+        if self.at.is_none() || s.reached == Some(self.goal) || b.height <= 0.0 {
+            return;
+        }
+        s.reached = Some(self.goal);
+        let Some(line) = self.at.map(|at| at.row).filter(|&i| self.lines.has(i)) else {
+            return;
+        };
+        let mark = {
+            let mut paras = s.paras.borrow_mut();
+            paras.keep_for(
+                std::ptr::from_ref(self.lines) as usize,
+                self.goal,
+                current_version(),
+            );
+            let laid = paras.line(line, self.lines, self.find, self.t);
+            s.measured
+                .set(s.measured.get().max(laid.para.min_bounds().width));
+            laid.marks.first().copied()
+        };
+        let g = self.geo(s, b);
+        // In f64, as the lines are drawn; near the view, what is left fits an f32.
+        let top = f64::from(PAD_Y) + line as f64 * f64::from(line_h());
+        let from = (top - s.y) as f32;
+        let seen = scrolled(0.0, b.height, from, from + line_h()).is_none() && from >= 0.0;
+        if !seen {
+            self.set_y(s, &g, top - f64::from(b.height / 3.0));
+        }
+        if let Some(m) = mark {
+            let x = PAD_X + m.x;
+            if let Some(x) = scrolled(s.x, b.width, x, x + m.width) {
+                self.set_x(s, &g, x);
+            }
         }
     }
 
@@ -379,6 +468,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for View<'_, Message>
     ) {
         let s = tree.state.downcast_mut::<State>();
         let b = layout.bounds();
+        self.reach(s, b);
         let g = self.geo(s, b);
         // The body changed: keep the view where it was, in bounds, and see that it is covered.
         let body = std::ptr::from_ref(self.lines) as usize;
@@ -579,7 +669,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for View<'_, Message>
         let l = self.lines;
         let body = std::ptr::from_ref(l) as usize;
         let mut paras = s.paras.borrow_mut();
-        paras.keep_for(body, current_version());
+        paras.keep_for(body, self.goal, current_version());
         let left = b.x + PAD_X - s.x;
         // Line `i`'s top, worked out in f64: a million lines down is 17 million pixels, where
         // an f32 is only good to 2 px and the lines would wobble.
@@ -594,10 +684,18 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for View<'_, Message>
                 if runs.is_empty() {
                     continue;
                 }
-                let p = paras.line(i, runs);
-                widest = widest.max(p.min_bounds().width);
-                let y = line_y(i);
-                renderer.fill_paragraph(p, Point::new(left, y), t.ink, clip);
+                let laid = paras.line(i, l, self.find, t);
+                widest = widest.max(laid.para.min_bounds().width);
+                let at = Point::new(left, line_y(i));
+                for &mark in &laid.marks {
+                    let mark = Quad {
+                        bounds: mark + (at - Point::ORIGIN),
+                        border: crate::styles::hit_edge(),
+                        ..Quad::default()
+                    };
+                    renderer.fill_quad(mark, t.match_bg);
+                }
+                renderer.fill_paragraph(&laid.para, at, t.ink, clip);
             }
             if l.capped && last + 1 >= l.total {
                 let y = line_y(l.total);
@@ -666,24 +764,30 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for View<'_, Message>
 }
 
 /// Around iced's scrollable (the other previews): its middle-button scrolling stays on until
-/// the next click; this ends it when the button comes up after a drag too, as `View` does.
+/// the next click; this ends it when the button comes up after a drag too, as `View` does. It
+/// also scrolls to `goal`, once for each.
 pub fn release_ends<'a, Message: 'a>(
     content: impl Into<Element<'a, Message>>,
     file: u64,
+    goal: Option<Goal>,
 ) -> Element<'a, Message> {
     Element::new(ReleaseEnds {
         content: content.into(),
         file,
+        goal,
     })
 }
 
 struct ReleaseEnds<'a, Message> {
     content: Element<'a, Message>,
     file: u64,
+    goal: Option<Goal>,
 }
 
 struct Ends {
     file: u64,
+    /// The last goal scrolled to.
+    reached: Option<u64>,
     pressed: Pressed,
 }
 
@@ -700,6 +804,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for ReleaseEnds<'_, M
     fn state(&self) -> tree::State {
         tree::State::new(Ends {
             file: self.file,
+            reached: None,
             pressed: Pressed::default(),
         })
     }
@@ -712,6 +817,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for ReleaseEnds<'_, M
         let ends = tree.state.downcast_mut::<Ends>();
         if ends.file != self.file {
             ends.file = self.file;
+            ends.reached = None;
             tree.children = self.children();
         } else {
             tree.diff_children(std::slice::from_ref(&self.content));
@@ -756,6 +862,17 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for ReleaseEnds<'_, M
             _ => {}
         }
         forward!(self, tree, event, layout, cursor, renderer, clipboard, shell, viewport);
+        // Before the first frame draws, and once what it shows is laid out.
+        let frame = matches!(event, Event::Window(window::Event::RedrawRequested(_)));
+        let ends = tree.state.downcast_mut::<Ends>();
+        if let Some(goal) = self.goal.filter(|g| frame && ends.reached != Some(g.id)) {
+            ends.reached = Some(goal.id);
+            let inner = &mut tree.children[0];
+            if crate::found::reveal(&mut self.content, inner, layout, renderer, goal.to) {
+                shell.invalidate_layout();
+                shell.request_redraw();
+            }
+        }
     }
 }
 
@@ -789,6 +906,9 @@ mod tests {
             file: 1,
             t: tk::LIGHT,
             on_need: Box::new(|_, _| ()),
+            find: &Find::default(),
+            at: None,
+            goal: 0,
         };
         let mut tree = Tree::new(&v as &dyn Widget<(), iced::Theme, iced::Renderer>);
         let size = Size::new(400.0, 300.0);
@@ -811,7 +931,7 @@ mod tests {
             paras
                 .laid
                 .values()
-                .any(|p| p.compare(text_of(())) == Difference::Shape)
+                .any(|l| l.para.compare(text_of(())) == Difference::Shape)
         };
         draw(&mut r);
         let laid = tree.state.downcast_ref::<State>().paras.borrow().laid.len();
@@ -848,8 +968,8 @@ mod tests {
             (0..400)
                 .map(|first| {
                     let last = first + view - 1;
-                    for (i, runs) in lines.lines.iter().enumerate().skip(first).take(view) {
-                        paras.line(i, runs);
+                    for i in first..=last {
+                        paras.line(i, &lines, &Find::default(), tk::LIGHT);
                     }
                     paras.tidy(first, last, &lines);
                     assert!((first..=last).all(|i| paras.laid.contains_key(&i)));

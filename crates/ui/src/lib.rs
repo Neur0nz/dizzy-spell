@@ -23,6 +23,7 @@ mod field;
 mod fileicons;
 mod focus;
 mod fonts;
+mod found;
 mod glide;
 mod icons;
 mod inside;
@@ -319,6 +320,8 @@ pub struct App {
     asking: Option<preview::Ask>,
     /// Lines a text preview showed while a window was being read: read around them next.
     preview_need: Option<(usize, usize)>,
+    /// Where the words that found the shown file are first in it: its preview starts there.
+    preview_at: Option<found::At>,
     /// The preview pane's width, as the person dragged it.
     pub pane_width: Option<f32>,
     /// While the pane's edge is dragged: how wide the pane was at the press, and `pane_width` then.

@@ -269,7 +269,11 @@ pub(crate) fn pane(app: &App) -> El<'_> {
     // kept by its place.
     let over = |p, actions: Option<El<'static>>| {
         let actions = actions.map(|a| container(a).padding(Padding::ZERO.bottom(gap)).into());
-        column![or_empty(actions), preview_box(t, p, &app.markdown, inner)].height(Length::Fill)
+        column![
+            or_empty(actions),
+            preview_box(t, p, &app.markdown, inner, app.preview_at)
+        ]
+        .height(Length::Fill)
     };
     let content = match shown {
         // A folder: its actions at once, and what it holds under them once read.
@@ -471,11 +475,10 @@ mod tests {
             let mut app = touch_window(Default::default(), size, 1.0);
             (app.preview, app.page) = (Some(true), app.paged());
             let path = app.selected_item().expect("an entry").row.path.clone();
-            app.shown = Some(std::sync::Arc::new(Preview {
-                ask: crate::preview::Ask::new(path, 1, 0, false),
-                body: sheet_body("a cell"),
-                more: false,
-            }));
+            app.shown = Some(std::sync::Arc::new(Preview::of(
+                crate::preview::Ask::new(path, 1, 0, false),
+                sheet_body("a cell"),
+            )));
             let says = |app: &App, what: &str| {
                 let heard = heard(app, size);
                 heard.nodes.iter().any(|(_, n)| n.label() == Some(what))
@@ -541,11 +544,10 @@ mod tests {
         app.preview = Some(true);
         let path = app.selected_item().expect("an entry").row.path.clone();
         let shows = |body| {
-            Some(std::sync::Arc::new(Preview {
-                ask: crate::preview::Ask::new(path.clone(), 1, 0, false),
+            Some(std::sync::Arc::new(Preview::of(
+                crate::preview::Ask::new(path.clone(), 1, 0, false),
                 body,
-                more: false,
-            }))
+            )))
         };
         app.shown = shows(sheet_body("a cell"));
         assert!(app.entry_bar());

@@ -204,6 +204,26 @@ in the list yet is kept with every type.
 
 What a whole search costs, and how to measure it: [`docs/perf/content.md`](../perf/content.md).
 
+## The words in the preview
+
+A file found by its text is previewed from the first match, with every match marked
+(`crates/ui/src/found.rs`). What was found is part of what the preview is asked for, so its loader
+goes to the match before anything shows, and the first frame has it in view.
+
+- What counts as a match is told by the search's own matcher (`engine::TextWords`), so accents and
+  a phrase that goes on over a line's end are found as the search found them. It looks at the text
+  as the pane shows it: in Markdown that is without the marks around bold words and links, so a
+  phrase the file writes as `**annual** budget` is marked and one that is only in a link's address
+  is not.
+- A long text file is read to the match, which its index of lines makes the start of the window
+  shown. A document, a table and Markdown are read further from the start until the match comes, or
+  the most the pane shows of one. A PDF's pages and a workbook's sheets are looked through for up to
+  1.5 s; after that the preview starts at its top.
+- A PDF is shown as pictures, so where its words are is asked of the page: it is run through the
+  renderer's interpreter once more, with a device that takes down the characters and their boxes
+  (`crates/preview/src/pdf/text.rs`). The text of a scanned page is found if the scan has a layer
+  of it. The pane holds the pages around the view, 24 at most, and leaves room for all.
+
 ## Files on network shares
 
 A share is not a local disk: every byte crosses the network, the server serves others too,

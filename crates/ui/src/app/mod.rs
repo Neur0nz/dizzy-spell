@@ -165,6 +165,7 @@ impl App {
             photos: thumbs::Photos::default(),
             asking: None,
             preview_need: None,
+            preview_at: None,
             pane_width: None,
             pane_drag: None,
             show_usage: false,
