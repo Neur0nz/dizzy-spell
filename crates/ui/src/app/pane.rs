@@ -90,8 +90,16 @@ impl App {
         if !self.standing.held || self.standing.hold != hold {
             return self.same();
         }
-        self.show(None);
-        Task::none()
+        let selected = self.selected_item().map(|i| &i.row.path);
+        if self.shown.as_ref().map(|p| &p.ask.path) != selected {
+            self.show(None);
+        }
+        if self.asking.is_some() {
+            return Task::none();
+        }
+        // A search takes long, or cannot run: the last one's rows still stand, and the pane goes
+        // by them.
+        self.load_entry()
     }
 
     /// The selected entry itself is still being read.
@@ -122,6 +130,12 @@ impl App {
         }
     }
 
+    /// Whether the list still has the last search's rows, and the person chose none of them.
+    fn rows_due(&self) -> bool {
+        let due = self.run.handle.is_some() && self.rows_seq != self.seq;
+        due && !self.moved && self.selected_top().is_none()
+    }
+
     /// Whether the selected line is a result that is still to be fetched.
     pub(crate) fn entry_to_come(&self) -> bool {
         let listed = !self.home() && !self.on_lead() && self.selected_top().is_none();
@@ -144,6 +158,14 @@ impl App {
     /// that shows one: on a phone (`paged`) also before the page does, so that a tap finds it
     /// ready. The disk space window has none.
     pub(crate) fn load_preview(&mut self) -> Task<Message> {
+        // The rows load it as they come.
+        if self.rows_due() {
+            return Task::none();
+        }
+        self.load_entry()
+    }
+
+    fn load_entry(&mut self) -> Task<Message> {
         if self.space.is_some() {
             return Task::none();
         }
@@ -614,6 +636,35 @@ mod tests {
         let task = app.update(page(&app, 0, rows[1..2].to_vec(), false));
         run(&mut app, task);
         assert_eq!(in_pane(&app), (Some("b.md"), Some("b.md")));
+    }
+
+    /// What comes before the new rows does not bring the pane to the last search's first.
+    #[test]
+    fn the_pane_waits_for_the_rows_of_a_search() {
+        let (mut app, _dir) = read_all(&["a.md", "b.md", "c.txt"]);
+        let _ = app.update(Message::Select(2));
+        let _ = app.update(Message::QueryChanged("b".into()));
+        let (seq, hits) = (app.seq, Vec::new());
+        let _ = app.update(Message::TopHits { seq, hits });
+        assert_eq!(in_pane(&app), (Some("c.txt"), Some("c.txt")));
+        // A long search: the list has the last one's rows meanwhile, and the first is selected.
+        let hold = app.standing.hold;
+        let _ = app.update(Message::PaneWaited(hold));
+        assert_eq!(in_pane(&app), (Some("a.md"), Some("a.md")));
+    }
+
+    /// The first row stays in the pane through a long search, and a query that cannot run.
+    #[test]
+    fn the_pane_stays_by_the_row_that_stays_selected() {
+        for query in ["b", "report |"] {
+            let (mut app, _dir) = read_first(&["a.md", "b.md"]);
+            let _ = app.update(Message::QueryChanged(query.into()));
+            assert_eq!(app.run.error.is_some(), query != "b");
+            let hold = app.standing.hold;
+            let _ = app.update(Message::PaneWaited(hold));
+            assert_eq!(in_pane(&app), (Some("a.md"), Some("a.md")), "{query}");
+            assert!(app.asking.is_none() && !app.standing.held);
+        }
     }
 
     #[test]

@@ -360,7 +360,7 @@ impl App {
                 self.set_top_at(None);
                 // Nothing runs, so neither reading has anything to say.
                 self.readings = Readings::default();
-                Task::none()
+                self.load_preview()
             }
             Ok(q) => {
                 self.readings.main_count = None;
