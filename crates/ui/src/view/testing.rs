@@ -199,6 +199,7 @@ pub(crate) fn menus_keep_the_state(app: &mut App, what: &str) {
     let before = states(&tree);
     assert!(before.len() > 10, "{what}: {} states", before.len());
     for kind in [
+        MenuKind::Item,
         MenuKind::Actions,
         MenuKind::Order,
         MenuKind::Filter,

@@ -195,10 +195,9 @@ impl App {
                     return page.map_or_else(Task::none, |p| self.update(Message::MenuPage(p)));
                 }
                 Press::Esc => return self.close_menu(),
-                // From a right-click's menu, Ctrl+K goes to the searchable one.
-                Press::CtrlK if m.kind == MenuKind::Actions && m.anchor.is_none() => {
-                    return self.close_menu()
-                }
+                Press::CtrlK if m.kind == MenuKind::Actions => return self.close_menu(),
+                Press::Menu if m.kind == MenuKind::Item => return self.close_menu(),
+                Press::Menu => return self.open_item_menu(),
                 Press::CtrlK => {
                     self.drop_menu();
                     return self.open_menu(MenuKind::Actions);
@@ -227,7 +226,7 @@ impl App {
                     self.drop_menu();
                     return self.open_menu(MenuKind::Save);
                 }
-                // The actions menu lists these keys as working from anywhere: close the
+                // The menus list these keys as working from anywhere: close the
                 // menu, then act.
                 Press::CtrlEnter
                 | Press::CtrlShiftEnter
@@ -294,6 +293,7 @@ impl App {
             Press::CtrlEnter | Press::CtrlShiftEnter => self.update(Message::Reveal),
             Press::Esc => self.update(Message::ClearQuery),
             Press::CtrlK => self.open_menu(MenuKind::Actions),
+            Press::Menu => self.open_item_menu(),
             Press::CtrlI => self.update(Message::TogglePreview),
             Press::CtrlC => self.update(Message::CopyPath),
             Press::CtrlShiftC => self.update(Message::CopyName),

@@ -678,7 +678,7 @@ mod tests {
             .unwrap();
         assert_eq!(app.list.get(at).unwrap().copies, 3);
         let names = |app: &App| -> Vec<String> {
-            app.menu_entries(MenuKind::Actions)
+            app.menu_entries(MenuKind::Item)
                 .into_iter()
                 .map(|e| e.name)
                 .collect()
@@ -902,9 +902,9 @@ mod tests {
         assert_eq!(selected_path(&app), Some("/r/1".into()));
         let _ = app.update(Message::TopClick(1));
         assert_eq!(selected_path(&app), Some("/t/b".into()));
-        // The actions menu offers to pin it for the words typed.
+        // Its menu offers to pin it for the words typed.
         let names: Vec<String> = app
-            .menu_entries(MenuKind::Actions)
+            .menu_entries(MenuKind::Item)
             .into_iter()
             .map(|e| e.name)
             .collect();

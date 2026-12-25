@@ -214,17 +214,6 @@ impl App {
         !system::touch() || self.keyed || self.page_shown() || (!self.paged() && self.preview_on())
     }
 
-    /// Whether the open menu is the Actions sheet of a touch screen with no row marked: it
-    /// then holds only the window's own actions.
-    pub fn window_actions_only(&self) -> bool {
-        system::touch()
-            && !self.shows_selection()
-            && self
-                .menu
-                .as_ref()
-                .is_some_and(|m| m.kind == MenuKind::Actions && m.anchor.is_none())
-    }
-
     /// Whether the preview shows as a page in place of the list just now.
     pub fn page_shown(&self) -> bool {
         self.paged() && self.page && self.selected_item().is_some()
@@ -693,7 +682,7 @@ mod tests {
     }
 
     #[test]
-    fn on_a_phone_no_row_is_marked_and_actions_hold_the_windows_own() {
+    fn on_a_phone_no_row_is_marked_and_its_page_has_its_menu() {
         system::set_touch_for_test(true);
         let mut app = app();
         app.width = 400.0;
@@ -704,7 +693,6 @@ mod tests {
         );
         assert!(!app.shows_selection(), "but not marked");
         let _ = app.update(Message::OpenMenu(MenuKind::Actions));
-        assert!(app.window_actions_only());
         let groups: Vec<Group> = app.shown_entries().iter().map(|e| e.group).collect();
         assert!(!groups.is_empty());
         assert!(
@@ -717,12 +705,11 @@ mod tests {
             .shown_entries()
             .iter()
             .any(|e| e.name == "Open settings"));
-        // On the row's preview page the row is in sight: its actions are back.
+        // On the row's preview page the row is in sight, with a button for its menu.
         let _ = app.update(Message::CloseMenu);
         let _ = app.update(Message::Click(2));
         assert!(app.page_shown() && app.shows_selection());
-        let _ = app.update(Message::OpenMenu(MenuKind::Actions));
-        assert!(!app.window_actions_only());
+        let _ = app.update(Message::OpenMenu(MenuKind::Item));
         assert!(app.shown_entries().iter().any(|e| e.group == Group::Open));
         // A keyboard's arrows mark what they move, until the next tap.
         let _ = app.update(Message::CloseMenu);

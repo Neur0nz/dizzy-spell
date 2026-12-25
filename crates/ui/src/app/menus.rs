@@ -7,22 +7,8 @@ impl App {
     /// The entries of a menu, before its own field narrows them.
     pub fn menu_entries(&self, kind: MenuKind) -> Vec<Entry> {
         match kind {
-            MenuKind::Actions => match &self.deleting {
-                Some(row) => delete_entries(row),
-                None => {
-                    // Over the settings screen the list is hidden: nothing to act on.
-                    let item = self.selected_item().filter(|_| !self.settings_open);
-                    let (mut v, question) = self.programs_entries();
-                    if question {
-                        return v;
-                    }
-                    v.extend(item.into_iter().flat_map(|i| self.item_entries(i)));
-                    v.extend(self.lead_entries());
-                    v.extend(self.saved_entries());
-                    self.window_entries(&mut v);
-                    v
-                }
-            },
+            MenuKind::Item => self.entries_of_item(),
+            MenuKind::Actions => self.window_entries(),
             MenuKind::Filter => self.filter_entries(),
             MenuKind::Save => self.save_entries(),
             MenuKind::Status => self.speed_entries(),
@@ -34,6 +20,30 @@ impl App {
                 v
             }
         }
+    }
+
+    /// What can be done with what is selected: a file or folder, an answer, a saved filter or a
+    /// running program; or the question that one of these asks first.
+    fn entries_of_item(&self) -> Vec<Entry> {
+        if let Some(row) = &self.deleting {
+            return delete_entries(row);
+        }
+        // The settings screen hides the list: nothing to act on.
+        if self.settings_open {
+            return Vec::new();
+        }
+        let (mut v, question) = self.programs_entries();
+        if question {
+            return v;
+        }
+        let item = self.selected_item();
+        v.extend(item.into_iter().flat_map(|i| self.item_entries(i)));
+        v.extend(self.lead_entries());
+        v.extend(self.saved_entries());
+        v.extend(self.history_entries());
+        // Explorer's own menu comes last, as in Explorer.
+        v.sort_by_key(|e| e.group == Group::More);
+        v
     }
 
     /// The orders the menus offer, each the way it is asked for first: the three asked for
@@ -451,9 +461,21 @@ impl App {
         v
     }
 
-    /// The rest of the actions menu: what the history keeps of the selected entry, and what
-    /// the window itself does.
-    fn window_entries(&self, v: &mut Vec<Entry>) {
+    /// What the history keeps of the selected entry, to change.
+    fn history_entries(&self) -> Vec<Entry> {
+        if self.space.is_some() || self.usage_target().is_none() {
+            return Vec::new();
+        }
+        let key = engine::key_of_text(&self.readings.list_typed(&self.line.text).join(" "));
+        let words = (!self.home() && !key.is_empty()).then_some(key.as_str());
+        let history = menu::history_entries(self.menu_usage.as_ref(), words);
+        let all = history.into_iter();
+        all.map(|e| e.map(Message::Remember)).collect()
+    }
+
+    /// The Actions menu: what the window itself does, whatever is selected in it.
+    fn window_entries(&self) -> Vec<Entry> {
+        let mut v = Vec::new();
         // High in the list: the summon window is short.
         if self.summon {
             v.push(
@@ -465,12 +487,6 @@ impl App {
                 .keys("Ctrl O")
                 .with(Glyph::Window),
             );
-        }
-        if !self.settings_open && self.space.is_none() && self.usage_target().is_some() {
-            let key = engine::key_of_text(&self.readings.list_typed(&self.line.text).join(" "));
-            let words = (!self.home() && !key.is_empty()).then_some(key.as_str());
-            let history = menu::history_entries(self.menu_usage.as_ref(), words);
-            v.extend(history.into_iter().map(|e| e.map(Message::Remember)));
         }
         if space::offered() && self.space.is_none() && !self.settings_open {
             // What a search found, by size: its words, filters and folder.
@@ -590,6 +606,7 @@ impl App {
                     .with(Glyph::Settings),
             );
         }
+        v
     }
 
     /// The Filter menu: each kind with its value, or a kind's choices.
@@ -774,20 +791,7 @@ impl App {
         } else {
             self.menu_entries(m.kind)
         };
-        // At the pointer, the menu is about the entry clicked: the window's own switches
-        // stay in the Ctrl+K menu.
-        let pointed = m.anchor.is_some();
-        let all = all
-            .into_iter()
-            .filter(|e| !(pointed && matches!(e.group, Group::View | Group::Settings)));
-        // A touch screen's Actions sheet with no row marked is about the window: an entry's
-        // own actions come from a long press on it, and would act here on a selection nobody
-        // can see (`shows_selection`).
-        let window_only = self.window_actions_only();
-        let of_window = |g| matches!(g, Group::Window | Group::View | Group::Settings);
-        let narrowed = all
-            .filter(|e| !window_only || of_window(e.group))
-            .filter(|e| e.matches(&q));
+        let narrowed = all.into_iter().filter(|e| e.matches(&q));
         // While naming, the list is for replacing or removing; typing a name does not hide it.
         if m.kind == MenuKind::Save {
             return first
@@ -824,14 +828,26 @@ impl App {
         }
     }
 
-    /// Open the actions menu for a right-click: at the pointer, where the click was.
+    /// Open the selected entry's menu for a right-click: at the pointer, where the click was.
     pub(crate) fn open_context_menu(&mut self) -> Task<Message> {
         let at = self.pointer.take();
-        self.open_menu_at(MenuKind::Actions, at)
+        self.open_menu_at(MenuKind::Item, at)
     }
 
-    /// Open a menu; at `anchor` for a right-click, where it shows only what can be done to
-    /// the entry, without a search field.
+    /// Open the selected entry's menu from the keyboard, if anything is selected.
+    pub(crate) fn open_item_menu(&mut self) -> Task<Message> {
+        let program = self.procs.as_ref().map(|w| w.selected().is_some());
+        let there = program.unwrap_or_else(|| {
+            self.usage_target().is_some() || !self.entries_of_item().is_empty()
+        });
+        if self.settings_open || !there {
+            return Task::none();
+        }
+        self.drop_menu();
+        self.open_menu(MenuKind::Item)
+    }
+
+    /// Open a menu; at `anchor` for a right-click, where it has no search field.
     fn open_menu_at(&mut self, kind: MenuKind, anchor: Option<Anchor>) -> Task<Message> {
         // What the history holds about the entry is read off this thread: the history is
         // behind a lock that ranking a search holds while it checks used items against the
@@ -840,7 +856,7 @@ impl App {
         // history (each still does what it says), and Forget is not offered.
         self.deleting = None;
         self.programs_menu();
-        let usage = if kind == MenuKind::Actions {
+        let usage = if kind == MenuKind::Item {
             self.menu_usage = None;
             self.usage_target().map_or_else(Task::none, |path| {
                 let engine = self.engine.clone();
@@ -874,9 +890,8 @@ impl App {
         if !self.menu.as_ref().is_some_and(|m| view::sheet(self, m)) {
             self.motion.menu.restart(false, now);
         }
-        // A menu of choices starts on the one in use, the actions on the first, which Enter
-        // has always meant.
-        if kind != MenuKind::Actions {
+        // A menu of choices starts on the one in use, one of actions on the first.
+        if !matches!(kind, MenuKind::Item | MenuKind::Actions) {
             self.highlight_choice();
         }
         if kind == MenuKind::Status {
@@ -969,10 +984,7 @@ impl App {
         path: PathBuf,
         used: Option<Box<UsedItem>>,
     ) -> Task<Message> {
-        let open = self
-            .menu
-            .as_ref()
-            .is_some_and(|m| m.kind == MenuKind::Actions);
+        let open = self.menu.as_ref().is_some_and(|m| m.kind == MenuKind::Item);
         if open && self.usage_target().as_ref() == Some(&path) {
             self.menu_usage = used.map(|u| *u);
         }
@@ -1147,7 +1159,7 @@ mod tests {
             .collect();
         let _ = app.update(page(&app, 0, rows.clone(), false));
         let _ = app.update(Message::Click(1));
-        let _ = app.update(Message::OpenMenu(MenuKind::Actions));
+        let _ = app.update(Message::OpenMenu(MenuKind::Item));
         let _ = app.update(Message::AskDelete);
         let names: Vec<String> = app.shown_entries().iter().map(|e| e.name.clone()).collect();
         assert_eq!(names, ["Delete for good", "Cancel"]);
@@ -1157,14 +1169,14 @@ mod tests {
         let _ = app.update(Message::Key(Press::Enter));
         assert!(app.menu.is_none() && app.deleting.is_none());
         assert!(paths[1].exists());
-        let _ = app.update(Message::OpenMenu(MenuKind::Actions));
+        let _ = app.update(Message::OpenMenu(MenuKind::Item));
         assert!(app.shown_entries().iter().any(|e| e.name == "Open"));
         // Esc (Android's Back) is a no as well.
         let _ = app.update(Message::AskDelete);
         let _ = app.update(Message::Key(Press::Esc));
         assert!(app.menu.is_none() && app.deleting.is_none());
         // The yes carries the file it was asked about, whatever is selected by then.
-        let _ = app.update(Message::OpenMenu(MenuKind::Actions));
+        let _ = app.update(Message::OpenMenu(MenuKind::Item));
         let _ = app.update(Message::AskDelete);
         let yes = app.shown_entries().remove(0).msg;
         let Message::Delete(r) = yes else {
@@ -2015,10 +2027,10 @@ mod tests {
     }
 
     #[test]
-    fn the_actions_menu_lists_each_action_with_its_keys() {
+    fn an_entry_s_menu_lists_each_action_with_its_keys() {
         let mut app = app();
         let _ = app.update(page(&app, 0, rows(3), false));
-        let entries = app.menu_entries(MenuKind::Actions);
+        let entries = app.menu_entries(MenuKind::Item);
         let keys = |name: &str| entries.iter().find(|e| e.name == name).map(|e| e.keys);
         assert_eq!(keys("Open"), Some("Enter"));
         assert_eq!(keys("Show in folder"), Some("Ctrl Enter"));
@@ -2038,7 +2050,7 @@ mod tests {
         // A right-click selects the row and opens the menu.
         let _ = app.update(Message::RowMenu(2));
         assert_eq!(app.list.selected, 2);
-        assert_eq!(app.menu.as_ref().map(|m| m.kind), Some(MenuKind::Actions));
+        assert_eq!(app.menu.as_ref().map(|m| m.kind), Some(MenuKind::Item));
     }
 
     #[test]
@@ -2060,17 +2072,47 @@ mod tests {
             !shown
                 .iter()
                 .any(|e| matches!(e.group, Group::View | Group::Settings)),
-            "the window's switches stay in Ctrl+K"
+            "the window's switches are in Ctrl+K's"
         );
         // The keyboard moves through it and runs an entry as in the Ctrl+K menu.
         let _ = app.update(Message::Key(Press::Down));
         assert_eq!(app.menu.as_ref().map(|m| m.at), Some(1));
-        // Ctrl+K still opens the searchable menu at its place, with every entry.
-        let _ = app.update(Message::Key(Press::Esc));
-        let _ = app.update(Message::OpenMenu(MenuKind::Actions));
-        let m = app.menu.clone().expect("open");
-        assert_eq!(m.anchor, None);
-        assert!(app.shown_entries().iter().any(|e| e.group == Group::View));
+    }
+
+    /// What concerns an entry is in its menu, what the window does in Ctrl+K's, and nothing in
+    /// both. A key goes from one to the other.
+    #[test]
+    fn the_entry_s_menu_and_the_window_s_share_nothing() {
+        let mut app = app();
+        app.summon = true;
+        let _ = app.update(Message::QueryChanged("r".into()));
+        let _ = app.update(page(&app, 0, rows(3), false));
+        let names = |app: &App| -> Vec<String> {
+            app.shown_entries().into_iter().map(|e| e.name).collect()
+        };
+        let kind = |app: &App| app.menu.as_ref().map(|m| (m.kind, m.anchor));
+        let _ = app.update(Message::RightPress(iced::Point::new(120.0, 200.0)));
+        let _ = app.update(Message::RowMenu(1));
+        let of_entry = names(&app);
+        let _ = app.update(Message::Key(Press::CtrlK));
+        assert_eq!(kind(&app), Some((MenuKind::Actions, None)));
+        let of_window = names(&app);
+        assert!(of_window.iter().any(|n| n == "Open full Dizzy Spell"));
+        assert!(of_window.iter().any(|n| n == "Dark theme"));
+        for name in &of_entry {
+            assert!(!of_window.contains(name), "{name} is in both");
+        }
+        let _ = app.update(Message::Key(Press::Menu));
+        assert_eq!(kind(&app), Some((MenuKind::Item, None)));
+        assert_eq!(names(&app), of_entry);
+        let _ = app.update(Message::Key(Press::Menu));
+        assert!(app.menu.is_none());
+        // With nothing selected there is nothing to have a menu.
+        let _ = app.update(page(&app, 0, Vec::new(), false));
+        let _ = app.update(Message::Key(Press::Menu));
+        assert!(app.menu.is_none());
+        let _ = app.update(Message::Key(Press::CtrlK));
+        assert_eq!(names(&app), of_window);
     }
 
     /// A picture of the window with a right-click's menu open near its bottom right, for a
@@ -2113,7 +2155,7 @@ mod tests {
     fn the_menu_opens_before_the_history_is_read_and_takes_it_in_after() {
         let mut app = app();
         let _ = app.update(page(&app, 0, rows(3), false));
-        let _ = app.update(Message::OpenMenu(MenuKind::Actions));
+        let _ = app.update(Message::OpenMenu(MenuKind::Item));
         // Open at once, with the history's entries as for an entry with none, Forget too.
         assert!(app.menu.is_some() && app.menu_usage.is_none());
         let names = |app: &App| -> Vec<String> {

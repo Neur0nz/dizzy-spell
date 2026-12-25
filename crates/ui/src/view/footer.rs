@@ -392,7 +392,7 @@ pub(crate) fn footer(app: &App) -> El<'_> {
             .map(|why| bar::note(fit_text(&why, cap, c), t.ink_muted))
     };
 
-    // Two key hints stay on screen: the primary action, and the menu that holds the rest.
+    // Two key hints stay on screen: the primary action, and the menu of what the window does.
     // A window too narrow for them, a phone's, keeps the words and drops the keys.
     let hint = |keys| key_hint(t, keys).filter(|_| footer_keys(app));
     let mut end = Vec::new();
@@ -416,7 +416,7 @@ pub(crate) fn footer(app: &App) -> El<'_> {
     bar::bar(app, lead, note, end)
 }
 
-/// The button of the menu that holds the rest, with its key.
+/// The button of the menu of what the window does, with its key.
 fn actions<'a>(app: &App, key: Option<El<'a>>) -> El<'a> {
     let t = app.tokens;
     let open = app
@@ -543,16 +543,23 @@ fn words_width(words: &str) -> f32 {
 }
 
 /// The bar under a phone's page (`App::paged`): it is about the entry alone. The second way goes
-/// without its picture and then goes, where large text leaves it no room: Actions has it too.
+/// without its picture and then goes, where large text leaves it no room: the entry's menu, under
+/// More, has it too.
 fn entry_bar<'a>(app: &'a App, ways: &Ways) -> El<'a> {
     let t = app.tokens;
-    let more = words_width("Actions") + 2.0 * tk::SPACE_MD;
+    let more = words_width(MORE) + 2.0 * tk::SPACE_MD;
     let rest = crate::bar::edge(app) + ways.open_width() + more + 3.0 * tk::SPACE_MD;
     let fits = |picture| rest + ways.other_width(picture) <= app.width;
     let other = fits(false).then(|| ways.other(t, fits(true)));
     let lead = std::iter::once(ways.open(t)).chain(other).collect();
-    crate::bar::bar(app, lead, None, vec![actions(app, None)])
+    let open = app.menu.as_ref().is_some_and(|m| m.kind == MenuKind::Item);
+    let words = label(MORE, crate::bar::text(), t.ink);
+    let more = crate::bar::button(t, words, open, Message::OpenMenu(MenuKind::Item));
+    crate::bar::bar(app, lead, None, vec![more])
 }
+
+/// The button of the entry's menu under a phone's page.
+const MORE: &str = "More";
 
 #[cfg(test)]
 mod tests {
@@ -738,7 +745,7 @@ mod tests {
         assert_eq!(actions.height, tk::CONTROL);
     }
 
-    /// A phone's bar opens the entry its preview shows and has its Actions whole at any text size,
+    /// A phone's bar opens the entry its preview shows and has its menu whole at any text size,
     /// and what comes between where there is room. Under a page the status and the order, about
     /// nothing in sight, are gone; beside a list they stay, with a way to stop what is being read.
     /// They are back with the list, and always there on a tablet.
@@ -763,7 +770,9 @@ mod tests {
             assert!(app.entry_bar(), "{case}");
             let foot = placed_in(footer(&app), Size::new(width, height));
             let has = |what: &str| foot.iter().any(|(s, _)| s == what);
-            assert!(has("Open") && has("Actions"), "{case}: {foot:?}");
+            // A page is of the entry alone; beside a list the bar is the window's.
+            let menu = if app.paged() { "More" } else { "Actions" };
+            assert!(has("Open") && has(menu), "{case}: {foot:?}");
             assert_eq!(has("Show in folder"), text == 1.0, "{case}: {foot:?}");
             for list_s in ["Newest", "Stop"] {
                 assert_eq!(has(list_s), !app.paged(), "{case}: {foot:?}");
