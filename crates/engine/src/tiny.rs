@@ -367,6 +367,11 @@ impl Engine {
     /// Under Auto, `need` is what the index needed of the limit, recorded beside the file for
     /// the next start (`start_from_tiny`).
     fn switch_to_tiny(&self, n: u64, dir: &Path, need: Option<Need>) {
+        let _one = lock(&self.shared.to_tiny);
+        if self.shared.stopped(n) {
+            return;
+        }
+        // None once a switch before this one is done.
         let Some(first) = self.pin() else {
             return;
         };
@@ -391,6 +396,12 @@ impl Engine {
         if let Some(need) = need {
             let _ = need.save(dir);
         }
+        // Settings set meanwhile are either in the index by now, and so in the file, or walked
+        // for once the live layer takes changes: a walk under way would lose what it sends, and
+        // still be told of after `Ready`.
+        let _settled = lock(&self.shared.reindexing);
+        let written = id;
+        let id = self.tiny_identity(first.attrs(), lock(&self.shared.run).watch_gen);
         // From here the watcher's changes wait for the live layer; the writer applies what
         // came before and saves its last checkpoint.
         let (tx, rx) = std::sync::mpsc::sync_channel::<Change>(QUEUE);
@@ -430,13 +441,15 @@ impl Engine {
             let _ = std::fs::remove_file(dir.join(FILE));
             let _ = std::fs::remove_file(dir.join(NEED));
             drop(folder);
+            let _job = self.job();
             self.index_saved(dir, true, Cause::Unasked);
         };
         let Some(last) = self.pin() else {
             return;
         };
-        // Changes published while the file was written: write it again from the last state.
-        if last.version() != first.version() {
+        // Changes published while the file was written, or settings that changed no entry: write
+        // it again from the last state.
+        if last.version() != first.version() || id != written {
             if let Err(e) = Tiny::write_within(&last, source_of(&last), &id, dir, FILE, grant) {
                 drop((floors, first, last));
                 return refuse(

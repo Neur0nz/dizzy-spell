@@ -308,6 +308,7 @@ fn shutdown_during_catch_up_returns_and_starts_nothing_after() {
 #[test]
 fn shutdown_ends_a_walk_under_way() {
     let app = Engine::new(vec![PathBuf::from("/r")]);
+    let _job = app.job();
     let mut opt = ingest::WatchOptions::default();
     let walking = Walking::of(&mut opt);
     let (began, wait) = std::sync::mpsc::channel();
@@ -673,6 +674,7 @@ fn a_search_is_current_until_the_index_changes() {
 #[test]
 fn a_walk_tells_only_numbers_that_say_something() {
     let app = Engine::new(vec![PathBuf::from("/r")]);
+    let _job = app.job();
     let told = |walk: fn(&AtomicU64, &AtomicBool, &dyn Fn(Progress))| {
         let before = app.shared.history.lock().unwrap().len();
         let mut opt = ingest::WatchOptions::default();
@@ -702,11 +704,12 @@ fn a_walk_tells_only_numbers_that_say_something() {
         all.store(true, Ordering::Relaxed);
         until(Progress::Finishing);
     });
-    assert_eq!(whole, [listing(3), listing(7), Progress::Finishing]);
+    let (starting, over) = (Progress::Starting, Progress::Finishing);
+    assert_eq!(whole, [starting, listing(3), listing(7), over]);
     // Over between two looks.
     let quick = told(|listed, _, _| listed.store(5, Ordering::Relaxed));
-    assert_eq!(quick, [Progress::Finishing]);
+    assert_eq!(quick, [starting, over]);
     // The system's record of changes named nothing to list.
-    assert_eq!(told(|_, _, _| ()), []);
+    assert_eq!(told(|_, _, _| ()), [starting]);
     assert_eq!(listing(0), Progress::Starting);
 }

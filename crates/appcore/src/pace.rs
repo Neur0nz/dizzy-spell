@@ -57,8 +57,8 @@ pub fn share(p: Progress) -> Option<f32> {
     }
 }
 
-/// How far a walk is, in percent, from the first percent on and where that can be told. It ends when it ends, not at the
-/// count of the one before: no more than 99.
+/// How far a walk is, in percent, from the first percent on and where that can be told. It ends
+/// when it ends, not at the count of the one before: no more than 99.
 pub fn percent(p: Progress) -> Option<u64> {
     match p {
         Progress::Listing(l) => {
@@ -81,7 +81,7 @@ pub fn indexing(percent: Option<u64>) -> String {
 pub fn left(l: Listed, rate: Option<f64>) -> Option<Duration> {
     let to_go = l.of()?.checked_sub(l.entries())?;
     let rate = rate.filter(|&r| r >= 1.0)?;
-    Some(Duration::from_secs_f64(to_go as f64 / rate))
+    Duration::try_from_secs_f64(to_go as f64 / rate).ok()
 }
 
 /// "about 4 min left", "under a minute left", "almost done".
@@ -168,6 +168,99 @@ mod tests {
         assert!(c.rate().is_some());
         c.see(at(55), Progress::Finishing);
         assert_eq!(c.rate(), None);
+    }
+
+    /// Whatever a clock is told, in every order of seven steps, it gives a rate only for a walk
+    /// that lists, and none that a reader would see as a 0.
+    #[test]
+    fn no_order_of_what_a_clock_sees_makes_an_empty_rate() {
+        #[derive(Clone, Copy)]
+        enum Step {
+            Wait(u64),
+            See(Progress),
+            /// So many more than before.
+            More(u64),
+        }
+        let steps = [
+            Step::Wait(100),
+            Step::Wait(20_000),
+            Step::See(Progress::Starting),
+            Step::See(Progress::listing(1, None)),
+            Step::More(0),
+            Step::More(1_000_000),
+            Step::See(Progress::Finishing),
+        ];
+        fn go(clock: &Clock, now: Instant, n: u64, steps: &[Step], left: usize) {
+            for step in steps {
+                let (mut clock, mut now, mut n) = (clock.clone(), now, n);
+                let told = match *step {
+                    Step::Wait(ms) => {
+                        now += Duration::from_millis(ms);
+                        None
+                    }
+                    Step::See(p) => Some(p),
+                    Step::More(more) => Some(Progress::listing(n + more, None)),
+                };
+                if let Some(p) = told {
+                    clock.see(now, p);
+                    if let Progress::Listing(l) = p {
+                        n = l.entries();
+                    }
+                    let rate = clock.rate();
+                    assert!(rate.is_none_or(|r| r.is_finite() && r >= 1.0), "{rate:?}");
+                    let lists = matches!(p, Progress::Listing(_));
+                    assert!(lists || rate.is_none(), "{rate:?} while {p:?}");
+                }
+                if left > 1 {
+                    go(&clock, now, n, steps, left - 1);
+                }
+            }
+        }
+        go(&Clock::default(), Instant::now(), 1, &steps, 7);
+    }
+
+    /// The numbers of a walk at every edge they have, with every rate: words that say something.
+    #[test]
+    fn a_walk_has_no_empty_number_at_any_edge() {
+        let edges = [
+            1,
+            2,
+            9,
+            99,
+            100,
+            101,
+            999,
+            1000,
+            1_234_567,
+            u64::MAX - 1,
+            u64::MAX,
+        ];
+        let rates = [
+            None,
+            Some(1.0),
+            Some(1.5),
+            Some(99.9),
+            Some(1e6),
+            Some(1e19),
+        ];
+        for n in edges {
+            for of in edges.map(Some).into_iter().chain([None]) {
+                let p = Progress::listing(n, of);
+                let share = share(p);
+                assert!(share.is_none_or(|s| s > 0.0 && s <= 0.99), "{p:?}");
+                let percent = percent(p);
+                assert!(percent.is_none_or(|p| (1..=99).contains(&p)), "{p:?}");
+                assert_eq!(share.is_some(), of.is_some());
+                for rate in rates {
+                    let words = head(listed(n, of), rate);
+                    let mut each = words.split([' ', '\u{b7}']).filter(|w| !w.is_empty());
+                    assert!(
+                        each.all(|w| w != "0" && w != "NaN" && w != "inf"),
+                        "{words}"
+                    );
+                }
+            }
+        }
     }
 
     fn listed(entries: u64, of: Option<u64>) -> Listed {

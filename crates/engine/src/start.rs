@@ -254,6 +254,7 @@ impl Engine {
         if self.shared.closing.load(Ordering::SeqCst) {
             return;
         }
+        let _job = self.job();
         if follow {
             self.clear_unfinished(Duration::from_secs(60));
             self.read_folder_again();
@@ -265,6 +266,9 @@ impl Engine {
             self.report(None, Status::Failed(why));
             return;
         }
+        // Not beside another walk, for settings just set or of a second call: each would say how
+        // far it is over the other.
+        let _one = lock(&self.shared.reindexing);
         match self.shared.store_dir() {
             Some(dir) => self.index_saved(&dir, follow, cause),
             None => self.walk_and_install(follow, None, cause),
@@ -599,6 +603,8 @@ impl Engine {
         status: impl Fn(Progress) -> Status,
         walk: impl FnOnce() -> T + Send + 'static,
     ) -> Option<std::thread::Result<T>> {
+        // A walk of its own, though another may just have ended: a rebuild that could not be, say.
+        self.report(id, status(Progress::Starting));
         // Dropped as the walk ends, however it does.
         let (running, ended) = std::sync::mpsc::channel::<()>();
         let job = oskit::spawn("walk", move || {

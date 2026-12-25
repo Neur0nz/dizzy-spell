@@ -137,6 +137,17 @@ known, not begun or does not apply is said in words or left out. A test in the w
 (`crates/ui/src/view/numbers.rs`) draws every state on every one of its surfaces and fails on a 0,
 a dash or a gap where a number should be; a new state or surface goes in its lists.
 
+What is told of a walk cannot go backwards or be left standing, whichever path builds the index and in
+whatever order things happen. Every status passes `Status::then`, which looks only at the one before
+and the next, so a test of every pair proves it for every sequence. A walk is told of only while a
+`Job` is held, whose end, also by a panic, leaves a final status. A path that breaks either fails any
+test that runs it. Two kinds of test cover the rest. `engine/src/tests/progress.rs` takes every
+layout through everything that builds or updates the index, and requires each to say how far it is: a
+new layout or operation goes there. The place counts, the rate and the window
+(`no_order_of_...` in `appcore` and `ui`) go through every order of what can happen to them, up to a
+length. The whole engine is not proven: its threads, the disk and the operating system are too much
+for a prover, which is why the deciding parts are small and separate.
+
 While the window's process runs, the shell's `dz` takes its answer from there rather than from the
 saved index (`appcore/src/running.rs`). It asks over the socket or pipe by which a second start of
 the window reaches the first, which only the same user can open.

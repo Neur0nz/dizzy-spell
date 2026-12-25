@@ -145,6 +145,7 @@ impl Engine {
         let Ok(_one) = self.shared.reindexing.try_lock() else {
             return Err(BUSY.into());
         };
+        let _job = self.job();
         let n = self.shared.installs.load(Ordering::SeqCst);
         let before = {
             let mut at = lock(&self.shared.status);
@@ -219,6 +220,7 @@ impl Engine {
         // One at a time. A request queued behind one whose walk already used the latest
         // settings finds them applied and does nothing.
         let _one = lock(&self.shared.reindexing);
+        let _job = self.job();
         if self.change_places(n) {
             return;
         }
@@ -332,6 +334,9 @@ impl Engine {
         if answer.is_err() {
             // The roots could not be read: as for other settings.
             return false;
+        }
+        if listed.load(Ordering::Relaxed) > 0 {
+            self.report(Some(n), Status::CatchingUp(Progress::Finishing));
         }
         *lock(&self.shared.roots) = roots;
         {
