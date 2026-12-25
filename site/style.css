@@ -121,7 +121,8 @@ dd { margin: 6px 0 0; color: var(--ink-muted); max-width: 32ch; }
 
 .get > p:first-of-type { font-size: 19px; }
 pre { background: var(--surface-raised); border: 1px solid var(--divider); border-radius: 8px; padding: 18px 20px; overflow-x: auto; margin: 22px 0 0; font-size: 15px; }
-.systems { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px 56px; margin-top: 32px; padding-bottom: 14px; }
+.systems { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px 48px; margin-top: 32px; padding-bottom: 14px; }
+.systems .button { padding-inline: 18px; margin: 0 6px 8px 0; }
 
 footer { background: var(--ground); border-top: 1px solid var(--divider); color: var(--ink-muted); font-size: 15px; }
 footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 14px 40px; padding-block: 30px; }

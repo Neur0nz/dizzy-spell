@@ -68,8 +68,8 @@ FUZZ_TARGETS = ['names', 'rows', 'file_changes', 'folder_changes', 'parse', 'cra
 # Longest input per fuzz target, default 64 bytes. `content` reads whole documents: its corpus
 # starts from real PDFs and Office files (scripts/content_seeds.py).
 FUZZ_MAX_LEN = {'content': 1 << 20, 'processes': 512}
-# `sums` works on threads of its own, one of which may still be ending as leaks are looked for.
-FUZZ_FLAGS = {'sums': ['-detect_leaks=0']}
+# These two work on threads of their own, one of which may still be ending as leaks are looked for.
+FUZZ_FLAGS = {'crafted_tiny': ['-detect_leaks=0'], 'sums': ['-detect_leaks=0']}
 # The modules that hold unsafe code: scan and vector in index-names, all of index-cell, and in
 # procs the one that reads Windows' list of processes.
 MIRI_NAMES = 'index-names=scan::,vector::'

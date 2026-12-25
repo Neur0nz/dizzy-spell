@@ -72,17 +72,17 @@ computer, and [the algorithms](docs/algorithms.md) explains, with pictures, why 
 
 ## Download
 
-Get the latest release from the [releases page](../../releases/latest). Each program is a single
-executable. A few notes for each system:
+Get the latest release from the [releases page](../../releases/latest). A few notes for each system:
 
-- **Windows:** the programs are not signed yet, so SmartScreen may warn about an unknown publisher
-  the first time.
-- **Linux:** `chmod +x` it first. Or unpack the tarball and run `./install.sh` (add `--dz` for the
+- **Windows:** `DizzySpell-win-Setup.exe` installs the app and keeps it up to date, or each program
+  is a single `.exe` to run from anywhere. They are not signed yet, so SmartScreen may warn about an
+  unknown publisher the first time.
+- **Linux:** on Fedora, `sudo dnf install ./dizzy-spell-linux-x86_64.rpm`. Anywhere else, unpack the
+  tarball and run `./install.sh` (add `--dz` for the
   [folder jump](docs/guide/command-line.md#jumping-to-folders)): it puts the app and the
   `dizzy` command in `~/.local/bin` and Dizzy Spell in the applications menu, with no root, and
   `./install.sh --uninstall` takes them out again.
-- **Android:** there is an app too, which you build yourself for now: see
-  [its readme](crates/android/README.md).
+- **Android:** open `dizzy-spell-android-arm64.apk` on the phone, Android 8 or later.
 
 ## Contributing
 

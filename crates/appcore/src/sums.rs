@@ -129,9 +129,6 @@ fn answer_on(
         }
     }
     let told = told.map_err(|e| why_not(&e))?;
-    if told.len() > LONGEST_ANSWER {
-        return Err("The answer is too long to show.".into());
-    }
     if told.is_empty() || told.contains(['\n', '\\', '{']) {
         return Err(NOT_YET.into());
     }
@@ -139,6 +136,10 @@ fn answer_on(
         return Err("Only an exact number is written in another base.".into());
     }
     let mut answer = shaped(&told, &read);
+    // (Asked of what is shown: `1.5^1740` has 1,740 decimals, of which ten are.)
+    if answer.shown.len() > LONGEST_ANSWER {
+        return Err("The answer is too long to show.".into());
+    }
     answer.note = read.note.map(String::from);
     Ok(answer)
 }
@@ -1101,6 +1102,10 @@ mod tests {
             ("log(200!)", "≈ 374.89688864"),
             ("0^2.345", "0"),
         ]);
+        // With more decimals than an answer may be long, of which ten are shown.
+        let long = told("1.5^1740").unwrap().shown;
+        assert!(long.starts_with("≈ 2,504,902,100,228,595,"), "{long}");
+        assert!(long.ends_with(".2850118995"), "{long}");
     }
 
     #[test]

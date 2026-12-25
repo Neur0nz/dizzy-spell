@@ -5,9 +5,9 @@
     release_notes.py prs [v0.4.0]     # PRs merged since that tag (default: the newest
                                       # version in CHANGELOG.md), to draft [Unreleased] from
 
-`notes` prints the version's section of CHANGELOG.md, then README.md's downloads table and the
-compare link from the changelog's link list. It exits 1 if the changelog has no section for
-the version. The release workflow uses it for the release body.
+`notes` prints the version's section of CHANGELOG.md, then which file to download for which
+system and the compare link from the changelog's link list. It exits 1 if the changelog has no
+section for the version. The release workflow uses it for the release body.
 
 `prs` exists because most work merges into `integration` and reaches `main` as one squashed
 pull request, so GitHub's "Generate release notes" (and anything reading main's commits)
@@ -27,11 +27,23 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CHANGELOG = ROOT / "CHANGELOG.md"
-README = ROOT / "README.md"
 REPO = "Neur0nz/dizzy-spell"
 
 # Pull requests that move work between branches rather than change the app.
 BOOKKEEPING = re.compile(r"^release:|integration into main|^Merge main|back into integration", re.I)
+
+# As the release workflow names them.
+DOWNLOADS = """### Downloads
+
+| For | File |
+|---|---|
+| Windows 10 and later | `DizzySpell-win-Setup.exe`, which keeps itself up to date |
+| Fedora | `dizzy-spell-linux-x86_64.rpm` |
+| Other Linux, x86-64 | `dizzy-spell-linux-x86_64.tar.gz`, with an `install.sh` |
+| Android 8 and later | `dizzy-spell-android-arm64.apk` |
+
+The other files are the programs one by one, and what the Windows updater reads.
+[Installing](https://neur0nz.github.io/dizzy-spell/docs/guide/install.html) says more."""
 
 HEADING = re.compile(r"^## \[([^\]]+)\]")
 LINK = re.compile(r"^\[([^\]]+)\]:\s*(\S+)\s*$")
@@ -56,18 +68,12 @@ def sections(text):
     return {v: "\n".join(b).strip() for v, b in bodies.items()}, links
 
 
-def downloads():
-    """The table of README.md's Download section."""
-    section = README.read_text(encoding="utf-8").split("\n## Download\n", 1)[1].split("\n## ", 1)[0]
-    return [line for line in section.splitlines() if line.startswith("|")]
-
-
 def notes(tag, text):
     version = tag[1:] if tag.startswith("v") else tag
     bodies, links = sections(text)
     if version not in bodies or not bodies[version]:
         return None
-    out = [bodies[version], "", "### Downloads", *downloads()]
+    out = [bodies[version], "", DOWNLOADS]
     url = links.get(version, "")
     if "/compare/" in url:
         out += ["", f"**Full changelog:** {url}"]

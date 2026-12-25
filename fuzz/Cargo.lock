@@ -410,7 +410,7 @@ dependencies = [
 
 [[package]]
 name = "dizzy-appcore"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "chrono",
  "engine",
@@ -423,7 +423,7 @@ dependencies = [
 
 [[package]]
 name = "dizzy-content"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "aes-gcm",
  "encoding_rs",
@@ -460,7 +460,7 @@ dependencies = [
 
 [[package]]
 name = "engine"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "index-core",
  "ingest",
@@ -516,7 +516,7 @@ checksum = "7bf10938a7681e32b5b7d82ada720a04837f120e671c1e653309053e92c9e1e2"
 
 [[package]]
 name = "filetext"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "encoding_rs",
  "memchr",
@@ -756,11 +756,11 @@ dependencies = [
 
 [[package]]
 name = "index-cell"
-version = "0.4.0"
+version = "0.5.0"
 
 [[package]]
 name = "index-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "index-cell",
  "index-names",
@@ -783,7 +783,7 @@ dependencies = [
 
 [[package]]
 name = "index-names"
-version = "0.4.0"
+version = "0.5.0"
 
 [[package]]
 name = "indexmap"
@@ -797,7 +797,7 @@ dependencies = [
 
 [[package]]
 name = "ingest"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "index-core",
  "libc",
@@ -935,7 +935,7 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "mft"
-version = "0.4.0"
+version = "0.5.0"
 
 [[package]]
 name = "miniz_oxide"
@@ -1027,7 +1027,7 @@ checksum = "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381"
 
 [[package]]
 name = "oskit"
-version = "0.4.0"
+version = "0.5.0"
 
 [[package]]
 name = "owo-colors"
@@ -1139,7 +1139,7 @@ dependencies = [
 
 [[package]]
 name = "procs"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "libc",
  "oskit",
@@ -1518,7 +1518,7 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
 name = "smbwalk"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -1595,7 +1595,7 @@ dependencies = [
 
 [[package]]
 name = "testkit"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "mio",
  "oskit",
