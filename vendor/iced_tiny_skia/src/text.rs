@@ -16,6 +16,7 @@ use std::collections::hash_map;
 #[derive(Debug)]
 pub struct Pipeline {
     glyph_cache: GlyphCache,
+    inks: Inks,
     cache: RefCell<Cache>,
 }
 
@@ -23,6 +24,7 @@ impl Pipeline {
     pub fn new() -> Self {
         Pipeline {
             glyph_cache: GlyphCache::new(),
+            inks: Inks::default(),
             cache: RefCell::new(Cache::new()),
         }
     }
@@ -55,7 +57,7 @@ impl Pipeline {
 
         draw(
             font_system.raw(),
-            &mut self.glyph_cache,
+            (&mut self.glyph_cache, &mut self.inks),
             paragraph.buffer(),
             position,
             color,
@@ -82,7 +84,7 @@ impl Pipeline {
 
         draw(
             font_system.raw(),
-            &mut self.glyph_cache,
+            (&mut self.glyph_cache, &mut self.inks),
             editor.buffer(),
             position,
             color,
@@ -143,7 +145,7 @@ impl Pipeline {
 
         draw(
             font_system,
-            &mut self.glyph_cache,
+            (&mut self.glyph_cache, &mut self.inks),
             &entry.buffer,
             Point::new(x, y),
             color,
@@ -166,7 +168,7 @@ impl Pipeline {
 
         draw(
             font_system.raw(),
-            &mut self.glyph_cache,
+            (&mut self.glyph_cache, &mut self.inks),
             buffer,
             position,
             color,
@@ -184,7 +186,7 @@ impl Pipeline {
 
 fn draw(
     font_system: &mut cosmic_text::FontSystem,
-    glyph_cache: &mut GlyphCache,
+    (glyph_cache, inks): (&mut GlyphCache, &mut Inks),
     buffer: &cosmic_text::Buffer,
     position: Point,
     color: Color,
@@ -195,7 +197,7 @@ fn draw(
     let position = position * transformation;
     let scale = transformation.scale_factor();
 
-    let mut ink = Ink::new(color);
+    let mut ink = inks.of(color);
 
     for run in buffer.layout_runs() {
         // Lines well outside the clip: a partial redraw often needs one line of many.
@@ -228,7 +230,7 @@ fn draw(
                 glyph_cache.allocate(physical_glyph.cache_key, font_system)
             {
                 if color != ink.color {
-                    ink = Ink::new(color);
+                    ink = inks.of(color);
                 }
 
                 blend(
@@ -240,40 +242,77 @@ fn draw(
                     ),
                     (placement.width as usize, placement.height as usize),
                     coverage,
-                    &ink,
+                    ink,
                 );
             }
         }
     }
 }
 
+/// The colours text was drawn in last, the latest first.
+#[derive(Default)]
+struct Inks(Vec<Ink>);
+
+impl std::fmt::Debug for Inks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Inks").finish_non_exhaustive()
+    }
+}
+
+impl Inks {
+    /// A window draws with a few colours, most of its texts with one of two or three.
+    const KEPT: usize = 12;
+
+    fn of(&mut self, color: Color) -> &Ink {
+        let same = |ink: &Ink| {
+            (ink.color.r, ink.color.g, ink.color.b)
+                == (color.r, color.g, color.b)
+        };
+
+        let mut ink = match self.0.iter().position(same) {
+            Some(place) => self.0.remove(place),
+            None => Ink::new(color),
+        };
+        // Text that fades keeps its colour.
+        ink.color = color;
+        ink.opacity = color.a.clamp(0.0, 1.0);
+
+        self.0.truncate(Self::KEPT - 1);
+        self.0.insert(0, ink);
+        &self.0[0]
+    }
+}
+
 /// A text colour at each coverage a glyph's pixel may have, premultiplied.
 struct Ink {
     color: Color,
-    levels: [u32; 256],
-    /// The colour as the pixels hold it, and the share of a pixel it takes at each coverage,
-    /// for pixels whose stripes are covered each by its own amount.
+    levels: Box<[u32; 256]>,
+    /// The colour as the pixels hold it, and the share of a pixel each of its channels takes
+    /// at each coverage, for pixels whose stripes are covered each by its own amount.
     channels: [u8; 4],
-    covered: &'static [u8; 256],
+    covered: Box<[[u8; 256]; 3]>,
     opacity: f32,
 }
 
 impl Ink {
     fn new(color: Color) -> Self {
         let [r, g, b, _a] = color.into_rgba8();
-        let covered = glyph::coverage([color.r, color.g, color.b]);
+        let light = [color.r, color.g, color.b];
+        let tone = glyph::tone();
+        let [grey, ..] = tone.corrected(light, false);
+        let [red, green, blue] = tone.corrected(light, true);
 
         Self {
             color,
             // Red and blue swapped, as `softbuffer` takes them.
-            levels: std::array::from_fn(|coverage| {
+            levels: Box::new(std::array::from_fn(|coverage| {
                 bytemuck::cast(
-                    tiny_skia::ColorU8::from_rgba(b, g, r, covered[coverage])
+                    tiny_skia::ColorU8::from_rgba(b, g, r, grey[coverage])
                         .premultiply(),
                 )
-            }),
+            })),
             channels: [b, g, r, 255],
-            covered,
+            covered: Box::new([blue, green, red]),
             opacity: color.a.clamp(0.0, 1.0),
         }
     }
@@ -386,8 +425,9 @@ fn stripes_over(ink: &Ink, coverage: [u8; 3], target: u32) -> u32 {
     let mut pixel: [u8; 4] = bytemuck::cast(target);
 
     for (channel, coverage) in coverage.into_iter().enumerate() {
-        let covered =
-            f32::from(ink.covered[coverage as usize]) / 255.0 * ink.opacity;
+        let covered = f32::from(ink.covered[channel][coverage as usize])
+            / 255.0
+            * ink.opacity;
         let under = f32::from(pixel[channel]);
 
         pixel[channel] = (under
@@ -521,12 +561,12 @@ impl GlyphCache {
 mod tests {
     use super::*;
 
-    /// A pixel whose stripes are covered alike is one covered as a whole, and red is covered by
-    /// what is said of red.
+    /// A pixel whose stripes are covered alike is one covered as a whole, if all of the
+    /// colour's channels are corrected alike, and red is covered by what is said of red.
     #[test]
     fn stripes_cover_each_its_own_channel() {
         for opacity in [1.0, 0.6] {
-            let ink = Ink::new(Color::from_rgba8(240, 180, 9, opacity));
+            let ink = Ink::new(Color::from_rgba8(235, 235, 235, opacity));
             let target = bytemuck::cast([200u8, 40, 90, 255]);
 
             for c in 0..=255 {
@@ -538,11 +578,29 @@ mod tests {
                 assert!(off.max() <= Some(1), "{c}: {whole:?} {stripes:?}");
             }
 
+            let ink = Ink::new(Color::from_rgba8(240, 180, 9, opacity));
             let red: [u8; 4] =
                 bytemuck::cast(stripes_over(&ink, [0, 0, 255], target));
             assert_eq!((red[0], red[1], red[3]), (200, 40, 255));
             assert!(red[2] > 90);
         }
+    }
+
+    /// Text that fades is drawn in its colour at each strength, and a colour back in use as it
+    /// was.
+    #[test]
+    fn an_ink_kept_is_the_ink_made() {
+        let mut inks = Inks::default();
+        for i in 0..40u8 {
+            let color =
+                Color::from_rgba8(i % 15 * 17, 90, 9, f32::from(i % 4) / 4.0);
+            let made = Ink::new(color);
+            let kept = inks.of(color);
+            assert_eq!((kept.color, kept.opacity), (made.color, made.opacity));
+            assert_eq!(kept.levels, made.levels);
+            assert_eq!(kept.covered, made.covered);
+        }
+        assert!(inks.0.len() <= Inks::KEPT);
     }
 
     /// Every coverage over every shade, against the call it replaces.

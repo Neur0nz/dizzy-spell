@@ -247,6 +247,18 @@ impl Cache {
 
         let mut cache = cache.lock().expect("Write pipeline cache");
 
+        let tone = iced_graphics::text::glyph::tone();
+        let [a, b, c, d] = tone.ratios();
+        // dizzy-spell patch: what `text_coverage` corrects by.
+        let corrections = [
+            ("GAMMA_A", a.into()),
+            ("GAMMA_B", b.into()),
+            ("GAMMA_C", c.into()),
+            ("GAMMA_D", d.into()),
+            ("CONTRAST", tone.contrast.into()),
+            ("GREY_CONTRAST", tone.grey_contrast.into()),
+        ];
+
         cache
             .iter()
             .find(|(fmt, ms, ds, _)| fmt == &format && ms == &multisample && ds == &depth_stencil)
@@ -273,7 +285,10 @@ impl Cache {
                             }),
                             write_mask: ColorWrites::default(),
                         })],
-                        compilation_options: PipelineCompilationOptions::default(),
+                        compilation_options: PipelineCompilationOptions {
+                            constants: &corrections,
+                            ..Default::default()
+                        },
                     }),
                     primitive: PrimitiveState {
                         topology: PrimitiveTopology::TriangleStrip,

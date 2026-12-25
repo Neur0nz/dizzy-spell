@@ -10,6 +10,8 @@ use swash::scale::image::Content;
 use swash::scale::{Render, ScaleContext, Source, StrikeWith};
 use swash::zeno::{Angle, Format, Placement, Transform, Vector};
 
+use super::fitted::Fitter;
+
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -174,36 +176,112 @@ fn joins(text: &str, glyph: &LayoutGlyph) -> bool {
         })
 }
 
-/// How much light text's coverage is raised: the exponent it is taken to, at full light.
-const LIGHT_TEXT_EXPONENT: f32 = 0.7;
-
-/// The coverage to draw text of a colour with, for each a glyph's pixel may have.
+/// How the coverage of text is corrected for its colour, in Windows' own terms.
 ///
 /// Blending runs on sRGB values (iced's `web-colors`), which draws the edges of light letters
-/// too faint: a pixel half covered by white text on black shows 50% grey, which the eye sees
-/// as about 22% of white. Raising the coverage of light text towards the gamma-correct value
-/// (an exponent of 1 / 2.2) brings its strokes back; going only part of the way keeps them
-/// from blooming. Dark text keeps its coverage. `cryoglyph`'s shader does the same.
-pub fn coverage([r, g, b]: [f32; 3]) -> &'static [u8; 256] {
-    /// Steps of the exponent there is a table for: finer than a pixel's shades show.
-    const STEPS: usize = 32;
-    static TABLES: [OnceLock<[u8; 256]>; STEPS + 1] =
-        [const { OnceLock::new() }; STEPS + 1];
-
-    let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    let light = ((luma - 0.35) / 0.5).clamp(0.0, 1.0);
-    let light = light * light * (3.0 - 2.0 * light);
-    let step = (light * STEPS as f32).round() as usize;
-
-    TABLES[step].get_or_init(|| {
-        let light = step as f32 / STEPS as f32;
-        let exponent = 1.0 + (LIGHT_TEXT_EXPONENT - 1.0) * light;
-
-        std::array::from_fn(|c| {
-            ((c as f32 / 255.0).powf(exponent) * 255.0).round() as u8
-        })
-    })
+/// too faint and those of dark ones too heavy; and thin strokes, which cover no pixel whole,
+/// look paler than the colour asked for. DirectWrite makes up for both, by numbers that
+/// Windows' ClearType tuner sets.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Tone {
+    /// How far from proportional a screen's light is to the values it is given.
+    pub gamma: f32,
+    /// How much thin dark strokes are strengthened, smoothed by an LCD's stripes.
+    pub contrast: f32,
+    /// The same, smoothed by shades of grey.
+    pub grey_contrast: f32,
 }
+
+impl Default for Tone {
+    /// What Windows sets until the tuner is run.
+    fn default() -> Self {
+        Self {
+            gamma: 1.8,
+            contrast: 0.5,
+            grey_contrast: 1.0,
+        }
+    }
+}
+
+static TONE: OnceLock<Tone> = OnceLock::new();
+
+/// Sets how text's coverage is corrected. To be called before the first text is drawn: later
+/// it does nothing.
+pub fn set_tone(tone: Tone) {
+    let _ = TONE.set(tone);
+}
+
+/// How text's coverage is corrected.
+pub fn tone() -> Tone {
+    *TONE.get_or_init(Tone::default)
+}
+
+impl Tone {
+    /// What [`Tone::corrected`] and `cryoglyph`'s shader need of the gamma: the factors of a
+    /// polynomial that comes close to blending light itself.
+    pub fn ratios(&self) -> [f32; 4] {
+        // From Windows Terminal, src/renderer/atlas/dwrite.cpp, as is what is done with them.
+        // Copyright (c) Microsoft Corporation, MIT license.
+        const RATIOS: [[f32; 4]; 13] = [
+            [0.0000, 0.0000, 0.0000, 0.0000], // 1.0
+            [0.0166, -0.0807, 0.2227, -0.0751],
+            [0.0350, -0.1760, 0.4325, -0.1370],
+            [0.0543, -0.2821, 0.6302, -0.1876],
+            [0.0739, -0.3963, 0.8167, -0.2287],
+            [0.0933, -0.5161, 0.9926, -0.2616], // 1.5
+            [0.1121, -0.6395, 1.1588, -0.2877],
+            [0.1300, -0.7649, 1.3159, -0.3080],
+            [0.1469, -0.8911, 1.4644, -0.3234],
+            [0.1627, -1.0170, 1.6051, -0.3347],
+            [0.1773, -1.1420, 1.7385, -0.3426], // 2.0
+            [0.1908, -1.2652, 1.8650, -0.3476],
+            [0.2031, -1.3864, 1.9851, -0.3501],
+        ];
+
+        let step = (self.gamma * 10.0).round().clamp(10.0, 22.0) as usize - 10;
+        let [a, b, c, d] = RATIOS[step];
+        let (squared, plain) = (65536.0 / (255.0 * 255.0), 256.0 / 255.0);
+
+        [a * squared, b * plain, c * squared, d * plain]
+    }
+
+    /// The coverage to draw text of a colour with, for each a glyph's pixel may have: one for
+    /// each of red, green and blue where they are covered each by its own, else one for all.
+    ///
+    /// `cryoglyph`'s shader does the same.
+    pub fn corrected(
+        &self,
+        [r, g, b]: [f32; 3],
+        by_stripes: bool,
+    ) -> [[u8; 256]; 3] {
+        let luma = 0.30 * r + 0.59 * g + 0.11 * b;
+        let contrast =
+            if by_stripes { self.contrast } else { self.grey_contrast };
+        // Light text on a dark ground needs none, and would bloom.
+        let contrast = contrast * (4.0 * (0.75 - luma)).clamp(0.0, 1.0);
+        let ratios = self.ratios();
+
+        let table = |light: f32| {
+            std::array::from_fn(|c| {
+                let c = c as f32 / 255.0;
+                let c = c * (contrast + 1.0) / (c * contrast + 1.0);
+                let bent = (ratios[0] * light + ratios[1]) * c
+                    + (ratios[2] * light + ratios[3]);
+
+                ((c + c * (1.0 - c) * bent) * 255.0).round() as u8
+            })
+        };
+
+        if by_stripes {
+            [table(r), table(g), table(b)]
+        } else {
+            [table(luma); 3]
+        }
+    }
+}
+
+/// How far italics lean, in degrees.
+pub(super) const SLANT: f32 = 14.0;
 
 /// How far each edge of a stroke moves out for bold text, as a share of the font's size: the
 /// stroke gains twice that, about what IBM Plex Sans SemiBold's has over Regular's.
@@ -215,6 +293,7 @@ const THICKER: f32 = 1.0 / 48.0;
 #[derive(Default)]
 pub struct Rasterizer {
     context: ScaleContext,
+    fitter: Fitter,
 }
 
 impl std::fmt::Debug for Rasterizer {
@@ -250,7 +329,35 @@ impl Rasterizer {
             return Some(emoji);
         }
 
+        let smoothing = if key.flags.contains(RGB) {
+            Smoothing::Rgb
+        } else if key.flags.contains(BGR) {
+            Smoothing::Bgr
+        } else {
+            Smoothing::Grey
+        };
+        let data = font.data();
         let font = font.as_swash();
+
+        let axis = swash::tag_from_bytes(b"wght");
+        let axis = font.variations().find_by_tag(axis);
+        // Bold letters of a font that has none are the regular ones, thickened: of a system
+        // font for some script only the regular file is loaded, and upstream drew a match
+        // in a Chinese name no bolder than the rest.
+        let thicker = if axis.is_none()
+            && key.font_weight >= Weight::SEMIBOLD
+            && weight < Weight(550)
+        {
+            f32::from_bits(key.font_size_bits) * THICKER
+        } else {
+            0.0
+        };
+
+        if thicker == 0.0
+            && let Some(image) = self.fitter.image(data, index, key, smoothing)
+        {
+            return Some(image);
+        }
 
         let mut scaler = self
             .context
@@ -258,12 +365,7 @@ impl Rasterizer {
             .size(f32::from_bits(key.font_size_bits))
             .hint(!key.flags.contains(CacheKeyFlags::DISABLE_HINTING));
 
-        let axis = swash::tag_from_bytes(b"wght");
-        // Bold letters of a font that has none are the regular ones, thickened: of a system
-        // font for some script only the regular file is loaded, and upstream drew a match
-        // in a Chinese name no bolder than the rest.
-        let mut thicker = 0.0;
-        if let Some(axis) = font.variations().find_by_tag(axis) {
+        if let Some(axis) = axis {
             let value = f32::from(key.font_weight.0)
                 .clamp(axis.min_value(), axis.max_value());
             scaler =
@@ -271,12 +373,10 @@ impl Rasterizer {
                 tag: axis.tag(),
                 value,
             }]);
-        } else if key.font_weight >= Weight::SEMIBOLD && weight < Weight(550) {
-            thicker = f32::from_bits(key.font_size_bits) * THICKER;
         }
 
         let slant = key.flags.contains(CacheKeyFlags::FAKE_ITALIC).then(|| {
-            Transform::skew(Angle::from_degrees(14.0), Angle::ZERO)
+            Transform::skew(Angle::from_degrees(SLANT), Angle::ZERO)
         });
 
         let mut scaler = scaler.build();
@@ -298,12 +398,10 @@ impl Rasterizer {
 
         // What the stripe a third of a pixel to the left covers is what the whole pixel would
         // of a glyph a third to the right.
-        let first = if key.flags.contains(RGB) {
-            1.0 / 3.0
-        } else if key.flags.contains(BGR) {
-            -1.0 / 3.0
-        } else {
-            return draw(0.0);
+        let first = match smoothing {
+            Smoothing::Rgb => 1.0 / 3.0,
+            Smoothing::Bgr => -1.0 / 3.0,
+            Smoothing::Grey => return draw(0.0),
         };
 
         let green = draw(0.0)?;
@@ -509,13 +607,24 @@ mod tests {
         assert!(italic.cache_key_flags.contains(CacheKeyFlags::FAKE_ITALIC));
     }
 
+    /// By what Windows sets, dark text is drawn a little lighter than its coverage and light
+    /// text a good deal heavier; thin strokes in shades of grey need more of a push.
     #[test]
-    fn light_text_is_raised_and_dark_text_is_not() {
-        let dark = coverage([0.0; 3]);
-        assert!((0..256).all(|c| usize::from(dark[c]) == c));
-        let light = coverage([1.0; 3]);
-        assert!(light[128] > 150);
-        assert_eq!((light[0], light[255]), (0, 255));
-        assert!(light.is_sorted());
+    fn coverage_is_corrected_as_windows_does_it() {
+        let tone = Tone::default();
+        let half = |light, by_stripes| tone.corrected([light; 3], by_stripes)[1][128];
+        assert_eq!([half(0.0, true), half(0.0, false)], [101, 118]);
+        assert_eq!([half(1.0, true), half(1.0, false)], [178, 178]);
+
+        for light in [0.0, 0.3, 0.6, 1.0] {
+            for table in tone.corrected([light, 0.5, 1.0 - light], true) {
+                assert_eq!((table[0], table[255]), (0, 255));
+                assert!(table.is_sorted());
+            }
+        }
+        // A screen that shows light as it is told, and no contrast asked for.
+        let plain = Tone { gamma: 1.0, contrast: 0.0, grey_contrast: 0.0 };
+        let table = plain.corrected([0.2; 3], false)[0];
+        assert!((0..256).all(|c| usize::from(table[c]) == c));
     }
 }

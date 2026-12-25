@@ -40,19 +40,27 @@ fn srgb_to_linear(c: f32) -> f32 {
     }
 }
 
-// dizzy-spell patch (vendor/README.md): blending runs on sRGB values (iced's `web-colors`),
-// which draws the anti-aliased edges of light letters too faint: a pixel half covered by
-// white text on black shows 50% grey, which the eye sees as about 22% of white. Raising the
-// coverage of light text towards the gamma-correct value (coverage ^ (1 / 2.2)) brings its
-// strokes back; going only part of the way (LIGHT_TEXT_EXPONENT) keeps them from blooming.
-// Dark text keeps its coverage: sRGB blending already draws it slightly heavy, as Windows does.
-const LIGHT_TEXT_EXPONENT: f32 = 0.7;
+// dizzy-spell patch (vendor/README.md): text's coverage is corrected for its colour as
+// DirectWrite does it, by the numbers of iced_graphics's `text::glyph::Tone`, whose `corrected`
+// is the same for the software renderer. From Windows Terminal, src/renderer/atlas/dwrite.hlsl,
+// Copyright (c) Microsoft Corporation, MIT license.
+override GAMMA_A: f32;
+override GAMMA_B: f32;
+override GAMMA_C: f32;
+override GAMMA_D: f32;
+override CONTRAST: f32;
+override GREY_CONTRAST: f32;
 
-// iced_graphics's `text::glyph::coverage` is the same for the software renderer.
-fn text_coverage(coverage: vec3<f32>, rgb: vec3<f32>) -> vec3<f32> {
-    let luma = dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
-    let exponent = mix(1.0, LIGHT_TEXT_EXPONENT, smoothstep(0.35, 0.85, luma));
-    return pow(coverage, vec3<f32>(exponent));
+// `light` is the text's colour, by channel or, for coverage that is the same for all, its luma.
+fn text_coverage(coverage: vec3<f32>, light: vec3<f32>, luma: f32, asked: f32) -> vec3<f32> {
+    let contrast = asked * saturate(4.0 * (0.75 - luma));
+    let c = coverage * (contrast + 1.0) / (coverage * contrast + 1.0);
+    let bent = (GAMMA_A * light + GAMMA_B) * c + (GAMMA_C * light + GAMMA_D);
+    return c + c * (1.0 - c) * bent;
+}
+
+fn text_luma(rgb: vec3<f32>) -> f32 {
+    return dot(rgb, vec3<f32>(0.30, 0.59, 0.11));
 }
 
 @vertex
@@ -141,7 +149,9 @@ fn drawn(in_frag: VertexOutput) -> vec4<f32> {
         }
         case 1u: {
             let coverage = textureSampleLevel(mask_atlas_texture, atlas_sampler, in_frag.uv, 0.0).x;
-            return vec4<f32>(in_frag.color.rgb, in_frag.color.a * text_coverage(vec3<f32>(coverage), in_frag.color.rgb).x);
+            let luma = text_luma(in_frag.color.rgb);
+            let covered = text_coverage(vec3<f32>(coverage), vec3<f32>(luma), luma, GREY_CONTRAST).x;
+            return vec4<f32>(in_frag.color.rgb, in_frag.color.a * covered);
         }
         default: {
             return vec4<f32>(0.0);
