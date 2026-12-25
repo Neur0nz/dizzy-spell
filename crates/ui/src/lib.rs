@@ -322,6 +322,8 @@ pub struct App {
     preview_need: Option<(usize, usize)>,
     /// Where the words that found the shown file are first in it: its preview starts there.
     preview_at: Option<found::At>,
+    /// The entry the preview pane shows, and whether it still does for one that is being read.
+    standing: app::pane::Standing,
     /// The preview pane's width, as the person dragged it.
     pub pane_width: Option<f32>,
     /// While the pane's edge is dragged: how wide the pane was at the press, and `pane_width` then.

@@ -483,6 +483,12 @@ impl Kind {
         }
     }
 
+    /// Whether what it shows is known to go in the pane's box before it is read. A name that says
+    /// nothing may be a program's, which has an icon there and no box.
+    pub fn boxed(self) -> bool {
+        self != Kind::Text
+    }
+
     /// Whether loading costs enough that it waits for the selection to stand still.
     pub fn heavy(self) -> bool {
         matches!(
