@@ -3,7 +3,8 @@
 the last runs of the same machine, and draw the trend as a static HTML page. See
 docs/perf/history.md.
 
-    python scripts/bench_history.py save RUN.json [--branch B] [--remote R] [--no-push]
+    python scripts/bench_history.py save RUN.json [--machine M] [--branch B] [--remote R]
+                                         [--no-push]
     python scripts/bench_history.py compare [RUN.json] [--k 10] [--rel 0.05] [--local] [--fail]
     python scripts/bench_history.py trend [--machine M] [--suite S] [--metric REGEX]
                                           [--max 60] [--out FILE] [--local]
@@ -17,7 +18,9 @@ and `bench_runs.py --json` (scripts/bench_record.py describes them).
   `claude/bench-history`: agents' sessions may push only branches named `claude/...`) with git
   plumbing and a private index, so no checkout or worktree changes, and pushes it unless
   `--no-push`. A push that loses a race is fetched and made again, up to 4 times. Nothing in
-  the check tiers pushes; saving is always this explicit command.
+  the check tiers pushes; saving is always this explicit command. The branch is as public as
+  the repository, so the record goes without its command line, whose arguments name folders,
+  and needs a machine id somebody chose: `DIZZY_MACHINE` at the run, or `--machine` now.
 - `compare` compares RUN (default: the newest record in .timings/perf/) with the last K
   records of the same machine id, suite and profile on the branch (and, with `--local`, in
   .timings/perf/). A metric moved when it is outside their range and further from their
@@ -100,16 +103,29 @@ def tree_files(ref, repo=None, prefix='runs/'):
     return out
 
 
-def commit_record(rec, branch, remote, repo=None, push=True):
-    """Commit `rec` to `branch` on top of the remote's and the local branch's runs; push it.
-    Returns (commit sha, path in the branch)."""
+def public(rec, machine=None):
+    """`rec` as anyone may read it: without the command line, whose arguments name folders, and
+    under a machine id somebody chose (`machine`, or the run's DIZZY_MACHINE). The id a run gets
+    by itself is a hash of the host name, short enough to check guesses against."""
+    if machine:
+        name, _ = bench_record.machine_id({'DIZZY_MACHINE': machine})
+        rec = dict(rec, machine=name, machine_source='--machine')
+    if rec['machine_source'] == 'hostname':
+        raise SystemExit(f'{rec["machine"]} is made from the host name, and the history branch is '
+                         'public: name the machine with --machine, for example win11-sata')
+    return {k: v for k, v in rec.items() if k != 'command'}
+
+
+def commit_record(rec, branch, remote, repo=None, push=True, machine=None):
+    """Commit `rec`, as `public` leaves it, to `branch` on top of the remote's and the local
+    branch's runs; push it. Returns (commit sha, path in the branch)."""
+    rec = public(rec, machine)
     path = f'runs/{rec["machine"]}/{rec["id"]}.json'
     body = json.dumps(rec, indent=1, sort_keys=True) + '\n'
-    env = dict(os.environ)
-    if not git(['config', 'user.email'], repo, check=False).stdout.strip():
-        env.update(GIT_AUTHOR_NAME='bench-history', GIT_AUTHOR_EMAIL='bench-history@localhost',
-                   GIT_COMMITTER_NAME='bench-history',
-                   GIT_COMMITTER_EMAIL='bench-history@localhost')
+    # Never the name and address git is set up with, which may be a person's own.
+    env = dict(os.environ, GIT_AUTHOR_NAME='bench-history',
+               GIT_AUTHOR_EMAIL='bench-history@localhost', GIT_COMMITTER_NAME='bench-history',
+               GIT_COMMITTER_EMAIL='bench-history@localhost')
     last = None
     for attempt in range(ATTEMPTS):
         if push:
@@ -443,7 +459,8 @@ def main(argv):
             print(__doc__)
             return 2
         rec = bench_record.load(pos[0])
-        commit, path = commit_record(rec, branch, remote, repo, push=not a.get('no_push'))
+        commit, path = commit_record(rec, branch, remote, repo, push=not a.get('no_push'),
+                                     machine=a.get('machine'))
         where = 'local branch only' if a.get('no_push') else f'pushed to {remote}'
         print(f'saved {path} on {branch} ({commit[:10]}, {where})')
         return 0
@@ -488,7 +505,8 @@ def self_test():
                  'suite': suite, 'commit': f'abc{i}', 'commit_short': f'abc{i}', 'dirty': False,
                  'branch': 'x', 'utc': f'2026-12-0{i}T00:00:00Z', 'machine': machine,
                  'machine_source': 'DIZZY_MACHINE', 'os': 'Linux', 'cpus': 4, 'cpu': 'x',
-                 'rustc': 'rustc 1.100.1', 'profile': 'release', 'command': [], 'runs': 1,
+                 'rustc': 'rustc 1.100.1', 'profile': 'release', 'runs': 1,
+                 'command': ['/home/ada/target/release/examples/perf', 'core', '/home/ada/taxes'],
                  'scenarios': {'base.build': {'ms': ms}, 'pages q': {'pages': 47}}}
             return r
 
@@ -509,6 +527,20 @@ def self_test():
         files = tree_files(f'refs/remotes/origin/{BRANCH}', a)
         assert 'runs/win11-sata/20261205T000000Z-abc5-x-win11-sata.json' in files
         assert git(['show', f'refs/remotes/origin/{BRANCH}:README.md'], a).stdout == README
+        # What is pushed names no folder, no host and no person.
+        by_host = dict(rec(8), machine='win-8c-f1d2e3', machine_source='hostname')
+        try:
+            commit_record(by_host, BRANCH, 'origin', a)
+            raise AssertionError('a machine id made from the host name must be refused')
+        except SystemExit:
+            pass
+        _, path = commit_record(by_host, 'named', 'origin', a, machine='win11-hdd')
+        assert path == 'runs/win11-hdd/20261208T000000Z-abc8-x-cloud-4c.json', path
+        for branch in (BRANCH, 'named'):
+            log = git(['log', '-p', '--format=fuller', f'refs/remotes/origin/{branch}'], a).stdout
+            assert 'bench-history@localhost' in log, log
+            for private in ('/home/ada', 'win-8c', 't@example.invalid'):
+                assert private not in log, (branch, private)
         recs = sorted(got, key=lambda r: r['utc'])
         # Only the same machine's runs are compared; 4 earlier cloud runs here.
         slow = rec(7, ms=20.0)
