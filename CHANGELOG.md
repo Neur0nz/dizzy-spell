@@ -5,20 +5,71 @@ What changed in each release of Dizzy Spell, newest first. The format follows
 [Semantic Versioning](https://semver.org/). Each release's notes on GitHub are its section
 here (see the `release` skill in `.claude/skills/`).
 
-Versions up to 0.4.0 came out before this repository was public, so they have no tag here.
+Versions up to 0.4.0 came out before this repository was public, so they have no tag here. Most of
+0.5.0 was made before that too, so its entries name no pull requests.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-25
+
+The first release anyone can download, and the first with an Android app.
+
+**Heads up:** `dizzy init` now makes a jump command named `dz`; it used to be `z`. Add
+`--cmd z` to keep the old name.
+
 ### Added
-- **Tiny layout.** Settings > Memory > Tiny keeps almost nothing in RAM: the index is searched
-  from its own file through an 8 MB cache, in the style of `plocate`. The first screen of
-  results at 20M entries comes back in about 5 ms. Changes on disk are picked up at the next
-  start rather than live, and the count shows "at most N" until the exact number arrives. It
-  is not offered on a hard drive, where it acts as Auto.
-- **Hard drive mode.** When the index is saved on a spinning hard drive, it is read front to
-  back in long reads and kept in memory, so no search waits on the disk. Opening a modeled
-  20M-entry index drops from about 15.7 s to 3.4 s. If the memory limit is too small for this,
-  Settings > Memory says what it costs and offers an "Allow N MB" button.
+- **An Android app.** The same search on phones and tablets with Android 8 or later: by touch, with
+  Share and Open with, TalkBack, a Quick Settings tile, and Dizzy Spell in the system's file picker.
+- **Installers.** On Windows a Setup.exe that needs no administrator, starts with Windows and
+  updates itself; on Fedora an .rpm; on other Linux systems a tarball with an `install.sh`.
+- **Search inside files.** `content:budget` lists the files whose text holds the word: plain text,
+  PDF, Word, Excel, PowerPoint and OpenDocument. Settings > Inside files keeps chosen folders ready,
+  so that such files show as you type.
+- **Disk space** (Ctrl+Shift+D): a map of what fills the drive, the largest files, suggestions of
+  what can go, and a list to look over before anything moves to the Recycle Bin.
+- **What is running.** `ps:` lists programs with their memory and processor use, `kill:` closes one,
+  and a file's menu says which programs have it open.
+- **A preview pane** (Ctrl+I) for text, code, Markdown, pictures, PDF, documents, spreadsheets and
+  archives.
+- **Sums, units and dates in the search box**, such as `72 kg to lb` or `today + 3 weeks`, and `>`
+  to run a command in a terminal.
+- **`dizzy` searches as you type in the terminal**, with a preview and a menu of actions.
+  `dizzy init --install` sets `dz` up in your shells.
+- **More to search with.** Wildcards, `regex:`, `case:`, `ww:`, `startwith:`, `endwith:`, `path:`,
+  either-or with `|` and groups with `< >`, folder words such as `docs/report`, and `in:docs`
+  for a folder of that name anywhere. Names that nearly match, such as a typo, show under the exact
+  ones.
+- **Results as a table.** Choose, move and resize the columns, sort by any of them, and make rows
+  tall enough for photos. Copies of a file can show as one result.
+- **Folders to index** is one list of folders to index or leave out, with network shares only where
+  you choose them. A change to it reads what is new and nothing else.
+- **Apps in the results,** suggestions while typing, and the system's own file icons.
+- **Colours, accents, pure black and more contrast** in Settings, and support for screen readers on
+  Windows and Linux.
+- **A Tiny layout** (Settings > Memory) that keeps a few tens of MB in memory and searches the index
+  from its file, for solid-state drives.
+- **On Windows, administrator access if you turn it on,** to read a whole drive's list of files at
+  once.
+
+### Changed
+- **Results show sooner.** At a million entries the first rows come about 6 ms after a key.
+- **Less memory.** On Linux at 20M entries, about 350 MB after searching, down from about 580, and
+  a quarter as much for following changes.
+- **Network shares are read many folders at a time,** ease off when the server is busy, and go on
+  where they were after the connection drops.
+- **An index saved on a hard drive** is read front to back and kept in memory, so no search waits
+  for the disk.
+- **Starting and closing are quicker,** and the index is also saved when you sign out or shut down.
+- **The window** was redrawn throughout: smoother scrolling, sharper text, menus at the pointer, and
+  no work while it is hidden.
+
+### Fixed
+- A few folders that cannot be read no longer stop the indexing: they are tried again, and listed in
+  the status panel.
+- Hebrew and other right-to-left names show and edit in the right order.
+- No white flash when the app opens with a dark theme.
+- When the graphics driver fails or hangs, the window draws without it, and a crash leaves a log you
+  can send.
 
 ## [0.4.0] - 2026-12-05
 
@@ -139,3 +190,5 @@ voidtools Everything, with no admin rights, no installer and no service.
 - **Indexing settings:** folders to skip by name or path, and how unreadable folders are
   reported, saved and applied without a restart.
 
+[Unreleased]: https://github.com/Neur0nz/dizzy-spell/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/Neur0nz/dizzy-spell/releases/tag/v0.5.0

@@ -53,6 +53,10 @@ The same window as the desktop app (`crates/ui`, Iced), run by an Android activi
 
 ## Building
 
+The released APK is this build, signed again with the release key (`.github/workflows/release.yml`);
+`try-install.sh` is what that workflow does with it on an emulator. A build of your own has your
+debug key, and a phone will not put one over the other.
+
 The APK needs the Android SDK and NDK. Android Studio installs both; a machine without it can
 get them with the SDK's command-line tools (`sdkmanager`):
 

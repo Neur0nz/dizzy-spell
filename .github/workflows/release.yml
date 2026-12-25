@@ -1,12 +1,18 @@
-# Release builds of the window and the dizzy command line for Linux and Windows: on Linux also
-# a tarball with install.sh, on Windows also the installer and its update packages. A pushed
-# version tag starts it, and so does publishing a release on GitHub with a new tag, since that
-# pushes the tag. The binaries go to the tag's GitHub release, which is made if there is none.
-# The release notes are the version's section of CHANGELOG.md (scripts/release_notes.py); a
+# Release builds of the window and the dizzy command line for Windows and Linux, and of the Android
+# app: on Linux also a tarball with install.sh and an .rpm, on Windows also the installer and its
+# update packages. Each installer is then installed, used once and taken out again.
+#
+# A pushed version tag starts it, and so does publishing a release on GitHub with a new tag, since
+# that pushes the tag. What it built goes to the tag's GitHub release, which is made if there is
+# none. The release notes are the version's section of CHANGELOG.md (scripts/release_notes.py); a
 # release published with an empty description gets them filled in, and one with text keeps it.
 #
-# Run by hand it uploads the binaries as workflow artifacts, and on a version tag (`--ref
-# v0.4.0`) attaches them to that release too, without the installer.
+# Run by hand it does all of that but publish: a rehearsal, with the files as workflow artifacts. It
+# also starts the Android app on an emulator.
+#
+# The Android app is signed with the key in the secret ANDROID_SIGNING_KEY: a PEM file with the
+# private key and its certificate. Phones take an update only from the same key, so without the
+# secret the app is left out rather than signed with another.
 name: release-build
 
 on:
@@ -30,17 +36,38 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          # In an old system's container, because the programs run only where glibc is at least as
+          # new as the one they were built with.
+          - os: ubuntu-24.04
+            container: ubuntu:22.04
             exe: ""
             target: x86_64-unknown-linux-gnu
           - os: windows-latest
             exe: ".exe"
             target: x86_64-pc-windows-msvc
     runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      # VERSION is the one the programs say, which a tag has to name; a rehearsal's installer gets
+      # its own, below that one.
+      - name: Version
+        shell: bash
+        run: |
+          ver="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_NAME" != "v$ver" ]; then
+            echo "::error::the tag is $GITHUB_REF_NAME, but Cargo.toml says version $ver"; exit 1
+          fi
+          echo "VERSION=$ver" >> "$GITHUB_ENV"
+      - name: Build tools
+        if: runner.os == 'Linux'
+        run: |
+          apt-get update -q
+          apt-get install -yq --no-install-recommends build-essential ca-certificates curl pkg-config python3 rpm
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       # rust-toolchain.toml pins the compiler; rustup installs it on the first cargo call.
       - run: cargo build --release --locked -p cli -p dizzy-ui
       - name: Collect binaries
@@ -52,8 +79,9 @@ jobs:
           $py scripts/third_party.py --target ${{ matrix.target }} -o dist/THIRD-PARTY-LICENSES.txt
           ls -l dist
       # Linux: the programs with install.sh, a menu entry and the icons, as one tarball
-      # (packaging/linux/install.sh puts them in ~/.local without root).
-      - name: Linux tarball
+      # (packaging/linux/install.sh puts them in ~/.local without root), and the same as an .rpm.
+      # Neither file's name has the version in it, so that releases/latest/download/ links stay good.
+      - name: Linux tarball and rpm
         if: runner.os == 'Linux'
         shell: bash
         run: |
@@ -65,6 +93,10 @@ jobs:
           cp crates/ui/assets/icon/png/dizzy-spell-*.png "pkg/$name/icons/"
           chmod 755 "pkg/$name/dizzy" "pkg/$name/dizzy-spell" "pkg/$name/install.sh"
           tar -C pkg -czf "dist/$name.tar.gz" "$name"
+          # A version cannot have a dash in an .rpm; there a tilde comes before the release.
+          rpmbuild -bb packaging/linux/dizzy-spell.spec --define "_topdir $PWD/rpm" \
+            --define "ver ${VERSION//-/\~}" --define "src $PWD/pkg/$name"
+          cp rpm/RPMS/x86_64/*.rpm "dist/$name.rpm"
           ls -l dist
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -73,26 +105,24 @@ jobs:
       # Windows: the Velopack Setup.exe (a per-user install with updates; crates/ui/src/updates.rs)
       # and the update packages, with deltas from the last release when there is one. vpk
       # needs the .NET SDK, which the runner has; its version matches the velopack crate's.
-      # Only for a pushed tag, which names a version no release has yet. A run by hand would
-      # pack the version of the last release again, which `vpk pack` refuses once `vpk download`
-      # has fetched that release.
+      # A rehearsal packs a version below the one in Cargo.toml and makes no deltas: `vpk pack`
+      # refuses a version that a release it has fetched already reached.
       - name: Velopack installer and update packages
-        if: runner.os == 'Windows' && github.event_name == 'push'
+        if: runner.os == 'Windows'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ver="${GITHUB_REF_NAME#v}"
-          case "$ver" in
-            [0-9]*.[0-9]*.[0-9]*) ;;
-            *) echo "::error::the tag $GITHUB_REF_NAME names no version (vX.Y.Z)"; exit 1 ;;
-          esac
+          ver="$VERSION"
+          [ "$GITHUB_EVENT_NAME" = push ] || ver="$VERSION-rehearsal.$GITHUB_RUN_NUMBER"
           dotnet tool install -g vpk --version 1.2.161
           export PATH="$PATH:$USERPROFILE/.dotnet/tools"
           mkdir -p pack Releases
           cp dist/dizzy-spell.exe dist/dizzy.exe LICENSE-MIT LICENSE-APACHE dist/THIRD-PARTY-LICENSES.txt pack/
-          vpk download github --repoUrl "https://github.com/${GITHUB_REPOSITORY}" --token "$GH_TOKEN" -o Releases \
-            || echo "No earlier release to make deltas from"
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            vpk download github --repoUrl "https://github.com/${GITHUB_REPOSITORY}" --token "$GH_TOKEN" -o Releases \
+              || echo "No earlier release to make deltas from"
+          fi
           vpk pack -u DizzySpell -v "$ver" -p pack -e dizzy-spell.exe -o Releases \
             --packTitle "Dizzy Spell" --packAuthors "Dizzy Spell" \
             -i crates/ui/assets/icon/dizzy-spell.ico --shortcuts StartMenuRoot
@@ -104,16 +134,164 @@ jobs:
             esac
           done
           ls -l velopack
-      - if: runner.os == 'Windows' && github.event_name == 'push'
+      - if: runner.os == 'Windows'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: velopack-windows
+          name: dizzy-spell-velopack
           path: velopack/
           if-no-files-found: error
 
-  publish:
-    if: startsWith(github.ref, 'refs/tags/v')
+  # The Android app, for phones. The debug key signs it here, as in any build of it.
+  android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Build
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64" ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK"
+          [ -d "$ANDROID_NDK_HOME" ] || yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK"
+          python3 crates/android/build.py --abi arm64-v8a
+          mkdir dist
+          cp crates/android/app/build/outputs/apk/release/app-release.apk dist/dizzy-spell-android-arm64.apk
+          python3 scripts/third_party.py --target aarch64-linux-android -o dist/THIRD-PARTY-LICENSES.txt
+        env:
+          NDK: 29.0.14206865
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: android-debug-key
+          path: dist/
+
+  # In a job of its own, so that no build script or Gradle plugin ever runs beside the key.
+  sign-android:
+    needs: android
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: android-debug-key
+          path: dist
+      - name: Sign with the release key
+        id: sign
+        env:
+          KEY: ${{ secrets.ANDROID_SIGNING_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::warning::no secret ANDROID_SIGNING_KEY: the Android app is left out"; exit 0
+          fi
+          umask 077
+          openssl pkcs8 -topk8 -nocrypt -outform DER -out "$RUNNER_TEMP/key.pk8" <<< "$KEY"
+          openssl x509 -out "$RUNNER_TEMP/cert.pem" <<< "$KEY"
+          tools="$(ls -d "$ANDROID_HOME"/build-tools/36.* | tail -n 1)"
+          apk=dist/dizzy-spell-android-arm64.apk
+          "$tools/apksigner" sign --key "$RUNNER_TEMP/key.pk8" --cert "$RUNNER_TEMP/cert.pem" "$apk"
+          rm -f "$RUNNER_TEMP/key.pk8" "$RUNNER_TEMP/cert.pem" "$apk.idsig"
+          "$tools/apksigner" verify --print-certs "$apk"
+          chmod 644 dist/*
+          echo "signed=yes" >> "$GITHUB_OUTPUT"
+      - if: steps.sign.outputs.signed
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dizzy-spell-Android
+          path: dist/
+
+  try-windows:
     needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            Cargo.toml
+            packaging
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: dizzy-spell-velopack
+      - name: Install, find a file, uninstall
+        shell: pwsh
+        run: |
+          $ver = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version = "(.*)"').Groups[1].Value
+          ./packaging/windows/try-install.ps1 ./DizzySpell-win-Setup.exe $ver
+
+  # The .rpm on a current Fedora, and the tarball on the oldest system it is meant for.
+  try-linux:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: fedora:44
+            file: dizzy-spell-linux-x86_64.rpm
+          - image: ubuntu:22.04
+            file: dizzy-spell-linux-x86_64.tar.gz
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            Cargo.toml
+            packaging
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: dizzy-spell-Linux
+      - name: Install, find a file, uninstall
+        run: |
+          ver="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+          packaging/linux/try-install.sh "./$FILE" "$ver"
+        env:
+          FILE: ${{ matrix.file }}
+
+  # Only in a rehearsal: an emulator is too moody to hold a release back. Google's x86-64 system
+  # images run a phone's ARM programs, so this is the file people get.
+  try-android:
+    if: github.event_name == 'workflow_dispatch'
+    needs: android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: crates/android
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: android-debug-key
+      - name: Start an emulator
+        run: |
+          sudo chmod 666 /dev/kvm
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          yes | "$tools/sdkmanager" emulator platform-tools "$IMAGE" > sdk.log 2>&1 || { tail sdk.log; exit 1; }
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$tools/avdmanager" create avd -n try -k "$IMAGE" -d pixel_6
+          "$ANDROID_HOME/emulator/emulator" -avd try -no-window -no-audio -no-boot-anim -no-snapshot \
+            -gpu swiftshader_indirect -memory 4096 > emulator.log 2>&1 &
+          sleep 5
+          kill -0 $! || { cat emulator.log; exit 1; }
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          timeout 600 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell \
+            'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' || { tail emulator.log; exit 1; }
+        env:
+          IMAGE: system-images;android-35;google_apis;x86_64
+          # Both tools look here; left to themselves they do not agree on a folder.
+          ANDROID_AVD_HOME: /home/runner/.android/avd
+      - name: Install, index, take a picture
+        run: crates/android/try-install.sh dizzy-spell-android-arm64.apk shot.png
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: android-picture
+          path: shot.png
+          if-no-files-found: ignore
+
+  publish:
+    if: github.event_name == 'push'
+    needs: [build, sign-android, try-windows, try-linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -123,19 +301,19 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             CHANGELOG.md
-            README.md
             scripts/release_notes.py
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: artifacts
+          pattern: dizzy-spell-*
       - name: Name each binary by platform
         shell: bash
         run: |
           mkdir out
           for d in artifacts/*; do
             # Velopack's files keep their names: the updater looks them up by name.
-            if [ "$(basename "$d")" = velopack-windows ]; then
+            if [ "$(basename "$d")" = dizzy-spell-velopack ]; then
               cp "$d"/* out/
               continue
             fi
@@ -143,7 +321,7 @@ jobs:
             for f in "$d"/*; do
               b="$(basename "$f")"
               case "$b" in
-                *.tar.gz) cp "$f" "out/$b" ;;
+                *.tar.gz|*.rpm|*.apk) cp "$f" "out/$b" ;;
                 *.txt) cp "$f" "out/${b%.txt}-${os,,}.txt" ;;
                 *.exe) cp "$f" "out/${b%.exe}-${os,,}.exe" ;;
                 *) cp "$f" "out/$b-${os,,}"; chmod +x "out/$b-${os,,}" ;;
