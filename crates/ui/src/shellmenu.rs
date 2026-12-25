@@ -108,14 +108,17 @@ fn ask(ask: Ask) {
 /// A helper that has the menu of `path` ready, or soon will. Dropped, it is ended.
 struct Helper {
     path: PathBuf,
-    child: Child,
+    /// None once it was told to show the menu, from when on it ends by itself.
+    child: Option<Child>,
 }
 
 impl Drop for Helper {
     fn drop(&mut self) {
         // It holds nothing that has to be closed: no command of the menu has run.
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if let Some(child) = &mut self.child {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 
@@ -140,7 +143,7 @@ fn answer(asked: &Receiver<Ask>) {
                     drop(helper.take());
                     // Without it "More options" takes as long as it does.
                     let child = start(READY, &path).ok();
-                    helper = child.map(|child| Helper { path, child });
+                    helper = child.is_some().then_some(Helper { path, child });
                 }
             }
             Ask::Closed => closed = helper.is_some(),
@@ -179,13 +182,15 @@ fn start(switch: &str, path: &Path) -> Result<Child, String> {
 /// Tell `helper` to show its menu, now or as soon as it has it. False where it is gone: an
 /// extension may have ended it.
 fn tell(mut helper: Helper) -> bool {
-    in_front(&helper.child);
-    let running = matches!(helper.child.try_wait(), Ok(None));
-    let to = helper.child.stdin.as_mut().filter(|_| running);
+    let Some(child) = &mut helper.child else {
+        return false;
+    };
+    in_front(child);
+    let running = matches!(child.try_wait(), Ok(None));
+    let to = child.stdin.as_mut().filter(|_| running);
     let told = to.is_some_and(|to| to.write_all(&[SHOW]).is_ok());
     if told {
-        // From here on it ends by itself.
-        std::mem::forget(helper);
+        helper.child = None;
     }
     told
 }
