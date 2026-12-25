@@ -13,6 +13,7 @@ use super::{
 };
 use crate::found::{At, Find};
 use crate::textfile::{self, TextFile};
+use dizzy_preview::pdf::Document;
 
 /// Pixels decoded for a picture when the window did not say (`Ask::sized`).
 const PICTURE_DEFAULT: u32 = 960;
@@ -34,20 +35,33 @@ impl Previews {
     /// What `ask` shows, and with `seek` where the first match of its words is: `ask` is then
     /// changed to what has it. Nothing when it was given up part way.
     pub(super) fn load_body(&self, ask: &mut Ask, seek: bool) -> Option<(Body, bool, Option<At>)> {
+        // The kinds that need not be read from their start go to the match.
+        let mut at = None;
+        if seek && ask.kind() == Kind::Workbook && !(self.broke)(&ask.path) {
+            self.find_sheet(ask);
+        }
         loop {
-            let (body, more) = self.shown(ask, seek)?;
-            let at = seek.then(|| first_match(&body, &ask.find)).flatten();
-            // The kinds that are read from their start: on until it comes, or to the end.
-            let on = seek && at.is_none() && more && ask.depth < MAX_DEPTH;
-            if !on || self.moved_on(ask) {
+            let (body, more) = self.shown(ask, seek, &mut at)?;
+            if !seek {
+                return Some((body, more, None));
+            }
+            // It may have stopped short of the match, which these words are to start at when
+            // they come again.
+            if self.words_moved_on(ask) {
+                return None;
+            }
+            at = at.or_else(|| first_match(&body, &ask.find));
+            // The others are read on until it comes, or to the end.
+            let on = more && ask.depth < MAX_DEPTH && ask.kind() != Kind::Workbook;
+            if at.is_some() || !on {
                 return Some((body, more, at));
             }
             *ask = ask.deeper();
         }
     }
 
-    /// With `seek`, the kinds that need not be read from their start go to the first match.
-    fn shown(&self, ask: &mut Ask, seek: bool) -> Option<Loaded> {
+    /// What `ask` shows and, for a text with `seek`, `at` which line the first match is.
+    fn shown(&self, ask: &mut Ask, seek: bool, at: &mut Option<At>) -> Option<Loaded> {
         let kind = ask.kind();
         if kind != Kind::Folder
             && std::fs::metadata(&ask.path).is_ok_and(|m| m.is_file() && m.len() == 0)
@@ -55,7 +69,7 @@ impl Previews {
             return Some(note("Empty file"));
         }
         Some(match kind {
-            Kind::Text | Kind::Code => self.text(ask, seek)?,
+            Kind::Text | Kind::Code => self.text(ask, seek, at)?,
             // These decoders run in the window's process, where nothing stops one that never
             // ends or fills the memory.
             Kind::Pdf | Kind::Doc(_) | Kind::Workbook if (self.broke)(&ask.path) => {
@@ -63,18 +77,13 @@ impl Previews {
             }
             // Read as text once, as it nests too deep further down, it stays text: the start
             // alone, asked for again while scrolling, may not.
-            Kind::Markdown if self.has_text(ask) => self.text(ask, seek)?,
+            Kind::Markdown if self.has_text(ask) => self.text(ask, seek, at)?,
             Kind::Markdown => match markdown(ask) {
                 Some(shown) => shown,
-                None => self.text(ask, seek)?,
+                None => self.text(ask, seek, at)?,
             },
             Kind::Picture => picture(ask, &|| self.moved_on(ask))?,
-            Kind::Workbook => {
-                if seek {
-                    self.find_sheet(ask);
-                }
-                decoded(workbook(ask))
-            }
+            Kind::Workbook => decoded(workbook(ask)),
             Kind::Csv => csv(ask),
             Kind::Pdf => decoded(self.pdf(ask, seek).transpose()?),
             Kind::Doc(format) => decoded(document(ask, format)),
@@ -86,19 +95,7 @@ impl Previews {
 
 /// Where the first match in what `body` shows is.
 fn first_match(body: &Body, find: &Find) -> Option<At> {
-    let top = |row| At { row, part: 0.0 };
     match body {
-        Body::Lines(l) => {
-            let mut text = String::new();
-            for line in &l.lines {
-                text.extend(line.iter().map(|r| r.text.as_str()));
-                text.push('\n');
-            }
-            let before = &text[..find.first(&text)?];
-            Some(top(
-                l.start + memchr::memchr_iter(b'\n', before.as_bytes()).count()
-            ))
-        }
         Body::Doc(blocks) => blocks.iter().enumerate().find_map(|(row, b)| {
             let text: String = b.runs.iter().map(|r| r.text.as_str()).collect();
             let part = find.first(&text)? as f32 / text.len() as f32;
@@ -109,10 +106,8 @@ fn first_match(body: &Body, find: &Find) -> Option<At> {
             crate::view::first_in_markdown(&items, find)
         }
         Body::Sheet(s) => {
-            let cells = s.drawn.cells.iter();
-            cells
-                .enumerate()
-                .find_map(|(i, c)| find.first(&c.text).map(|_| top(i)))
+            let row = first_text(s.drawn.cells.iter().map(|c| c.text.as_str()), find)?;
+            Some(At { row, part: 0.0 })
         }
         Body::Pages(p) => p.drawn.iter().find_map(|p| {
             let marks = p.marks.iter().map(|m| m.y);
@@ -121,6 +116,18 @@ fn first_match(body: &Body, find: &Find) -> Option<At> {
         }),
         _ => None,
     }
+}
+
+/// The first of `texts` with a match. They are looked through as one, which for many short ones
+/// is much the faster, with what no word holds between them.
+fn first_text<'a>(texts: impl Iterator<Item = &'a str>, find: &Find) -> Option<usize> {
+    let mut all = String::new();
+    for text in texts {
+        all.push_str(text);
+        all.push('\0');
+    }
+    let at = find.first(&all)?;
+    Some(memchr::memchr_iter(0, &all.as_bytes()[..at]).count())
 }
 
 /// A text file's window could not be shown.
@@ -170,16 +177,16 @@ impl Previews {
 
     /// A text file, or what stands for one that turns out not to be; nothing when it was given
     /// up part way.
-    fn text(&self, ask: &mut Ask, seek: bool) -> Option<Loaded> {
-        match self.lines(ask, seek) {
+    fn text(&self, ask: &mut Ask, seek: bool, at: &mut Option<At>) -> Option<Loaded> {
+        match self.lines(ask, seek, at) {
             Ok(lines) => Some(lines),
             Err(NoLines::NotText) => Some(binary(ask)),
             Err(NoLines::Stopped) => None,
         }
     }
 
-    /// A text file's window of lines; with `seek` the one around the first match.
-    fn lines(&self, ask: &mut Ask, seek: bool) -> Result<Loaded, NoLines> {
+    /// A text file's window of lines; with `seek` the one around the first match, which is `at`.
+    fn lines(&self, ask: &mut Ask, seek: bool, at: &mut Option<At>) -> Result<Loaded, NoLines> {
         if !std::fs::metadata(&ask.path)?.is_file() {
             return Err(NoLines::NotText);
         }
@@ -197,8 +204,10 @@ impl Previews {
         let file = file.as_mut().expect("read above");
         let total = file.index.lines;
         if seek {
-            let stopped = || self.moved_on(ask);
+            let stopped = || self.words_moved_on(ask);
             let line = file.index.first(&ask.path, &ask.find, stopped)?;
+            // Said here, as a line too long to show whole may not show it.
+            *at = line.map(|row| At { row, part: 0.0 });
             // The first look has it, unless it is further down.
             if let Some(line) = line.filter(|&l| l + FIRST_DEPTH / 2 > ask.depth) {
                 *ask = ask.window(line.saturating_sub(WINDOW / 2) / 64 * 64);
@@ -385,6 +394,9 @@ fn decoded(got: dizzy_preview::Result<Loaded>) -> Loaded {
 /// top: about 500 pages of text take a second.
 const SEEK_FOR: Duration = Duration::from_millis(1_500);
 
+/// A PDF of up to this many bytes stays in memory while it is the file selected.
+const KEEP_OPEN: u64 = 64 << 20;
+
 impl Previews {
     /// Make `ask` one for the sheet with the first match, as deep as that is.
     fn find_sheet(&self, ask: &mut Ask) {
@@ -397,13 +409,13 @@ impl Previews {
         let Some(first) = read(ask.part) else { return };
         let (shown, sheets) = (first.sheet, first.sheets.len());
         let row = |g: &dizzy_preview::sheet::Grid| {
-            let cell = g.cells.iter().find(|c| ask.find.first(&c.text).is_some())?;
-            Some((g.sheet, cell.row as usize))
+            let at = first_text(g.cells.iter().map(|c| c.text.as_str()), &ask.find)?;
+            Some((g.sheet, g.cells[at].row as usize))
         };
         let others = || {
             (0..sheets)
                 .filter(|&tab| tab != shown)
-                .take_while(|_| began.elapsed() < SEEK_FOR && !self.moved_on(ask))
+                .take_while(|_| began.elapsed() < SEEK_FOR && !self.words_moved_on(ask))
                 .find_map(|tab| row(&read(Some(tab))?))
         };
         if let Some((sheet, row)) = row(&first).or_else(others) {
@@ -414,15 +426,29 @@ impl Previews {
         }
     }
 
+    /// The PDF `ask` is for: the one read last, unless that is another or a big one. Its pages
+    /// are drawn as they come into view, and on a share each would else wait for all of the file.
+    fn document(&self, ask: &Ask) -> dizzy_preview::Result<Arc<Document>> {
+        let kept = || self.document.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, doc)) = kept().as_ref().filter(|(file, _)| *file == ask.file()) {
+            return Ok(doc.clone());
+        }
+        let doc = Arc::new(Document::open(&ask.path)?);
+        if ask.size <= KEEP_OPEN && !self.moved_on(ask) {
+            *kept() = Some((ask.file(), doc.clone()));
+        }
+        Ok(doc)
+    }
+
     /// The pages `ask` is for, and those drawn before that are near them. Nothing when the
     /// selection moves on while they are drawn.
     fn pdf(&self, ask: &mut Ask, seek: bool) -> dizzy_preview::Result<Option<Loaded>> {
-        let doc = dizzy_preview::pdf::Document::open(&ask.path)?;
+        let doc = self.document(ask)?;
         let total = doc.pages();
         if seek {
             let began = Instant::now();
             let found = (0..total)
-                .take_while(|_| began.elapsed() < SEEK_FOR && !self.moved_on(ask))
+                .take_while(|_| began.elapsed() < SEEK_FOR && !self.words_moved_on(ask))
                 .find(|&i| {
                     let text = doc.text(i);
                     text.is_ok_and(|page| ask.find.first(&page.text).is_some())
@@ -433,17 +459,6 @@ impl Previews {
         }
         let from = ask.from.min(total.saturating_sub(1));
         let want = from..(from + ask.depth.clamp(1, MAX_PAGES)).min(total);
-        let mut ends = Vec::with_capacity(total);
-        let mut end = 0.0;
-        for i in 0..total {
-            let high = doc.page_size(i).map_or(1.0, |(w, h)| h / w);
-            end += if high.is_finite() {
-                high.clamp(0.01, 1000.0)
-            } else {
-                1.0
-            };
-            ends.push(end);
-        }
         // The pages shown are the same again: drawn a second time they would also be new
         // pictures to the renderer, which would upload them all once more.
         let before = self.latest_of(ask);
@@ -454,6 +469,10 @@ impl Previews {
                 ..
             }) if before.px == ask.px => p.drawn.clone(),
             _ => Vec::new(),
+        };
+        let ends = match before.as_deref().map(|b| &b.body) {
+            Some(Body::Pages(p)) => p.ends.clone(),
+            _ => ends(&doc),
         };
         let same_words = before.is_some_and(|b| b.ask.find == ask.find);
         let mut drawn: Vec<Page> = Vec::with_capacity(want.len());
@@ -503,16 +522,28 @@ impl Previews {
             drawn.push(page);
         }
         drawn.sort_by_key(|p| p.index);
-        let pages = Pages {
-            ends: ends.into(),
-            drawn,
-        };
+        let pages = Pages { ends, drawn };
         Ok(Some((Body::Pages(pages), false)))
     }
 }
 
+/// Where each page of `doc` ends (`Pages::ends`).
+fn ends(doc: &Document) -> Arc<[f32]> {
+    let mut end = 0.0;
+    let ends = (0..doc.pages()).map(|i| {
+        let high = doc.page_size(i).map_or(1.0, |(w, h)| h / w);
+        end += if high.is_finite() {
+            high.clamp(0.01, 1000.0)
+        } else {
+            1.0
+        };
+        end
+    });
+    ends.collect()
+}
+
 /// Where on page `i` the words are.
-fn marks(doc: &dizzy_preview::pdf::Document, i: usize, find: &Find) -> Arc<[iced::Rectangle]> {
+fn marks(doc: &Document, i: usize, find: &Find) -> Arc<[iced::Rectangle]> {
     if find.is_empty() {
         return Arc::default();
     }

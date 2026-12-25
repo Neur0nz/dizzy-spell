@@ -983,7 +983,9 @@ mod tests {
                 _ => tk::LIGHT.match_bg,
             };
             let p = shown(ask.clone().finding(find.clone()));
-            let (at, _) = marked(&p, colour);
+            let (at, asked) = marked(&p, colour);
+            let asked = asked.iter().any(|m| matches!(m, Message::PreviewLines(..)));
+            assert!(!asked, "{name}: what it opens at is there");
             let (top, foot) = at.unwrap_or_else(|| panic!("{name}: no mark"));
             assert!(top > 40 && foot < 380, "{name}: {top} to {foot}");
             let (at, _) = marked(&shown(ask), colour);

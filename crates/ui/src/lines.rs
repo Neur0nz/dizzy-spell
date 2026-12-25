@@ -127,8 +127,9 @@ struct State {
     shift: bool,
     /// The body the window last checked it covers (`Lines` by address).
     checked: usize,
-    /// The last goal scrolled to.
+    /// The last goal scrolled to, and the last whose lines were asked for.
     reached: Option<u64>,
+    sought: Option<u64>,
     /// Lines laid out so far.
     paras: RefCell<Paras>,
     /// Width of a character of the mono face, measured once.
@@ -322,15 +323,21 @@ impl<Message> View<'_, Message> {
         }
     }
 
-    /// Scroll to the first match, once for each goal.
-    fn reach(&self, s: &mut State, b: Rectangle) {
-        if self.at.is_none() || s.reached == Some(self.goal) || b.height <= 0.0 {
-            return;
+    /// Scroll to the first match, once for each goal. Whether it waits for the lines there: a
+    /// pane opened again may hold those of another place.
+    fn reach(&self, s: &mut State, b: Rectangle, shell: &mut Shell<'_, Message>) -> bool {
+        let line = self.at.map(|at| at.row).filter(|&i| i < self.lines.total);
+        let Some(line) = line.filter(|_| s.reached != Some(self.goal) && b.height > 0.0) else {
+            return false;
+        };
+        if !self.lines.has(line) {
+            if s.sought != Some(self.goal) {
+                s.sought = Some(self.goal);
+                shell.publish((self.on_need)(line, line));
+            }
+            return true;
         }
         s.reached = Some(self.goal);
-        let Some(line) = self.at.map(|at| at.row).filter(|&i| self.lines.has(i)) else {
-            return;
-        };
         let mark = {
             let mut paras = s.paras.borrow_mut();
             paras.keep_for(
@@ -357,6 +364,7 @@ impl<Message> View<'_, Message> {
                 self.set_x(s, &g, x);
             }
         }
+        false
     }
 
     fn set_y(&self, s: &mut State, g: &Geo, y: f64) -> bool {
@@ -468,11 +476,11 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for View<'_, Message>
     ) {
         let s = tree.state.downcast_mut::<State>();
         let b = layout.bounds();
-        self.reach(s, b);
+        let waits = self.reach(s, b, shell);
         let g = self.geo(s, b);
         // The body changed: keep the view where it was, in bounds, and see that it is covered.
         let body = std::ptr::from_ref(self.lines) as usize;
-        if s.checked != body {
+        if s.checked != body && !waits {
             s.checked = body;
             self.set_y(s, &g, s.y);
             self.set_x(s, &g, s.x);
@@ -861,8 +869,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for ReleaseEnds<'_, M
             }
             _ => {}
         }
-        forward!(self, tree, event, layout, cursor, renderer, clipboard, shell, viewport);
-        // Before the first frame draws, and once what it shows is laid out.
+        // Before the first frame draws, and before what is in it learns what is in view.
         let frame = matches!(event, Event::Window(window::Event::RedrawRequested(_)));
         let ends = tree.state.downcast_mut::<Ends>();
         if let Some(goal) = self.goal.filter(|g| frame && ends.reached != Some(g.id)) {
@@ -873,6 +880,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for ReleaseEnds<'_, M
                 shell.request_redraw();
             }
         }
+        forward!(self, tree, event, layout, cursor, renderer, clipboard, shell, viewport);
     }
 }
 
@@ -950,6 +958,60 @@ mod tests {
             }),
             "lines laid out with the fonts before stay"
         );
+    }
+
+    /// A pane opened again may hold other lines than those of the match: it asks for them, once,
+    /// and goes there when they come.
+    #[test]
+    fn a_match_out_of_the_window_is_asked_for() {
+        let r = crate::view::testing::renderer();
+        let held = |start: usize| Lines {
+            total: 10_000,
+            start,
+            lines: vec![crate::textfile::plain_line("text"); 1_000],
+            widest: 4,
+            capped: false,
+            grey: false,
+        };
+        let (top, there) = (held(0), held(6_976));
+        let find = Find::new(&["text".into()]);
+        let view = |lines| View {
+            lines,
+            file: 1,
+            t: tk::LIGHT,
+            on_need: Box::new(|first, last| (first, last)),
+            find: &find,
+            at: Some(At {
+                row: 7_500,
+                part: 0.0,
+            }),
+            goal: 1,
+        };
+        type Seen<'a> = dyn Widget<(usize, usize), iced::Theme, iced::Renderer> + 'a;
+        let mut tree = Tree::new(&view(&top) as &Seen<'_>);
+        let size = Size::new(400.0, 300.0);
+        let mut frame = |lines| {
+            let mut v = view(lines);
+            let node = v.layout(&mut tree, &r, &layout::Limits::new(Size::ZERO, size));
+            let mut asked = Vec::new();
+            v.update(
+                &mut tree,
+                &Event::Window(window::Event::RedrawRequested(std::time::Instant::now())),
+                Layout::new(&node),
+                mouse::Cursor::Unavailable,
+                &r,
+                &mut iced::advanced::clipboard::Null,
+                &mut Shell::new(&mut asked),
+                &Rectangle::with_size(size),
+            );
+            (asked, tree.state.downcast_ref::<State>().y)
+        };
+        assert_eq!(frame(&top), (vec![(7_500, 7_500)], 0.0));
+        assert_eq!(frame(&top), (vec![], 0.0));
+        let (asked, y) = frame(&there);
+        assert_eq!(asked, []);
+        let line = 7_500.0 * f64::from(line_h());
+        assert!(y < line && line < y + 300.0, "{y}");
     }
 
     /// Scrolling through long lines keeps those in view laid out, and not hundreds of others.

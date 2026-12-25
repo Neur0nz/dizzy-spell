@@ -214,7 +214,8 @@ goes to the match before anything shows, and the first frame has it in view.
   a phrase that goes on over a line's end are found as the search found them. It looks at the text
   as the pane shows it: in Markdown that is without the marks around bold words and links, so a
   phrase the file writes as `**annual** budget` is marked and one that is only in a link's address
-  is not.
+  is not. A phrase that goes from one paragraph, cell or line of a Markdown code block to the next
+  is found by the search but not marked.
 - A long text file is read to the match, which its index of lines makes the start of the window
   shown. A document, a table and Markdown are read further from the start until the match comes, or
   the most the pane shows of one. A PDF's pages and a workbook's sheets are looked through for up to

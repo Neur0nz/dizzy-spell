@@ -325,14 +325,12 @@ mod tests {
     fn read(content: &str) -> PageText {
         let cmap = "begincmap 1 begincodespacerange <00> <FF> endcodespacerange \
                     4 beginbfchar <01> <05DD> <02> <05D5> <03> <05DC> <04> <05E9> endbfchar endcmap";
-        let fonts = format!(
-            "/MediaBox [0 0 612 792] /Resources << /Font << \
+        let fonts = "/MediaBox [0 0 612 792] /Resources << /Font << \
              /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> \
              /F2 << /Type /Font /Subtype /Type1 /BaseFont /Shalom /ToUnicode 9 0 R \
-             /FirstChar 1 /LastChar 4 /Widths [500 500 500 500] >> >> >>"
-        );
+             /FirstChar 1 /LastChar 4 /Widths [500 500 500 500] >> >> >>";
         let file = String::from_utf8(sample(1)).unwrap();
-        let file = file.replace("/MediaBox [0 0 612 792]", &fonts);
+        let file = file.replace("/MediaBox [0 0 612 792]", fonts);
         let file = file.replace("0 0 0 rg 100 100 200 50 re f", content);
         let map = format!(
             "9 0 obj\n<< /Length {} >>\nstream\n{cmap}\nendstream\nendobj\nxref",

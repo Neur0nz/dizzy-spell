@@ -60,7 +60,7 @@ const PICTURE_STEP: u32 = 240;
 const CACHE_BYTES: usize = 96 << 20;
 /// PDF pages are drawn at least this many pixels wide and scaled to the pane: sharp on a pane
 /// up to 900 px of a 1x screen or 450 of a 2x one, at 4.2 MB a letter page. A pane with more
-/// pixels than that asks for wider pages (`Ask::sized`, `page_width`).
+/// pixels than that asks for wider pages (`Ask::sized`).
 pub const PAGE_WIDTH: u32 = 900;
 /// Wider pages go in steps of this many pixels, up to `PAGE_WIDEST`.
 const PAGE_STEP: u32 = 300;
@@ -497,14 +497,18 @@ type FileKey = (PathBuf, u64, i64);
 /// What is known of a text file, once it has been read.
 type FileSlot = Arc<Mutex<Option<TextFile>>>;
 
+type Wanted = (u64, Option<(FileKey, Find)>);
+
 /// The loader shared by every worker of a window.
 pub struct Previews {
     cache: Mutex<VecDeque<Arc<Preview>>>,
     /// The text files read last, newest first: their line index and colours. A file's own
     /// lock may be held for as long as its lines are read and coloured.
     files: Mutex<VecDeque<(FileKey, FileSlot)>>,
-    /// The sequence number of the newest selection, and its file.
-    wanted: Mutex<(u64, Option<FileKey>)>,
+    /// The PDF selected, once its pages were drawn (`document`).
+    document: Mutex<Option<(FileKey, Arc<dizzy_preview::pdf::Document>)>>,
+    /// The sequence number of the newest selection, its file and the words marked in it.
+    wanted: Mutex<Wanted>,
     /// Whether a file broke a decoder when search read inside it (`inside::broke`).
     broke: fn(&Path) -> bool,
 }
@@ -514,6 +518,7 @@ impl Default for Previews {
         Previews {
             cache: Mutex::default(),
             files: Mutex::default(),
+            document: Mutex::default(),
             wanted: Mutex::default(),
             broke: crate::inside::broke,
         }
@@ -523,10 +528,16 @@ impl Default for Previews {
 impl Previews {
     /// Note the newest selection, before its load is started.
     pub fn want(&self, seq: u64, ask: Option<&Ask>) {
-        *self.newest() = (seq, ask.map(Ask::file));
+        let file = ask.map(Ask::file);
+        let mut open = self.document.lock().unwrap_or_else(PoisonError::into_inner);
+        if open.as_ref().map(|(of, _)| of) != file.as_ref() {
+            *open = None;
+        }
+        drop(open);
+        *self.newest() = (seq, file.zip(ask.map(|a| a.find.clone())));
     }
 
-    fn newest(&self) -> MutexGuard<'_, (u64, Option<FileKey>)> {
+    fn newest(&self) -> MutexGuard<'_, Wanted> {
         self.wanted.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -536,7 +547,12 @@ impl Previews {
 
     /// Whether the newest selection is another file than `ask`'s, or this one changed.
     fn moved_on(&self, ask: &Ask) -> bool {
-        self.newest().1 != Some(ask.file())
+        !matches!(&self.newest().1, Some((file, _)) if *file == ask.file())
+    }
+
+    /// Whether it is that, or this one with other words to look for.
+    fn words_moved_on(&self, ask: &Ask) -> bool {
+        !matches!(&self.newest().1, Some((file, find)) if *file == ask.file() && *find == ask.find)
     }
 
     /// From the cache, without reading anything. It is then the last to be dropped from it.
@@ -629,6 +645,9 @@ impl Previews {
         let shown_file = shown.map(|p| p.ask.file());
         if let Ok(mut files) = self.files.lock() {
             files.retain(|(file, _)| Some(file) == shown_file.as_ref());
+        }
+        if let Ok(mut open) = self.document.lock() {
+            *open = None;
         }
         let Ok(mut cache) = self.cache.lock() else {
             return VecDeque::new();
@@ -1373,6 +1392,17 @@ pub(crate) mod tests {
         let from = (90_000 - WINDOW / 2) / 64 * 64;
         assert_eq!(start("annual budget"), (Some(90_000), from, WINDOW));
         assert_eq!(start("absent"), (None, 0, FIRST_DEPTH));
+        // Past what is shown of a long line.
+        let long = "x".repeat(5_000) + " annual\n";
+        std::fs::write(&f, "nothing\n".repeat(3_000) + &long).unwrap();
+        assert_eq!(start("annual").0, Some(3_000));
+        // Typed on: the look for the words before stops, and says nothing.
+        let pv = Previews::default();
+        pv.want(1, Some(&found(&f, "annual budget")));
+        assert!(pv.load_body(&mut found(&f, "annual"), true).is_none());
+        assert!(pv
+            .load_body(&mut found(&f, "annual budget"), true)
+            .is_some());
     }
 
     /// The kinds that are read from their start are read on until the first match.
