@@ -10,6 +10,8 @@
 
 use crate::core::Color;
 
+use std::sync::atomic::AtomicBool;
+
 /// A window's surface.
 #[allow(missing_debug_implementations)]
 pub struct Surface {
@@ -69,10 +71,11 @@ impl Surface {
         _queue: &wgpu::Queue,
         _format: wgpu::TextureFormat,
         _color: Color,
+        _lost: &AtomicBool,
     ) {
         #[cfg(target_os = "windows")]
         if let Some(visuals) = &mut self.visuals {
-            visuals.back(_device, _queue, _format, _color);
+            visuals.back(_device, _queue, _format, _color, _lost);
         }
     }
 }
@@ -91,6 +94,8 @@ mod windows {
         IDCompositionVisual,
     };
     use wgpu::rwh::{HasWindowHandle, RawWindowHandle};
+
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     /// The sheet is this many pixels wide and high,
     const SIDE: u32 = 8;
@@ -166,6 +171,7 @@ mod windows {
             queue: &wgpu::Queue,
             format: wgpu::TextureFormat,
             color: Color,
+            lost: &AtomicBool,
         ) {
             let color = Color { a: 1.0, ..color };
             if self.painted == Some(color.into_rgba8()) {
@@ -212,6 +218,10 @@ mod windows {
                 ..Default::default()
             }));
             let _ = queue.submit([encoder.finish()]);
+            // As the compositor's `present` does with a frame.
+            if lost.load(Ordering::Acquire) {
+                std::panic::resume_unwind(Box::new("the device was lost"));
+            }
             sheet.present();
             self.painted = Some(color.into_rgba8());
         }

@@ -917,6 +917,7 @@ impl graphics::Compositor for Compositor {
                 &self.engine.queue,
                 self.format,
                 background_color,
+                &self.lost,
             );
             present(
                 renderer,
