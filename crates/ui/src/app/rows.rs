@@ -443,6 +443,9 @@ impl App {
         if fresh {
             self.top_fresh = false;
         }
+        if !hits.is_empty() {
+            self.top_window.get_or_insert(self.window_height);
+        }
         self.top = hits;
         let at = if self.top.is_empty() {
             None

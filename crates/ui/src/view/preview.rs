@@ -87,6 +87,7 @@ pub(crate) fn preview_box<'a>(
         });
     // A step not near the end says nothing: the scrollable redraws itself as it moves.
     let scroll = crate::quiet::quiet(scroll, |m| !matches!(m, Message::Noop));
+    let scroll = crate::steady::steady(inner, scroll);
     let to = at.and_then(|at| match &p.body {
         Body::Sheet(sheet) => Some(To::Spot(sheet.drawn.spot(at.row)?)),
         Body::Doc(_) | Body::Markdown(_) | Body::Pages(_) => Some(To::Row(at)),

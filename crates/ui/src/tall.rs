@@ -161,6 +161,12 @@ impl State {
     }
 }
 
+/// The top and the height of each row known of those a widget operation is told of as `custom`.
+pub fn rows_known(state: &dyn std::any::Any) -> Option<impl Iterator<Item = (f32, f32)> + '_> {
+    let Known { tops, heights, .. } = &state.downcast_ref::<State>()?.known;
+    Some(tops.iter().copied().zip(heights.iter().copied()))
+}
+
 /// What is known of the first rows: where each starts, and its height.
 #[derive(Default)]
 struct Known {
@@ -387,10 +393,21 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Rows<'_, Message>
     ) -> layout::Node {
         let width = limits.max().width;
         let s = tree.state.downcast_mut::<State>();
+        // At another width, the first row that starts in view stays where it was in it
+        // (`steady` scrolls there).
+        let (what, was) = s.known.of;
+        let held = (what == self.what && was != width && s.top > 0.0)
+            .then(|| s.known.tops.partition_point(|&y| y < s.top))
+            .and_then(|i| Some((i, s.known.tops.get(i)? - s.top)));
         s.known.renew((self.what, width), self.n);
         // Those made before may have been laid out for another width.
         for ((row, node), tree) in self.made.iter_mut().zip(&mut tree.children) {
             *node = row.as_widget_mut().layout(tree, renderer, &wide(width));
+        }
+        if let Some((row, y)) = held.filter(|&(row, _)| row < self.n) {
+            let s = tree.state.downcast_mut::<State>();
+            self.measure(&mut s.known, renderer, width, row);
+            s.top = s.known.tops[row] - y;
         }
         self.fill(tree, renderer, width);
         let s = tree.state.downcast_mut::<State>();

@@ -546,13 +546,14 @@ pub fn view(app: &App) -> El<'_> {
         }
     });
     let page = crate::quiet::quiet(page, |m| !matches!(m, Message::Noop));
-    let page = crate::touch::pan(page);
-    // The section list, in a window wide enough to spare it the room.
-    let middle: El = if app.narrow() {
-        page
-    } else {
-        row![nav(app), page].into()
+    let page = crate::touch::pan(crate::steady::steady(app.width, page));
+    // The section list, in a window wide enough to spare it the room. The page has the same place
+    // beside it or alone, so that it stays scrolled as the window is resized past that width.
+    let list: El = match app.narrow() {
+        true => Space::new().into(),
+        false => nav(app),
     };
+    let middle = row![list, page];
 
     // The scope of Tab's steps (`step`).
     container(

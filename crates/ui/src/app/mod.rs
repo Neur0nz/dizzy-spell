@@ -217,6 +217,7 @@ impl App {
             top: Vec::new(),
             top_at: None,
             top_fresh: false,
+            top_window: None,
             moved: false,
             menu_usage: None,
             deleting: None,
