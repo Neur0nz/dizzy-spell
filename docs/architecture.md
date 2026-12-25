@@ -129,6 +129,10 @@ naming a toolkit: the desktop window (`ui`, Iced), the Android app and the termi
 (`cli/src/tui`) share it. Files are only ever decoded, for `content:` or a preview, by bounded
 readers, and for `content:` in helper processes that may crash without harm.
 
+While the window's process runs, the shell's `dz` takes its answer from there rather than from the
+saved index (`appcore/src/running.rs`). It asks over the socket or pipe by which a second start of
+the window reaches the first, which only the same user can open.
+
 ## Settled questions
 
 Each of these was weighed once. Open an issue before a pull request that changes one.

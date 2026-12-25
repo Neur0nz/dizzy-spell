@@ -415,10 +415,12 @@ dependencies = [
  "chrono",
  "engine",
  "fend-core",
+ "libc",
  "lilt",
  "oskit",
  "procs",
  "unicode-segmentation",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

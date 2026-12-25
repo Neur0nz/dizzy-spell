@@ -45,7 +45,7 @@ pub use on_windows::move_folder;
 #[cfg(windows)]
 mod on_windows {
     use super::super::{Bin, Synced};
-    use crate::win;
+    use appcore::running;
     use oskit::path::below;
     use oskit::wide;
     use std::ffi::OsStr;
@@ -179,7 +179,7 @@ mod on_windows {
     /// may make a folder of that name on a drive where they have no bin yet, to read what is
     /// put there.
     fn bin_of_user(root: &Path) -> Option<PathBuf> {
-        let me = win::user::sid()?;
+        let me = running::user_sid()?;
         let all = root.join("$Recycle.Bin");
         let mine = all.join(me);
         if !plain(&all)? || !plain(&mine)? {
@@ -190,7 +190,7 @@ mod on_windows {
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
             .open(&mine)
             .ok()?;
-        let owner = win::user::owner_of_file(&opened)?;
+        let owner = running::owner_of_file(&opened)?;
         /// The system, and the administrators: who else Windows makes a bin as.
         const SYSTEM: [&str; 2] = ["S-1-5-18", "S-1-5-32-544"];
         (owner == me || SYSTEM.contains(&owner.as_str())).then_some(mine)
