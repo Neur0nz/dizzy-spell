@@ -218,12 +218,29 @@ pub struct WatchStats {
     pub round_ms: AtomicU64,
     /// Roots set aside by `walk_when_idle` and not walked yet. A gauge.
     pub waiting_for_idle: AtomicU64,
+    /// Which those are, for `waiting_roots`.
+    pub(crate) waiting: Mutex<Vec<PathBuf>>,
     /// Share folders a rescan did not list because they had not changed since listed.
     pub unchanged_skipped: AtomicU64,
     /// Share rescans begun (`WatchOptions::share_rescan`).
     pub share_rescans: AtomicU64,
     /// Folders walked again because their listing had failed (`Failures::due`).
     pub retries: AtomicU64,
+}
+
+impl WatchStats {
+    /// The roots set aside until the PC is idle (`Watcher::walk_when_idle`): what the index
+    /// holds of them is as it was saved, until they are walked.
+    pub fn waiting_roots(&self) -> Vec<PathBuf> {
+        self.waiting
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    fn set_waiting(&self, roots: &[PathBuf]) {
+        *self.waiting.lock().unwrap_or_else(|e| e.into_inner()) = roots.to_vec();
+    }
 }
 
 /// A watcher that is buffering events until it is attached to a writer.

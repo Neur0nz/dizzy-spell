@@ -75,6 +75,8 @@ pub(super) struct PlacesRequest {
     pub(super) roots: Vec<PathBuf>,
     pub(super) settings: IndexSettings,
     pub(super) admin: Option<u64>,
+    /// Counts the entries it lists (`WalkOptions::progress`).
+    pub(super) listed: Arc<AtomicU64>,
     pub(super) done: Sender<Result<PlacesChanged, String>>,
 }
 
@@ -166,12 +168,13 @@ impl WatchHandle {
     /// places would. The answer comes once the writer has applied every change, or `Err`
     /// when the roots could not be read and nothing changed; the channel closes without one
     /// when the watcher stops first. `admin`: as `WatchOptions::admin`, for whole drives that
-    /// are newly indexed.
+    /// are newly indexed. `listed` counts the entries it lists, for how far it is.
     pub fn change_places(
         &self,
         roots: &[PathBuf],
         settings: &IndexSettings,
         admin: Option<u64>,
+        listed: Arc<AtomicU64>,
     ) -> Option<Receiver<Result<PlacesChanged, String>>> {
         let mut now = self.settings.lock().unwrap();
         if !now.same_walk_but_places(settings) {
@@ -182,6 +185,7 @@ impl WatchHandle {
             roots: roots.to_vec(),
             settings: settings.clone(),
             admin,
+            listed,
             done,
         });
         *now = settings.clone();

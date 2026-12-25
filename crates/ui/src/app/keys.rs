@@ -145,6 +145,24 @@ impl App {
         ])
     }
 
+    /// The status panel scrolled by `key`, if it does that.
+    fn scroll_status(&self, key: Press) -> Option<Task<Message>> {
+        use iced::widget::scrollable::{AbsoluteOffset, RelativeOffset};
+        const LINE: f32 = 48.0;
+        const PAGE: f32 = 320.0;
+        let id = self.status_scroll_id();
+        let by = |y| operation::scroll_by(self.status_scroll_id(), AbsoluteOffset { x: 0.0, y });
+        Some(match key {
+            Press::Up => by(-LINE),
+            Press::Down => by(LINE),
+            Press::PageUp => by(-PAGE),
+            Press::PageDown => by(PAGE),
+            Press::CtrlHome => operation::snap_to(id, RelativeOffset::START),
+            Press::CtrlEnd => operation::snap_to(id, RelativeOffset::END),
+            _ => return None,
+        })
+    }
+
     pub(crate) fn press(&mut self, key: Press) -> Task<Message> {
         if key.moves(0, 1).is_some() || matches!(key, Press::Tab | Press::ShiftTab) {
             self.keyed = true;
@@ -176,6 +194,16 @@ impl App {
             // The entries can shrink under the highlight (the results empty while the
             // actions menu is open); keep it on an entry.
             m.at = m.at.min(n.saturating_sub(1));
+            if m.kind == MenuKind::Status {
+                // The arrows choose a speed while there are any.
+                let arrow = matches!(key, Press::Up | Press::Down);
+                if let Some(task) = self.scroll_status(key).filter(|_| !arrow || n == 0) {
+                    return task;
+                }
+            }
+            let Some(m) = self.menu.as_mut() else {
+                return Task::none();
+            };
             if let Some(at) = key.moves(m.at, n) {
                 m.at = at;
                 return self.menu_into_view();

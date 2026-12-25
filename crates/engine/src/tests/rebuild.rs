@@ -26,7 +26,7 @@ fn a_save_that_fails_its_audit_is_built_again() {
     let rebuilt = || {
         let h = app.shared.history.lock().unwrap();
         h.iter()
-            .filter(|s| matches!(s, Status::CatchingUp { .. }))
+            .filter(|s| matches!(s, Status::CatchingUp(_)))
             .count()
             >= 2
             && matches!(h.last(), Some(Status::Ready { .. }))
@@ -345,11 +345,11 @@ fn new_attributes_rebuild_the_save_and_reopen_without_a_walk() {
     let history = again.shared.history.lock().unwrap().clone();
     assert_eq!(
         history.first(),
-        Some(&Status::CatchingUp { entries: 0 }),
+        Some(&Status::CatchingUp(Progress::Starting)),
         "{history:?}"
     );
     assert!(
-        !history.iter().any(|s| matches!(s, Status::Indexing { .. })),
+        !history.iter().any(|s| matches!(s, Status::Indexing(_))),
         "{history:?}"
     );
     assert_eq!(count(&again, "attr-later"), 1);
@@ -392,7 +392,18 @@ fn every_speed_indexes_the_same_and_a_rebuild_expects_the_old_count() {
         assert_eq!(app.speed(), speed);
         app.index_now();
         ready_with(&app, "speed-5-4", 1);
-        assert_eq!(app.walk_expected(), None, "a first index cannot tell");
+        let told = |after: usize| {
+            let h = app.shared.history.lock().unwrap();
+            let listed = h[after..].iter().filter_map(|s| match s.progress()? {
+                Progress::Listing(l) => Some(l.of()),
+                _ => None,
+            });
+            listed.collect::<Vec<_>>()
+        };
+        assert!(
+            told(0).iter().all(|of| of.is_none()),
+            "a first index cannot tell"
+        );
         assert_eq!(app.walk_attrs(), Some(app.attrs()));
         let Status::Ready { entries, .. } = app.status() else {
             unreachable!()
@@ -400,13 +411,15 @@ fn every_speed_indexes_the_same_and_a_rebuild_expects_the_old_count() {
         seen.push(entries);
         if speed == Speed::Background {
             // New attributes walk everything again, expecting what the index holds.
+            let before = app.shared.history.lock().unwrap().len();
             let mut s = app.settings();
             s.attributes.created = true;
             app.set_settings(s).unwrap();
-            wait_until(&app, "a walk says what it expects", || {
-                app.walk_expected().is_some()
+            wait_until(&app, "the walk again ends", || {
+                app.attrs() == AttrSet::CREATED && matches!(app.status(), Status::Ready { .. })
             });
-            assert_eq!(app.walk_expected(), Some(entries));
+            // One this small may be over between two looks.
+            assert!(told(before).iter().all(|of| *of == Some(entries)));
             assert_eq!(app.walk_attrs(), Some(AttrSet::CREATED));
         }
         app.shutdown();

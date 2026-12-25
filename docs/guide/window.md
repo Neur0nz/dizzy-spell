@@ -37,6 +37,10 @@ file larger than the bin) the window says why and asks before it deletes anythin
 Shift+Delete asks that at once. A folder that the system, your account or a program needs is not
 deleted for good from here.
 
+The **status** at the left of the bottom bar opens a panel that says what the index is doing: how far
+a walk is, the entries in each place and how fresh they are, what the index takes, and every folder
+that could not be read, with the reason. Page Up and Page Down scroll it.
+
 ## The results table
 
 Click a title to sort by it, and again to turn the order round. The button over the icons chooses

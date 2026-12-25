@@ -284,8 +284,8 @@ pub struct App {
     pub walk_clock: Option<pace::Clock>,
     /// What the open status panel shows (`status`), while it is open.
     pub status_panel: Option<status::Panel>,
-    /// The entries beneath each place are being counted for the status panel.
-    pub counting: bool,
+    /// The entries of each place, for the status panel. Kept while it is closed.
+    pub counted: status::Counted,
     /// The search whose results show.
     pub run: Run,
     /// The query line: words, filter tokens, folder, past searches and Tab's cycle.

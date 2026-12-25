@@ -6,7 +6,9 @@
 //! says). `WAIT_REWRITE=<secs>`: after the queries, wait up to that long for the tiny file to
 //! be written again (a file without a journal mark is, once caught up), and say how long it
 //! took.
-use engine::{memory_settings_path, Engine, MemorySettings, Profile, Sort, Speed, Status};
+use engine::{
+    memory_settings_path, Engine, MemorySettings, Profile, Progress, Sort, Speed, Status,
+};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use testkit::bench;
@@ -90,7 +92,11 @@ fn main() {
                 let (mut last, mut at) = (0, 0.0);
                 loop {
                     match e3.status() {
-                        Status::Indexing { entries } | Status::CatchingUp { entries } => {
+                        Status::Indexing(p) | Status::CatchingUp(p) => {
+                            let entries = match p {
+                                Progress::Listing(l) => l.entries(),
+                                _ => last,
+                            };
                             if entries != last {
                                 (last, at) = (entries, t.elapsed().as_secs_f64());
                             }
