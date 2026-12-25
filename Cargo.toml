@@ -8,7 +8,7 @@ default-members = ["crates/oskit", "crates/procs", "crates/mft", "crates/index-c
 
 # What every crate says of itself, so a release changes the version here only.
 [workspace.package]
-version = "0.5.1"
+version = "0.6.0"
 edition = "2021"
 publish = false
 license = "MIT OR Apache-2.0"

@@ -1019,7 +1019,7 @@ dependencies = [
 
 [[package]]
 name = "cli"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "arboard",
  "crossterm",
@@ -1615,7 +1615,7 @@ dependencies = [
 
 [[package]]
 name = "dizzy-android"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "accesskit",
  "accesskit_android",
@@ -1632,7 +1632,7 @@ dependencies = [
 
 [[package]]
 name = "dizzy-appcore"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "chrono",
  "engine",
@@ -1651,7 +1651,7 @@ dependencies = [
 
 [[package]]
 name = "dizzy-content"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "aes-gcm",
  "encoding_rs",
@@ -1677,7 +1677,7 @@ dependencies = [
 
 [[package]]
 name = "dizzy-ocr"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "cc",
  "dizzy-content",
@@ -1687,7 +1687,7 @@ dependencies = [
 
 [[package]]
 name = "dizzy-preview"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "calamine",
  "filetext",
@@ -1704,7 +1704,7 @@ dependencies = [
 
 [[package]]
 name = "dizzy-ui"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -1835,7 +1835,7 @@ checksum = "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
 
 [[package]]
 name = "engine"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "index-core",
  "index-names",
@@ -1966,7 +1966,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "faultfs"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "engine",
  "fuser",
@@ -2021,7 +2021,7 @@ dependencies = [
 
 [[package]]
 name = "filetext"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "encoding_rs",
  "memchr",
@@ -3294,14 +3294,14 @@ checksum = "edcd27d72f2f071c64249075f42e205ff93c9a4c5f6c6da53e79ed9f9832c285"
 
 [[package]]
 name = "index-cell"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "loom",
 ]
 
 [[package]]
 name = "index-core"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "index-cell",
  "index-names",
@@ -3312,7 +3312,7 @@ dependencies = [
 
 [[package]]
 name = "index-names"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "proptest",
  "testkit",
@@ -3339,7 +3339,7 @@ dependencies = [
 
 [[package]]
 name = "ingest"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "index-core",
  "libc",
@@ -3871,7 +3871,7 @@ dependencies = [
 
 [[package]]
 name = "mft"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "testkit",
 ]
@@ -4613,7 +4613,7 @@ dependencies = [
 
 [[package]]
 name = "oskit"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "testkit",
 ]
@@ -5039,7 +5039,7 @@ dependencies = [
 
 [[package]]
 name = "procs"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "libc",
  "oskit",
@@ -5997,7 +5997,7 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
 name = "smbwalk"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -6393,7 +6393,7 @@ dependencies = [
 
 [[package]]
 name = "testkit"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "libmimalloc-sys",
  "mimalloc",
