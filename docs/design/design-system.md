@@ -112,7 +112,7 @@ same but for a `query` of 18:
 | `query` | 20 | The search field, the settings page title (semibold) |
 | `heading` | 18 | The name at the top of the preview, settings sections (semibold) |
 | `body` | 16 | Names in rows, menu entries, settings text |
-| `caption` | 14 | Every column but the name, the header over the results, counts, the status bar, buttons, labels |
+| `caption` | 14 | Every column but the name, the header over the results, counts, the status bar, buttons, labels, the names on the disk space window's boxes |
 
 Line height is Iced's default, 1.3 times the size. Text does not wrap in rows; long names are
 cut in the middle, long folders at the start and the other columns at the end.
