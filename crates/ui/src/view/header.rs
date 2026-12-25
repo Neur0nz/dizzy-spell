@@ -119,7 +119,7 @@ pub(crate) fn landing_line(app: &App) -> Option<El<'static>> {
     let line = Space::new().width(LINE).height(Length::Fill);
     let place = Padding {
         top: results_top(app) - tk::sizes().header,
-        left: edge + left(app) + lands.line.floor(),
+        left: edge + left(app) + (lands.line * tk::table_unit()).floor(),
         bottom: edge + crate::bar::height(app),
         ..Padding::ZERO
     };
@@ -292,7 +292,7 @@ mod tests {
                 app.order = Order::by(sorted);
                 app.fit_list();
                 let made = format!("{high}, {width}, by {sorted:?}, {:?}", app.table.columns);
-                let (_, inner) = row_width(width, app.table.content_max(app.kept));
+                let (_, inner) = row_width(width, app.content_max());
                 let layout = app.table_layout(inner);
                 let texts = placed_in(results(&app, width), Size::new(width, 500.0));
                 let (titles, rest) = texts.split_at(layout.cells.len());
@@ -409,7 +409,7 @@ mod tests {
     fn a_right_click_on_a_title_is_about_its_column_and_elsewhere_about_the_table() {
         let right = mouse::Event::ButtonPressed(mouse::Button::Right);
         let app = table_window(Table::default(), 1000.0);
-        let layout = app.table_layout(row_width(1000.0, app.table.content_max(app.kept)).1);
+        let layout = app.table_layout(row_width(1000.0, app.content_max()).1);
         let asked = |x: f32| match pointer(&app, &[(right, Point::new(x, 9.0))])[..] {
             [Message::HeaderMenu(column)] => column,
             ref other => panic!("at {x}: {other:?}"),
@@ -634,7 +634,8 @@ mod tests {
     fn every_title_fits_beside_the_arrow_in_its_narrowest_column() {
         for c in Column::ALL {
             let f = c.facts();
-            let wide = sans_width(f.title, tk::CAPTION) + ARROW + ARROW_GAP;
+            let title = sans_width(f.title, tk::sizes().caption) / tk::table_unit();
+            let wide = title + ARROW + ARROW_GAP;
             assert!(wide <= f.min, "{c:?}: {wide} in {}", f.min);
         }
     }

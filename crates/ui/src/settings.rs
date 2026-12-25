@@ -610,7 +610,7 @@ fn nav(app: &App) -> El<'_> {
 
 fn header(app: &App) -> El<'_> {
     let t = app.tokens;
-    let title = label("Settings", tk::QUERY, t.ink).font(SANS_SEMIBOLD);
+    let title = label("Settings", tk::sizes().query, t.ink).font(SANS_SEMIBOLD);
     let bar: El = if crate::system::touch() {
         // A phone's app bar: the way back is an arrow at the top left, as in every Android
         // app, tall enough for a finger; Back does the same.

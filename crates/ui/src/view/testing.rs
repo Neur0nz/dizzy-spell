@@ -70,7 +70,7 @@ pub(crate) fn item(name: &str, folder: &str, query: &str) -> Item {
 }
 
 pub(crate) fn inner_for(window: f32) -> f32 {
-    row_width(window, tk::CONTENT_MAX).1
+    row_width(window, tk::content_max()).1
 }
 
 pub(crate) fn every_attribute() -> AttrSet {

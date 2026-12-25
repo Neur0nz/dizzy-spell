@@ -1437,7 +1437,7 @@ mod tests {
 
     #[test]
     fn a_ticked_column_without_room_says_so() {
-        let mut app = table_window(Table::default(), 640.0);
+        let mut app = table_window(Table::default(), 720.0);
         let _ = app.update(Message::OpenMenu(MenuKind::Columns));
         let hidden = |app: &App| {
             let entries = app.shown_entries().into_iter();

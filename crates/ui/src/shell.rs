@@ -34,7 +34,7 @@ use crate::{after, blocking, let_go, on_event, slow, startup, store, view};
 use crate::{Acted, App, ForShell, Message, Shows};
 
 /// The summon window's size.
-pub const SUMMON: Size = Size::new(720.0, 460.0);
+pub const SUMMON: Size = Size::new(840.0, 460.0);
 
 /// The hotkey or a click on the tray icon takes the focus from the summon window just before
 /// it asks to show or hide it; within this long after the window went that way, the ask was to

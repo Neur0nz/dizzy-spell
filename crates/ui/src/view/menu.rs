@@ -563,7 +563,7 @@ fn menu_width(app: &App, menu: &Menu) -> f32 {
         _ if menu.anchor.is_some() => POINT_W,
         MenuKind::Title(_) | MenuKind::Order => 220.0,
         MenuKind::Status => STATUS_W,
-        MenuKind::Filter | MenuKind::Save => 340.0,
+        MenuKind::Filter | MenuKind::Save => 400.0,
         MenuKind::Actions | MenuKind::Columns => tk::MENU_W,
     }
 }
@@ -625,9 +625,9 @@ const GRIP_H: f32 = 4.0;
 pub(crate) const SHEET_GRIP: f32 = 20.0;
 const SHEET_TITLE: f32 = 40.0;
 const SHEET_HEAD: f32 = SHEET_GRIP + SHEET_TITLE + 1.0 + tk::SPACE_XS;
-/// A group heading's height: 28, more by as much as its text is larger than a mouse's.
+/// A group heading's height: 28, more by as much as its text is higher than one of 12 px.
 pub(crate) fn menu_group() -> f32 {
-    28.0 + (tk::line(tk::sizes().caption) - tk::line(tk::CAPTION)).max(0.0)
+    28.0 + (tk::line(tk::sizes().caption) - tk::line(tk::MEASURED_AT)).max(0.0)
 }
 /// The picture before an entry on a touch screen, and its tick on the one in use.
 const TOUCH_MARK: f32 = 20.0;

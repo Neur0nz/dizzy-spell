@@ -20,16 +20,20 @@ pub fn sizes() -> Sizes {
     Sizes::of(crate::system::touch()).with_text(crate::system::text_size)
 }
 
+/// The size of the captions that the widths of columns and labels were measured with: they are
+/// drawn as much wider as the captions are larger.
+pub const MEASURED_AT: f32 = 12.0;
+
 /// How many pixels one of the results table's is: its widths are made for a mouse's text
 /// (`appcore::columns::Layout::scaled`).
 pub fn table_unit() -> f32 {
-    sizes().caption / CAPTION
+    sizes().caption / MEASURED_AT
 }
 
-/// A design text size that `Sizes` does not hold (the query's, say), with the person's text
-/// size (`system::text_size`).
-pub fn text(size: f32) -> f32 {
-    crate::system::text_size(size)
+/// The widest a row's content gets in the first view, and in results with the columns the table
+/// starts with: `CONTENT_MAX` in the table's pixels.
+pub fn content_max() -> f32 {
+    (CONTENT_MAX * table_unit()).round()
 }
 
 pub const fn color(c: Rgba) -> Color {

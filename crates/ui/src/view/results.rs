@@ -108,8 +108,8 @@ fn lead(app: &App, row_w: f32) -> Option<El<'_>> {
     let room = row_w - 2.0 * tk::ROW_PAD - s.icon - COL_GAP - end - tk::SPACE_LG;
     // (Semibold, it is a little wider than `sans_width` says.)
     let shown = data::shown(said);
-    let shown = fit_text(&shown, room.max(0.0) / 1.08, tk::QUERY);
-    let left = room - sans_width(&shown, tk::QUERY) * 1.08 - tk::SPACE_LG;
+    let shown = fit_text(&shown, room.max(0.0) / 1.08, s.query);
+    let left = room - sans_width(&shown, s.query) * 1.08 - tk::SPACE_LG;
     let note = note.as_deref().unwrap_or_default();
     let note = match left > 40.0 {
         true => fit_text(note, left, s.caption),
@@ -117,7 +117,7 @@ fn lead(app: &App, row_w: f32) -> Option<El<'_>> {
     };
     let content = row![
         icon(mark, s.icon),
-        label(shown, tk::QUERY, t.ink).font(SANS_SEMIBOLD),
+        label(shown, s.query, t.ink).font(SANS_SEMIBOLD),
         label(note, s.caption, t.ink_muted),
         hfill(),
     ]
@@ -936,7 +936,7 @@ mod tests {
                     let made = format!("row {i} at {h}, {drag:?}, {width} wide");
                     assert_eq!((row.y, row.height), place, "{made}");
                 }
-                let (row_w, inner) = row_width(width, tk::CONTENT_MAX);
+                let (row_w, inner) = row_width(width, app.content_max());
                 let look = Look::of(&app, inner);
                 let top = lay(top_hits(&app, &look, row_w, inner).unwrap(), width);
                 assert_eq!(top.children()[1].size().height, h, "the top hit");

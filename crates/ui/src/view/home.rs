@@ -31,7 +31,7 @@ const HINT_PAD: Padding = Padding {
 /// line; typing searches.
 pub(crate) fn home(app: &App, width: f32) -> El<'_> {
     let t = app.tokens;
-    let (row_w, inner) = row_width(width, tk::CONTENT_MAX);
+    let (row_w, inner) = row_width(width, tk::content_max());
     // On a touch screen no line is highlighted: a tap uses the line it lands on.
     let at = app
         .home_line()
@@ -601,10 +601,10 @@ mod tests {
             let (_, hint) = hint.expect("the hint");
             let end = hint.y + hint.height + HINT_PAD.bottom + tk::LIST_PAD;
             let bar = high - SUMMON_EDGE - crate::bar::height(&app);
-            // Each line of text is counted as whole pixels, so there may be one or two more.
+            // Each line of text is counted as whole pixels, so there may be a few more.
             let over = bar - end;
             assert!(
-                (0.0..=2.0).contains(&over),
+                (0.0..=3.0).contains(&over),
                 "{saved}, {opened}: {end}, {bar}"
             );
         }

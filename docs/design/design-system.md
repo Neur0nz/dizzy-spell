@@ -104,17 +104,25 @@ text):
 | IBM Plex Mono (400) | Sizes and dates in rows (not their titles), filter syntax, the keys list, code and text in the preview. |
 | IBM Plex Sans Hebrew (400, 450 Text in dark, 600) | Hebrew letters in any of the above. It is bundled and comes before any system font, so Hebrew names match Plex Sans. |
 
-All fonts are bundled with the app (`crates/ui/fonts`). There are four sizes:
+All fonts are bundled with the app (`crates/ui/fonts`). There are four sizes, on a touch screen the
+same but for a `query` of 18:
 
 | Token | Size | Used for |
 |---|---|---|
-| `query` | 18 | The search field, the settings page title (semibold) |
-| `heading` | 15 | The name at the top of the preview, settings sections (semibold) |
-| `body` | 13 | Names in rows, menu entries, settings text |
-| `caption` | 12 | Every column but the name, the header over the results, counts, the status bar, buttons, labels |
+| `query` | 20 | The search field, the settings page title (semibold) |
+| `heading` | 18 | The name at the top of the preview, settings sections (semibold) |
+| `body` | 16 | Names in rows, menu entries, settings text |
+| `caption` | 14 | Every column but the name, the header over the results, counts, the status bar, buttons, labels |
 
 Line height is Iced's default, 1.3 times the size. Text does not wrap in rows; long names are
 cut in the middle, long folders at the start and the other columns at the end.
+
+Letters are drawn as Windows draws them, on every system. Up to 16 pixels, where the font asks for it
+(IBM Plex does), they are fitted to the rows of pixels and smoothed only from side to side, by an
+LCD's stripes where the system does so; larger ones are smoothed both ways. Their coverage is
+corrected for the colour of the text by Windows' gamma and contrast, or what its ClearType tuner was
+told (`vendor/README.md`, `iced_graphics`). A body of 16 is the largest that has such letters at a
+display scale of 100%.
 
 ## Spacing
 
@@ -201,15 +209,15 @@ phone a few of the same columns under each name ("On a touch screen", below).
 - **Header.** The titles are `caption` in `ink-muted` on `surface-raised`, each right over its
   cells, with a `divider` line under them. It stands over everything in the results, and only
   while rows show. A click on a title orders the results by it, a second turns the order round.
-  The title they are ordered by is in `ink`, with a 12 px arrow on the side its words do not start
+  The title they are ordered by is in `ink`, with an arrow on the side its words do not start
   or end at: pointing down for largest or newest first, up for A to Z. The arrow is never cut.
 - **Columns button.** Over the rows' icons, the `icon` of three columns in `ink-muted`, `ink` on a
   tint of `surface-sunken` (`control` wide) under the pointer and while its menu is open. All the
   space from the window's edge to the first title is the button's.
 - **Dividers.** Between the titles, 1 px of `hairline`, 6 px clear of the header's edges, and
   `border-strong` while the pointer is over the header. There are none between the rows.
-- **Cells.** Words start at their column's left edge, figures end at its right one. Cells are 12 px
-  apart, and 24 where figures meet the words after them. The name is in `ink`, figures in
+- **Cells.** Words start at their column's left edge, figures end at its right one. Cells are 14 px
+  apart, and 28 where figures meet the words after them. The name is in `ink`, figures in
   `ink-muted`, other words in `ink-faint` (`ink-muted` on the selected row). Dates are in their
   short form for a whole column at a time, once the long one has no room.
 - **Too narrow.** Dates get short, then the name gives, then the last column drops, never the one

@@ -340,13 +340,14 @@ pub(crate) fn query_height(app: &App) -> f32 {
     if app.short() {
         return tk::sizes().target.max(tk::line(query_size()));
     }
-    let grows = (tk::line(query_size()) - tk::line(tk::QUERY)).max(0.0);
+    let grows =
+        (tk::line(query_size()) - tk::line(tk::Sizes::of(crate::system::touch()).query)).max(0.0);
     tk::QUERY_LINE + grows + if reading_room(app) { READING_ROOM } else { 0.0 }
 }
 
 /// The query's text size.
 fn query_size() -> f32 {
-    tk::text(tk::QUERY)
+    tk::sizes().query
 }
 
 /// A hairline under the query, or a thicker accent line while the index is being read.

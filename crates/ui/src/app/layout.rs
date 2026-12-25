@@ -472,7 +472,7 @@ mod tests {
     #[test]
     fn a_pane_over_the_list_covers_none_of_its_columns() {
         let mut app = app();
-        app.width = 720.0;
+        app.width = crate::shell::SUMMON.width;
         app.line.text = "r".into();
         let _ = app.update(page(&app, 0, rows(5), false));
         let of = |app: &App| -> Vec<Column> {
@@ -482,7 +482,7 @@ mod tests {
         assert_eq!(of(&app).len(), 4);
         let _ = app.update(Message::Key(Press::CtrlI));
         assert!(app.pane_over());
-        assert_eq!(app.list_width(), 300.0);
+        assert_eq!(app.list_width(), 420.0);
         assert_eq!(of(&app), [Column::Name, Column::Modified]);
         // Nor its scrollbar.
         app.list.set_total(200);
@@ -490,7 +490,7 @@ mod tests {
         let mut live = crate::view::testing::Live::new(app);
         live.go(150.0, 300.0);
         live.go(150.0, 301.0);
-        let sent = live.go(296.0, 300.0);
+        let sent = live.go(416.0, 300.0);
         let over = |m: &Message| matches!(m, Message::BarOver(true));
         assert!(live.app.list.thumb().is_some());
         assert!(sent.iter().any(over), "{sent:?}");
@@ -767,13 +767,15 @@ mod tests {
     #[test]
     fn past_the_widest_list_the_window_s_room_goes_to_the_pane() {
         let mut app = app();
-        for (width, pane) in [(1250.0, tokens::PANE), (1900.0, 1900.0 - 1118.0)] {
+        let widest = tokens::content_max() + 18.0;
+        for (width, pane) in [(1250.0, tokens::PANE), (1900.0, 1900.0 - widest)] {
             app.width = width;
             assert_eq!(app.pane_width(), pane);
         }
         // More columns make the widest list wider, by what they need.
         app.table.columns.push(Column::Type);
-        assert_eq!(app.pane_width(), 1900.0 - 1118.0 - 124.0);
+        let more = (124.0 * tokens::table_unit()).round();
+        assert_eq!(app.pane_width(), 1900.0 - widest - more);
         app.pane_width = Some(500.0);
         assert_eq!(app.pane_width(), 500.0, "as the person set it");
     }

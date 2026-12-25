@@ -597,7 +597,7 @@ mod tests {
         };
         edit(&mut full, Edit::ShareRescan(5));
         let mut summon = App::blank(full.engine.clone());
-        (summon.summon, summon.width, summon.height) = (true, 720.0, 460.0);
+        (summon.summon, summon.width, summon.height) = (true, 840.0, 460.0);
         let _ = summon.update(Message::OpenMenu(MenuKind::Columns));
         let _ = summon.update(Message::MenuPage(Page::Index(None)));
         choose(&mut summon, "Marks");

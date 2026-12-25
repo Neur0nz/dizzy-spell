@@ -59,7 +59,7 @@ pub(crate) fn text() -> f32 {
 /// The size of the marks beside the bar's words (the status dot, a menu's arrow): `MARK`,
 /// growing with the text.
 pub(crate) fn mark() -> f32 {
-    (MARK * text() / tk::CAPTION).round().max(MARK)
+    (MARK * text() / tk::MEASURED_AT).round().max(MARK)
 }
 
 /// `content` padded as a quiet button pads its label, and as tall: a lead that is not a

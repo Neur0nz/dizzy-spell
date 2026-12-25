@@ -17,11 +17,11 @@ pub fn choose() {
         TextSmoothing::Rgb => Smoothing::Rgb,
         TextSmoothing::Bgr => Smoothing::Bgr,
     });
-    // Elsewhere as Windows does until its tuner is run.
+    // Elsewhere as Windows does until its tuner is run. Asking takes DirectWrite about 3 ms.
     #[cfg(windows)]
-    if let Some(tone) = tone_of_the_system() {
-        glyph::set_tone(tone);
-    }
+    let _ = std::thread::Builder::new()
+        .name("text-tone".into())
+        .spawn(|| glyph::find_tone(|| tone_of_the_system().unwrap_or_default()));
 }
 
 /// The gamma and contrast DirectWrite draws text with on the main screen: Windows' own, or what

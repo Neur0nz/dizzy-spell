@@ -31,12 +31,12 @@ use crate::wrap::forward;
 
 type P = <iced::Renderer as text::Renderer>::Paragraph;
 
-/// Height of a line of text at `CAPTION`.
+/// Height of a line of text at `MEASURED_AT`.
 const LINE_H: f32 = 17.0;
 
 /// Height of a line: as the text, larger on a touch screen and with the person's text size.
 pub fn line_h() -> f32 {
-    (LINE_H * tk::sizes().caption / tk::CAPTION).round()
+    (LINE_H * tk::sizes().caption / tk::MEASURED_AT).round()
 }
 /// Room around the text (the other previews keep it too).
 pub(crate) const PAD_X: f32 = tk::SPACE_LG;

@@ -205,10 +205,10 @@ impl Default for Tone {
 
 static TONE: OnceLock<Tone> = OnceLock::new();
 
-/// Sets how text's coverage is corrected. To be called before the first text is drawn: later
-/// it does nothing.
-pub fn set_tone(tone: Tone) {
-    let _ = TONE.set(tone);
+/// Asks `find` how text's coverage is corrected, on the caller's thread, which may be one of its
+/// own: [`tone`] waits for the answer. Once text was drawn it does nothing.
+pub fn find_tone(find: impl FnOnce() -> Tone) {
+    let _ = TONE.get_or_init(find);
 }
 
 /// How text's coverage is corrected.
