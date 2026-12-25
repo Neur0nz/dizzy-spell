@@ -1,7 +1,7 @@
 # Installing
 
 Every download is on the [releases page](https://github.com/Neur0nz/dizzy-spell/releases/latest).
-None of them needs an administrator, and none installs a service.
+None of them installs a service, and only the `.rpm` needs an administrator.
 
 ## Windows
 
@@ -17,9 +17,19 @@ The programs are not signed yet, so SmartScreen may warn about an unknown publis
 
 ## Linux
 
-x86-64, on X11 or Wayland.
+x86-64, on X11 or Wayland, with glibc 2.35 or later: Fedora 36, Ubuntu 22.04, Debian 12 and
+anything newer.
 
-- **`dizzy-spell-linux-x86_64.tar.gz`** has both programs and an installer:
+- **`dizzy-spell-linux-x86_64.rpm`** is for Fedora. Run the same line with a newer download to
+  update:
+
+  ```sh
+  sudo dnf install ./dizzy-spell-linux-x86_64.rpm
+  ```
+
+  `sudo dnf remove dizzy-spell` takes it out again.
+- **`dizzy-spell-linux-x86_64.tar.gz`** is for any other system. It has both programs and an
+  installer:
 
   ```sh
   tar xzf dizzy-spell-linux-x86_64.tar.gz
@@ -38,8 +48,14 @@ desktop's shortcut settings.
 
 ## Android
 
-There is an app, which you build yourself for now: see
-[its readme](../../crates/android/README.md).
+Android 8 or later, on a 64-bit ARM phone or tablet, which is nearly all of them.
+
+Open **`dizzy-spell-android-arm64.apk`** on the phone. Android asks once whether your browser or file
+manager may install apps. The app then asks for access to all files, since it can only find what it
+may see. To update, open a newer download: your index and settings stay.
+
+If you built the app yourself before, uninstall that one first: Android takes an update only with
+the same signature. [Its readme](../../crates/android/README.md) says how to build it.
 
 ## From source
 

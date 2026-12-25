@@ -1,6 +1,6 @@
 # Dizzy Spell
 
-Find any file by name the moment you type it, on Windows and Linux. This is its documentation, on
+Find any file by name the moment you type it, on Windows, Linux and Android. This is its documentation, on
 [the website](https://neur0nz.github.io/dizzy-spell/docs/) and in `docs/` alike. It is kept in step
 with the code: if one disagrees with it, the document is wrong, so fix it.
 

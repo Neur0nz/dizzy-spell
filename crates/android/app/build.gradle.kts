@@ -2,6 +2,12 @@ plugins {
     id("com.android.application")
 }
 
+// The version every program says, from the root Cargo.toml; 1.2.3 is version code 10203.
+val appVersion = rootDir.resolve("../../Cargo.toml").readLines()
+    .first { it.startsWith("version = ") }.substringAfter('"').substringBefore('"')
+val appVersionCode = appVersion.substringBefore('-').split('.')
+    .fold(0) { code, part -> code * 100 + part.toInt() }
+
 android {
     namespace = "io.github.neur0nz.dizzyspell"
     compileSdk = 36
@@ -11,8 +17,8 @@ android {
         // Android 8: inotify on shared storage, and GameActivity's floor with room to spare.
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.4.0"
+        versionCode = appVersionCode
+        versionName = appVersion
         // The ABIs build.py builds: phones (arm64) and the emulator on a PC (x86_64).
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
@@ -22,7 +28,8 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Signed with the debug key until there is a release key: for installing by hand.
+            // For installing by hand. The release workflow signs its build again, with the
+            // release key (.github/workflows/release.yml).
             signingConfig = signingConfigs.getByName("debug")
         }
     }

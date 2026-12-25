@@ -15,8 +15,8 @@ Needs, on the machine that builds (Windows, Linux or macOS):
 The Java code's unit tests (app/src/test) run before the APK is made; on their own, with no NDK:
 `gradlew testDebugUnitTest` in this folder.
 
-The APK is app/build/outputs/apk/<profile>/app-<profile>.apk, signed with the debug key: for
-installing by hand, not for a store.
+The APK is app/build/outputs/apk/<profile>/app-<profile>.apk, signed with this machine's debug key:
+for installing by hand. A phone that has the released app refuses it until that one is uninstalled.
 """
 
 import argparse
