@@ -47,7 +47,7 @@ mod users;
 pub use apps::{App, AppHit, APPS_SHOWN};
 pub use content::{
     ContentProgress, Guard as ContentGuard, KnownFiles, KnownInside, Recall, Recalled, TextSource,
-    Unread,
+    TextWords, Unread,
 };
 pub use folder::{index_folder_path, IndexFolder};
 pub use handle::{Count, Handle, TypeCounts};
@@ -67,17 +67,17 @@ pub use limit::{HardDriveNeed, MemoryLimit, MemorySettings, Profile};
 pub use memory::{
     private_resident_memory, process_memory, trim_allocator, IndexMemory, ProcessMemory,
 };
-pub use overview::{Overview, Storage};
+pub use overview::{Overview, PlaceCounts, Storage};
 pub use query::{
     is_separator, parse, FileType, Flags, KindFilter, NameExpr, NamePattern, Owner, ParseError,
     PatternForm, Query,
 };
-pub use rows::{act, components, path_of, ActError, Row};
+pub use rows::{act, components, path_from_bytes, path_of, ActError, Row};
 pub use search::{NotIndexed, Sort, SortBy, Unanswered};
 pub use settings_files::{memory_settings_path, settings_dir, settings_path};
 pub use similar::{SimilarRow, SIMILAR_ROWS};
 pub use space::{ExtTotal, Lens, Space, SpaceChild, SpaceFolder, SpaceItem, SpaceKind, SpaceWhat};
-pub use status::{CatchUpReport, SettingsProblem, Status};
+pub use status::{CatchUpReport, Listed, Progress, SettingsProblem, Status};
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 pub use trim::ARENA_MAX;
 pub use trim::{ask_for_trim, tune_allocator, MMAP_THRESHOLD};
@@ -154,8 +154,8 @@ struct Pretend {
 /// What the clones of an engine and its threads share.
 ///
 /// A thread that takes several of the locks takes them in this order: `stopping`, `restarting`,
-/// `folder_use`, `reindexing` and `ending`, each held for as long as what it names takes; then
-/// `run`, then `status`, then any other. Of those, `pager` comes before `damaged`.
+/// `folder_use`, `to_tiny`, `reindexing` and `ending`, each held for as long as what it names
+/// takes; then `run`, then `status`, then any other. Of those, `pager` comes before `damaged`.
 struct Shared {
     /// The folders the caller named (the command line), which replace the places marked
     /// Index; empty to walk the places (`ingest::walk_roots`).
@@ -276,16 +276,17 @@ struct Shared {
     failures: Mutex<Arc<ingest::Failures>>,
     /// How the last restart catch-up went.
     catch_up: Mutex<Option<CatchUpReport>>,
-    /// Held while walking again for new settings, so that walks for two settings never mix.
+    /// Held while the index is built or walked again, so that two walks never mix.
     reindexing: Mutex<()>,
+    /// Held while the index is switched to the tiny file: two would write the same one.
+    to_tiny: Mutex<()>,
     /// The settings' `background`, read by walks as they start, so that a change applies
     /// without walking again.
     low_priority: Arc<AtomicBool>,
     /// The indexing speed the person chose (`set_speed`), read by every walk as it runs.
     pace: Arc<ingest::Pace>,
-    /// About how many entries the walk in progress will find, when that can be told: for a
-    /// walk again of the whole index, what the index holds. For an ETA (`walk_expected`).
-    expected: Mutex<Option<u64>>,
+    /// How many index paths run now (`Engine::job`).
+    jobs: AtomicUsize,
     /// The optional attributes the walk in progress reads for an index of its own, when it makes
     /// one (`walk_attrs`).
     walk_attrs: Mutex<Option<AttrSet>>,
@@ -430,10 +431,18 @@ impl Shared {
         self.closing.load(Ordering::SeqCst) || self.installs.load(Ordering::SeqCst) != id
     }
 
+    /// The only way a status comes to be told. What it lets through is `Status::then`'s to say;
+    /// a path that reports anything else is at fault, which every test that indexes shows.
     fn put_status(&self, at: &mut Status, s: Status) {
+        let told = at.then(s.clone());
+        debug_assert_eq!(told, s, "reported after {at:?}");
+        debug_assert!(
+            s.progress().is_none() || self.jobs.load(Ordering::SeqCst) > 0,
+            "{s:?} reported outside of a job"
+        );
         #[cfg(test)]
-        lock(&self.history).push(s.clone());
-        *at = s;
+        lock(&self.history).push(told.clone());
+        *at = told;
         self.bump();
     }
 
@@ -645,9 +654,10 @@ impl Engine {
                 failures: Mutex::default(),
                 catch_up: Mutex::new(None),
                 reindexing: Mutex::new(()),
+                to_tiny: Mutex::new(()),
                 low_priority,
                 pace: Arc::new(ingest::Pace::new()),
-                expected: Mutex::new(None),
+                jobs: AtomicUsize::new(0),
                 walk_attrs: Mutex::new(None),
                 save_per_entry: AtomicU64::new(ingest::BUILD_BYTES_PER_ENTRY),
                 first_saves: AtomicU64::new(0),
@@ -717,7 +727,7 @@ impl Engine {
         let mut s = lock(&self.shared.status);
         if matches!(
             *s,
-            Status::Indexing { .. } | Status::CatchingUp { .. } | Status::Ready { .. }
+            Status::Indexing(_) | Status::CatchingUp(_) | Status::Ready { .. }
         ) {
             let next = if installed {
                 Status::ReadOnly("stopped: changes are no longer followed".into())

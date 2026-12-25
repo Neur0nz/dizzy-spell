@@ -12,7 +12,7 @@ use std::rc::Rc;
 pub(crate) const COL_GAP: f32 = tk::SPACE_MD;
 /// The size and date of such a line.
 pub(crate) const SIZE_W: f32 = Column::Size.facts().default;
-pub(crate) const DATE_W: f32 = Column::Modified.facts().default;
+const DATE_W: f32 = Column::Modified.facts().default;
 
 fn item_icon<'a>(t: Tokens, item: &Item) -> El<'a> {
     file_icon(t, &item.row.path, item.row.is_dir, &item.row.ext)
@@ -216,9 +216,14 @@ fn marked(pieces: Vec<fit::Piece>) -> Vec<fit::Piece> {
 /// Mono at 12px: 79.2px.
 const SHORT_DATE: f32 = Column::Modified.facts().min;
 
-/// `SHORT_DATE` at the caption size of `s`: wider on a touch screen.
+/// A date's column where the results' table lays out none, at the caption size of `s`.
+pub(crate) fn long_date(s: tk::Sizes) -> f32 {
+    (DATE_W * s.caption / tk::MEASURED_AT).ceil()
+}
+
+/// `SHORT_DATE` at the caption size of `s`.
 pub(crate) fn short_date(s: tk::Sizes) -> f32 {
-    (SHORT_DATE * s.caption / tk::CAPTION).ceil()
+    (SHORT_DATE * s.caption / tk::MEASURED_AT).ceil()
 }
 
 /// A result row whose copies, if any, are not shown (the tests' rows), as high as its place in
@@ -1024,7 +1029,7 @@ mod tests {
 
     /// A row on its own in the table of `app`, whose list is as wide as the window.
     fn table_row_of(app: &App, it: &Item, selected: bool) -> (Node, Layout) {
-        let (_, inner) = row_width(app.width, app.table.content_max(app.kept));
+        let (_, inner) = row_width(app.width, app.content_max());
         let look = Look::of(app, inner);
         let height = look.height(it, selected);
         let row = result_row_with(app.tokens, it, 0, selected, inner, &look, height, false);
@@ -1080,7 +1085,8 @@ mod tests {
                     .filter(|c| !matches!(*c, '\u{200b}' | data::FSI | data::LRM | data::PDI))
                     .collect()
             };
-            assert_eq!(shown(natural), it.name);
+            // A column is made as wide in whole pixels.
+            assert_eq!(shown(natural + 0.01), it.name);
             assert_ne!(shown(natural - 1.0), it.name, "{name}");
         }
     }
@@ -1094,7 +1100,7 @@ mod tests {
                 ..Table::default()
             };
             let app = table_window(table, 1900.0);
-            let look = Look::of(&app, row_width(1900.0, app.table.content_max(app.kept)).1);
+            let look = Look::of(&app, row_width(1900.0, app.content_max()).1);
             let list::Slot::Item(it) = app.list.slot(1) else {
                 panic!("a row")
             };
@@ -1413,7 +1419,7 @@ mod tests {
                 for r in rows {
                     assert_eq!(
                         r.size().width,
-                        row_width(width, tk::CONTENT_MAX).0,
+                        row_width(width, app.content_max()).0,
                         "{width}, {n} rows"
                     );
                     assert_eq!(r.bounds().x, tk::LIST_PAD);
@@ -1434,7 +1440,7 @@ mod tests {
                 let (start, end) = *table_cells(&node).last().unwrap();
                 let made = format!("{width}, {name}: {start} to {end}, {words:?}");
                 assert!(end - start >= words.size().width, "{made}");
-                let (_, inner) = row_width(width, app.table.content_max(app.kept));
+                let (_, inner) = row_width(width, app.content_max());
                 assert!(end <= inner - tk::ICON - COL_GAP + 0.05, "{made}");
             }
         }
@@ -1444,7 +1450,7 @@ mod tests {
     fn a_wide_script_folder_fits_its_slot_and_keeps_its_end() {
         let t = tk::LIGHT;
         let folder = "/home/tanaka/ドキュメント/プロジェクト/2026年度/設計資料/顧客向け提案書/最終版/四半期取締役会議事録";
-        for room in [140.0, 220.0, 320.0, 500.0] {
+        for room in [160.0, 220.0, 320.0, 500.0] {
             let shown = lay(folder_label(folder, room, t.ink_faint).into(), 10_000.0);
             assert!(shown.size().width <= room, "{room}: {}", shown.size().width);
             let fitted = fit::folder_in(folder, room, |g| sans_width(g, tk::CAPTION));

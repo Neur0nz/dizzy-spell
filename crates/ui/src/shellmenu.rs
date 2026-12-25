@@ -7,12 +7,21 @@
 //! shows the menu, runs the chosen command, stays while any window that command opened in
 //! it is up (the Properties dialog lives in the process that asked for it), and exits.
 //!
+//! Loading those extensions is most of the wait, 0.6 to 2 s on Windows 11, and the same for every
+//! file. So a helper starts when our own menu opens on an entry (`ready`), reads the menu, and
+//! waits for the word to show it or to go.
+//!
 //! The menu comes from `IShellItem::BindToHandler(BHID_SFUIObject, IID_IContextMenu)`, as
 //! Explorer gets it; `IContextMenu2`/`3` draw the submenus that fill in as they open (Send
 //! to, Open with).
 
 use std::ffi::c_void;
-use std::path::Path;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use windows::core::{IUnknown, IUnknown_Vtbl, Interface, GUID, HRESULT, PCSTR, PCWSTR};
@@ -26,8 +35,12 @@ use windows::Win32::UI::WindowsAndMessaging::HMENU;
 use windows_sys::core::BOOL;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::Ole::{OleFlushClipboard, OleInitialize, OleUninitialize};
-use windows_sys::Win32::System::Threading::GetCurrentProcessId;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_SHIFT};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, GetCurrentProcessId, TerminateProcess,
+};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, GetKeyState, VK_CONTROL, VK_SHIFT,
+};
 use windows_sys::Win32::UI::Shell::SHSetInstanceExplorer;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow, DispatchMessageW,
@@ -38,22 +51,154 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WNDCLASSW, WS_POPUP,
 };
 
-/// The helper's command-line switch.
+/// The helper's command-line switches: to show the menu, and to have it ready until told.
 pub const SWITCH: &str = "--shell-menu";
+pub const READY: &str = "--shell-menu-ready";
+
+/// The word to a helper that has the menu ready.
+const SHOW: u8 = b's';
+
+/// How long after our own menu closed its helper is kept: "More options" closes the menu, and is
+/// carried out after that.
+const CLOSED: Duration = Duration::from_secs(2);
+
+/// What the thread that starts and ends the helpers is asked.
+enum Ask {
+    /// Our menu opened on this entry.
+    Ready(PathBuf),
+    /// It closed.
+    Closed,
+    Show(PathBuf, Sender<Result<(), String>>),
+    /// Something else is about to need the entry to itself.
+    LetGo(Sender<()>),
+}
+
+/// Our own menu opened on the entry at `path`, or closed: have Explorer's ready, or not.
+pub fn ready(path: Option<PathBuf>) {
+    ask(path.map_or(Ask::Closed, Ask::Ready));
+}
+
+/// End the helper that has a menu ready, if there is one, and wait for that: what an extension
+/// has open cannot be deleted.
+pub fn let_go() {
+    let (done, wait) = channel();
+    ask(Ask::LetGo(done));
+    let _ = wait.recv();
+}
 
 /// Show Explorer's menu for `path` from a helper process, at the pointer. Returns once the
-/// helper started; what it does after is its own.
+/// helper started or was told; what it does after is its own.
 pub fn show(path: &Path) -> Result<(), String> {
+    let (done, wait) = channel();
+    ask(Ask::Show(path.to_path_buf(), done));
+    let lost = || Err("Could not open more options".to_string());
+    wait.recv().unwrap_or_else(|_| lost())
+}
+
+fn ask(ask: Ask) {
+    static TO: OnceLock<Sender<Ask>> = OnceLock::new();
+    let to = TO.get_or_init(|| {
+        let (to, asked) = channel();
+        oskit::spawn("options", move || answer(&asked));
+        to
+    });
+    let _ = to.send(ask);
+}
+
+/// A helper that has the menu of `path` ready, or soon will. Dropped, it is ended.
+struct Helper {
+    path: PathBuf,
+    /// None once it was told to show the menu, from when on it ends by itself.
+    child: Option<Child>,
+}
+
+impl Drop for Helper {
+    fn drop(&mut self) {
+        // It holds nothing that has to be closed: no command of the menu has run.
+        if let Some(child) = &mut self.child {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+fn answer(asked: &Receiver<Ask>) {
+    let mut helper: Option<Helper> = None;
+    let mut closed = false;
+    loop {
+        let limit = if closed { CLOSED } else { Duration::MAX };
+        let ask = match asked.recv_timeout(limit) {
+            Ok(ask) => ask,
+            Err(RecvTimeoutError::Timeout) => {
+                (helper, closed) = (None, false);
+                continue;
+            }
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        match ask {
+            Ask::Ready(path) => {
+                closed = false;
+                if helper.as_ref().is_none_or(|h| h.path != path) {
+                    // The one before goes first: two at once load the same things.
+                    drop(helper.take());
+                    // Without it "More options" takes as long as it does.
+                    let child = start(READY, &path).ok();
+                    helper = child.is_some().then_some(Helper { path, child });
+                }
+            }
+            Ask::Closed => closed = helper.is_some(),
+            Ask::Show(path, done) => {
+                closed = false;
+                let told = match helper.take() {
+                    Some(h) if h.path == path => tell(h),
+                    _ => false,
+                };
+                let _ = done.send(match told {
+                    true => Ok(()),
+                    false => start(SWITCH, &path).map(|child| in_front(&child)),
+                });
+            }
+            Ask::LetGo(done) => {
+                (helper, closed) = (None, false);
+                let _ = done.send(());
+            }
+        }
+    }
+}
+
+fn start(switch: &str, path: &Path) -> Result<Child, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let child = std::process::Command::new(exe)
-        .arg(SWITCH)
+    Command::new(exe)
+        .arg(switch)
         .arg(path)
+        .stdin(match switch {
+            READY => Stdio::piped(),
+            _ => Stdio::null(),
+        })
         .spawn()
-        .map_err(|e| format!("Could not open more options: {e}"))?;
-    // The window is in front; let the helper's menu come in front of it.
+        .map_err(|e| format!("Could not open more options: {e}"))
+}
+
+/// Tell `helper` to show its menu, now or as soon as it has it. False where it is gone: an
+/// extension may have ended it.
+fn tell(mut helper: Helper) -> bool {
+    let Some(child) = &mut helper.child else {
+        return false;
+    };
+    in_front(child);
+    let running = matches!(child.try_wait(), Ok(None));
+    let to = child.stdin.as_mut().filter(|_| running);
+    let told = to.is_some_and(|to| to.write_all(&[SHOW]).is_ok());
+    if told {
+        helper.child = None;
+    }
+    told
+}
+
+/// The window is in front; let the helper's menu come in front of it.
+fn in_front(helper: &Child) {
     // SAFETY: a plain call with a process id.
-    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(child.id()) };
-    Ok(())
+    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(helper.id()) };
 }
 
 /// `CMIC_MASK_UNICODE` (`SEE_MASK_UNICODE`): `lpVerbW` and the other wide fields count.
@@ -104,9 +249,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
     unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
 }
 
-/// The helper: `dizzy-spell --shell-menu <path>`. Shows the menu at the pointer, runs the
-/// command chosen, waits for the windows it opened in this process, and returns.
-pub fn helper(path: &Path) {
+/// The helper: `dizzy-spell --shell-menu <path>`. Shows the menu at the pointer (when told to, if
+/// it `waits`), runs the command chosen, waits for the windows it opened in this process, and
+/// returns.
+pub fn helper(path: &Path, waits: bool) {
     // Sharp at any scaling, as the window is (`fileicons::windows::dpi_aware`): the menu, its
     // icons and the dialogs its commands open.
     // SAFETY: a plain call; failing only leaves the system's scaling.
@@ -128,7 +274,7 @@ pub fn helper(path: &Path) {
         HOST_REFS.load(std::sync::atomic::Ordering::Acquire),
         std::sync::atomic::Ordering::Release,
     );
-    run(path);
+    run(path, waits);
     // SAFETY: as above; nothing new takes the reference once it is unset.
     unsafe { SHSetInstanceExplorer(std::ptr::null_mut()) };
     // The Copy and Cut entries put the files on the OLE clipboard as data this process
@@ -140,24 +286,74 @@ pub fn helper(path: &Path) {
     }
 }
 
-fn run(path: &Path) -> Option<()> {
+/// The entry's menu as Explorer asks for it, and a popup menu it filled with ids `FIRST..=LAST`,
+/// for the caller to destroy. With `more`, the entries that Shift brings.
+fn read_menu(path: &Path, more: bool) -> Option<(IContextMenu, HMENU)> {
     let wide = oskit::wide(path);
-    // SAFETY: a NUL-ended path, then an item's menu as Explorer asks for it.
+    // SAFETY: a NUL-ended path, then an item's menu.
     let menu: IContextMenu = unsafe {
         let item: IShellItem = SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None).ok()?;
         item.BindToHandler(None, &BHID_SFUIObject).ok()?
     };
-    let window = Window::new()?;
-    // SAFETY: a new, empty popup menu, destroyed below.
+    // SAFETY: a new, empty popup menu.
     let hmenu = unsafe { CreatePopupMenu() };
     if hmenu.is_null() {
         return None;
     }
-    let shift = key_down(VK_SHIFT);
-    let flags = CMF_NORMAL | if shift { CMF_EXTENDEDVERBS } else { 0 };
+    let flags = CMF_NORMAL | if more { CMF_EXTENDEDVERBS } else { 0 };
     // SAFETY: the menu fills our popup menu with ids FIRST..=LAST.
     let filled = unsafe { menu.QueryContextMenu(HMENU(hmenu), 0, FIRST, LAST, flags) };
-    let chosen = if filled.is_ok() {
+    if filled.is_err() {
+        // SAFETY: our menu, not shown.
+        unsafe { DestroyMenu(hmenu) };
+        return None;
+    }
+    Some((menu, HMENU(hmenu)))
+}
+
+/// Wait for the word to show the menu, on the pipe that is this process's input. The end of the
+/// pipe, with the window that started this, ends this process, whatever an extension is at.
+fn told_to_show(window: &Window) -> impl FnOnce() {
+    static TOLD: AtomicBool = AtomicBool::new(false);
+    let to = window.0 as usize;
+    oskit::spawn("word", move || {
+        let mut word = [0];
+        if std::io::stdin().read_exact(&mut word).is_err() || word[0] != SHOW {
+            // SAFETY: ends this process; it has nothing to put away.
+            unsafe { TerminateProcess(GetCurrentProcess(), 0) };
+        }
+        TOLD.store(true, Ordering::Release);
+        // SAFETY: a message that does nothing, for `pump` to wake for.
+        unsafe { PostMessageW(to as HWND, WM_NULL, 0, 0) };
+    });
+    || {
+        while !TOLD.load(Ordering::Acquire) {
+            pump(Duration::from_secs(60));
+        }
+    }
+}
+
+fn run(path: &Path, waits: bool) -> Option<()> {
+    let window = Window::new()?;
+    let told = waits.then(|| told_to_show(&window));
+    // As the keyboard is now, not as of this thread's last message: a helper that waits gets none.
+    // SAFETY: a plain query.
+    let shift = || unsafe { GetAsyncKeyState(VK_SHIFT.into()) < 0 };
+    let mut more = shift();
+    let mut read = read_menu(path, more);
+    if let Some(told) = told {
+        told();
+        if shift() != more || read.is_none() {
+            more = shift();
+            if let Some((_, old)) = read.take() {
+                // SAFETY: our menu, not shown.
+                unsafe { DestroyMenu(old.0) };
+            }
+            read = read_menu(path, more);
+        }
+    }
+    let (menu, HMENU(hmenu)) = read?;
+    let chosen = {
         HANDLER.with(|h| {
             let three = menu.cast().map(Handler::Three);
             *h.borrow_mut() = three.or_else(|_| menu.cast().map(Handler::Two)).ok();
@@ -180,8 +376,6 @@ fn run(path: &Path) -> Option<()> {
             PostMessageW(window.0, WM_NULL, 0, 0);
             (id as u32 >= FIRST).then_some((id as u32 - FIRST, at))
         }
-    } else {
-        None
     };
     if let Some((offset, at)) = chosen {
         let mut mask = CMIC_MASK_UNICODE | CMIC_MASK_PTINVOKE;

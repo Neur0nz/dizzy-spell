@@ -11,8 +11,9 @@ mod layout;
 pub(crate) mod lead;
 pub(crate) mod menus;
 mod open;
-mod pane;
+pub(crate) mod pane;
 mod photos;
+pub(crate) mod removal;
 mod rows;
 mod search;
 mod settings_page;
@@ -114,6 +115,11 @@ impl App {
         self.id("menu-list", "summon-menu-list", "space-menu-list")
     }
 
+    /// What the status panel says, above the speeds.
+    pub fn status_scroll_id(&self) -> Id {
+        self.id("status", "summon-status", "space-status")
+    }
+
     /// The list of running programs.
     pub fn programs_id(&self) -> Id {
         self.id("programs", "summon-programs", "space-programs")
@@ -141,7 +147,7 @@ impl App {
             reading: None,
             walk_clock: None,
             status_panel: None,
-            counting: false,
+            counted: status::Counted::default(),
             engine,
             run: Run::default(),
             line: QueryLine::default(),
@@ -159,6 +165,8 @@ impl App {
             photos: thumbs::Photos::default(),
             asking: None,
             preview_need: None,
+            preview_at: None,
+            standing: pane::Standing::default(),
             pane_width: None,
             pane_drag: None,
             show_usage: false,
@@ -209,9 +217,11 @@ impl App {
             top: Vec::new(),
             top_at: None,
             top_fresh: false,
+            top_window: None,
             moved: false,
             menu_usage: None,
             deleting: None,
+            going: Vec::new(),
             pick: None,
             home_item: None,
             store_dir: None,
@@ -416,11 +426,7 @@ impl App {
             Message::ApplySaved(i) => return self.apply_saved(i),
             Message::SaveAs(name) => return self.save_as(name),
             Message::RemoveSaved(i) => return self.remove_saved(i),
-            Message::HomeClick(i) => {
-                self.keyed = false;
-                self.first.at = i;
-                return self.activate_home();
-            }
+            Message::HomeClick(i) => return self.click_home(i),
             Message::HomeMenu(i) => return self.home_menu(i),
             Message::MenuWaited(i) => {
                 if self.menu_waits.take_if(|w| *w == i).is_some() && self.first.at == i {
@@ -516,12 +522,20 @@ impl App {
             | Message::CopyPath
             | Message::CopyName
             | Message::Act(_) => return self.act_on_selected(message),
-            Message::AskDelete => return self.ask_delete(),
+            Message::ToBin | Message::AskDelete => {
+                if let Some(row) = self.selected_item().map(|i| i.row.clone()) {
+                    return match message {
+                        Message::ToBin => self.take_away(row, false),
+                        _ => self.ask_delete(row, None),
+                    };
+                }
+            }
             Message::Delete(row) => {
                 self.deleting = None;
-                // Off this thread: it touches the disk. The history keeps nothing of it.
-                return finishing(move || act(Action::Delete, &row), Message::Acted);
+                return self.take_away(*row, true);
             }
+            Message::StillGoing(path, for_good) => self.still_going(&path, for_good),
+            Message::TakenAway(row, taken) => return self.taken_away(*row, taken),
             Message::TopHits { seq, hits } => return self.top_hits_came(seq, hits),
             Message::Similar { seq, items } => {
                 if seq == self.seq {
@@ -529,6 +543,10 @@ impl App {
                 }
             }
             Message::Suggested(items) => {
+                // Another entry may be on the line now: a second click there opens nothing.
+                if items != self.first.suggested {
+                    self.last_click = None;
+                }
                 self.first.suggested = items;
                 return self.load_home_item();
             }
@@ -581,7 +599,7 @@ impl App {
             }
             Message::Space(m) => return self.space_update(m),
             Message::Procs(m) => return self.programs_update(m),
-            Message::MenuQuery(_) if self.asks_of_program() => {}
+            Message::MenuQuery(_) if self.asks_of_program() || self.deleting.is_some() => {}
             Message::MenuQuery(q) => {
                 if let Some(m) = &mut self.menu {
                     m.query = data::without_direction_controls(&q).into_owned();
@@ -698,12 +716,7 @@ impl App {
                 }
             }
             Message::StatusRefresh => return self.refresh_status(),
-            Message::PlaceCounts(c) => {
-                self.counting = false;
-                if let Some(p) = &mut self.status_panel {
-                    p.counts = Some(c);
-                }
-            }
+            Message::PlaceCounts(c) => self.counted.came(c, Instant::now()),
             Message::SampleUsage => {
                 if self.show_usage {
                     return self.sample_usage();
@@ -724,6 +737,7 @@ impl App {
             }
             Message::Counts { seq, counts } => return self.counts_came(seq, counts),
             Message::Preview(seq, p) => return self.preview_came(seq, p),
+            Message::PaneWaited(hold) => return self.pane_waited(hold),
             Message::PreviewLines(first, last) => return self.preview_lines(first, last),
             Message::PreviewMore => return self.preview_more(),
             Message::PreviewSheet(i) => return self.preview_sheet(i),

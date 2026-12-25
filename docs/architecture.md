@@ -110,7 +110,8 @@ to seek there takes up to about a second.
 - **Changes** (`watch/`). An event never says what a folder holds now, only that something
   happened. So each one becomes "list this folder again", and a listing is applied as "this folder
   holds exactly this". Events may come late, twice or merged, and a lost one is repaired by listing
-  more.
+  more. What the program itself deleted does not wait for that: the watcher is told
+  (`Engine::gone`), sees that it is off the disk, and takes it out.
 - **Restarts** (`journal.rs`). On NTFS the change journal names the folders that changed while the
   app was closed, and only those are listed. Elsewhere the folders are walked again, behind an
   index that already answers.
@@ -127,6 +128,29 @@ to seek there takes up to about a second.
 naming a toolkit: the desktop window (`ui`, Iced), the Android app and the terminal interface
 (`cli/src/tui`) share it. Files are only ever decoded, for `content:` or a preview, by bounded
 readers, and for `content:` in helper processes that may crash without harm.
+
+**What the index is doing** is said in several places: the bottom bars, the status panel, Settings,
+the empty list, the terminal. The engine tells it as `Status`, whose `Progress` has a count of
+entries only while folders are listed and never a 0, and `appcore::status` and `appcore::pace` make
+all the words. The rule there is that a number is shown only when it says something. What is not
+known, not begun or does not apply is said in words or left out. A test in the window
+(`crates/ui/src/view/numbers.rs`) draws every state on every one of its surfaces and fails on a 0,
+a dash or a gap where a number should be; a new state or surface goes in its lists.
+
+What is told of a walk cannot go backwards or be left standing, whichever path builds the index and in
+whatever order things happen. Every status passes `Status::then`, which looks only at the one before
+and the next, so a test of every pair proves it for every sequence. A walk is told of only while a
+`Job` is held, whose end, also by a panic, leaves a final status. A path that breaks either fails any
+test that runs it. Two kinds of test cover the rest. `engine/src/tests/progress.rs` takes every
+layout through everything that builds or updates the index, and requires each to say how far it is: a
+new layout or operation goes there. The place counts, the rate and the window
+(`no_order_of_...` in `appcore` and `ui`) go through every order of what can happen to them, up to a
+length. The whole engine is not proven: its threads, the disk and the operating system are too much
+for a prover, which is why the deciding parts are small and separate.
+
+While the window's process runs, the shell's `dz` takes its answer from there rather than from the
+saved index (`appcore/src/running.rs`). It asks over the socket or pipe by which a second start of
+the window reaches the first, which only the same user can open.
 
 ## Settled questions
 

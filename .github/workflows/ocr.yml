@@ -1,0 +1,43 @@
+# Tesseract and Leptonica (vendor/), which read scanned pages, are C and C++ built from source. The
+# gate builds them on Linux and lints for Windows with MinGW, but the releases use Microsoft's
+# compiler, so a change to them is built and run with that one here.
+name: ocr
+
+on:
+  pull_request:
+    paths:
+      - "crates/ocr/**"
+      - "vendor/tesseract/**"
+      - "vendor/leptonica/**"
+      - ".github/workflows/ocr.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ocr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    if: ${{ !github.event.repository.private }}
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The model the app downloads for English (crates/appcore/src/inside/scans.rs).
+      - name: English model
+        shell: bash
+        env:
+          URL: https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata
+          SHA256: "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"
+        run: |
+          mkdir models
+          curl -fsSL --retry 3 -o models/eng.traineddata "$URL"
+          echo "$SHA256 *models/eng.traineddata" | sha256sum -c
+      # Optimized, as released: that is where a compiler's own maths flags can go wrong.
+      - run: cargo test --locked --profile gate -p dizzy-ocr -- --include-ignored
+        env:
+          DIZZY_OCR_MODELS: ${{ github.workspace }}/models

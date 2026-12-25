@@ -10,7 +10,8 @@ struct Blended {
 fn fs_stripes(in_frag: VertexOutput) -> Blended {
     if in_frag.content_type == 2u {
         let stripes = textureSampleLevel(color_atlas_texture, atlas_sampler, in_frag.uv, 0.0).rgb;
-        let covered = in_frag.color.a * text_coverage(stripes, in_frag.color.rgb);
+        let rgb = in_frag.color.rgb;
+        let covered = in_frag.color.a * text_coverage(stripes, rgb, text_luma(rgb), CONTRAST);
         let alpha = max(covered.r, max(covered.g, covered.b));
         return Blended(vec4<f32>(in_frag.color.rgb * covered, alpha), vec4<f32>(covered, alpha));
     }

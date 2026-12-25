@@ -102,8 +102,9 @@ impl Shown {
     }
 
     fn menu(&self, name: &str) -> Option<Message> {
-        let entries = self.app.menu_entries(MenuKind::Actions);
-        Some(entries.into_iter().find(|e| e.name == name)?.msg)
+        let kinds = [MenuKind::Item, MenuKind::Actions].into_iter();
+        let mut entries = kinds.flat_map(|k| self.app.menu_entries(k));
+        Some(entries.find(|e| e.name == name)?.msg)
     }
 }
 

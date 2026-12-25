@@ -4,6 +4,7 @@ mod lifecycle;
 mod memory;
 mod oracle;
 mod places;
+mod progress;
 mod rebuild;
 mod rows;
 mod search;

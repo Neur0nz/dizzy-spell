@@ -11,6 +11,9 @@
 //! The words of files in folders the person chose are kept on disk (`content::index`), so that a
 //! search reads only the files it shows. `keeper` keeps them up to date.
 //!
+//! Their scanned pages are read too, once the person turns that on, by helpers of another kind
+//! (`dizzy_ocr`), with `models` downloaded for the languages chosen.
+//!
 //! On Android an app cannot start itself as a helper, so there is no reader and the engine
 //! refuses `content:`.
 
@@ -18,11 +21,16 @@ pub use appcore::inside::*;
 
 #[cfg(not(target_os = "android"))]
 mod keeper;
+#[cfg(not(target_os = "android"))]
+mod models;
 
 /// Serve as a helper and exit, if this process was started as one. First in `main`.
 pub fn serve_if_asked() {
     #[cfg(not(target_os = "android"))]
-    content::worker::serve_if_asked();
+    {
+        content::worker::serve_if_asked();
+        dizzy_ocr::serve_if_asked();
+    }
 }
 
 /// The reader of this run, for `broke`.
@@ -83,6 +91,18 @@ mod asks {
 
     pub fn choose(chosen: Chosen) {
         keeper().inspect(|k| k.choose(chosen));
+    }
+
+    /// Fetch the models that could not be fetched.
+    pub fn fetch_again() {
+        keeper().inspect(|k| k.fetch_again());
+    }
+
+    /// The languages to read scanned pages in at first.
+    pub fn first_languages() -> Vec<&'static Language> {
+        let keyboards = crate::layouts::known().unwrap_or_default();
+        let keyboards: Vec<_> = keyboards.into_iter().map(|l| (l.name, l.short)).collect();
+        Scans::start_with(&keyboards)
     }
 
     pub fn clear(chosen: Chosen) {
@@ -149,6 +169,10 @@ mod asks {
         None
     }
     pub fn choose(_: Chosen) {}
+    pub fn fetch_again() {}
+    pub fn first_languages() -> Vec<&'static Language> {
+        Vec::new()
+    }
     pub fn clear(_: Chosen) {}
     pub fn count(_: Vec<PathBuf>) {}
     pub fn names_changed() {}
@@ -241,8 +265,11 @@ pub fn install(engine: &engine::Engine) {
     let dir = engine::default_index_dir().filter(|_| save);
     if let (Some(dir), Some(settings)) = (dir, appcore::store::default_dir()) {
         let keeper = appcore::store::load_inside(&settings).map(|chosen| {
+            let models = models::Models::new(dir.join("ocr-models"), models::download);
+            let skips = dir.join("scan-skips");
             let (dir, saver) = (dir.join("content-words"), crate::system::battery_saver);
-            keeper::Keeper::start(engine.downgrade(), reader, dir, chosen, saver)
+            let scans = keeper::Scanning::new(models, skips);
+            keeper::Keeper::start(engine.downgrade(), reader, dir, chosen, saver, scans)
         });
         let _ = KEEPER.set(keeper);
     }
@@ -323,14 +350,25 @@ impl Reader {
             self.learned
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
+        self.asked(path, size, modified, |file| {
+            self.session.learn(index, file, words, stop)
+        })
+    }
+
+    fn asked<T>(
+        &self,
+        path: &std::path::Path,
+        size: u64,
+        modified: i64,
+        ask: impl FnOnce(content::session::Asked<'_>) -> T,
+    ) -> T {
         let server = self.server_of(path);
-        let file = content::session::Asked {
+        ask(content::session::Asked {
             path,
             size,
             modified,
             server: server.as_deref(),
-        };
-        self.session.learn(index, file, words, stop)
+        })
     }
 
     fn shares<T>(&self, ask: impl FnOnce(&engine::Shares) -> T) -> T {
@@ -364,15 +402,7 @@ impl engine::TextSource for Reader {
     ) -> Result<(), engine::Unread> {
         use content::pool::Unread;
         let _reading = Reading::start(self);
-        let server = self.server_of(path);
-        let file = content::session::Asked {
-            path,
-            size,
-            modified,
-            server: server.as_deref(),
-        };
-        self.session
-            .read(file, stop, take)
+        self.asked(path, size, modified, |f| self.session.read(f, stop, take))
             .map_err(|why| match why {
                 Unread::Refused(_) => engine::Unread::Refused,
                 // Stopped: nobody reads the answer.
@@ -431,6 +461,7 @@ impl engine::Recall for Told {
             Told::Unknown => Recalled::Unknown,
             Told::Lacks => Recalled::Lacks,
             Told::Holds => Recalled::Holds,
+            Told::Scanned => Recalled::Scanned,
             Told::Unread => Recalled::Unread,
         }
     }

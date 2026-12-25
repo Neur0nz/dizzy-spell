@@ -15,8 +15,31 @@ your desktop's shortcut settings.
   to go back.
 
 Up to five **top hits** sit above the results while they are ordered newest first, ranked by what you
-open, how recently, and what you typed to get there. With an empty box you see suggestions. The
-actions menu (Ctrl+K) can pin an entry, lower it, or forget it.
+open, how recently, and what you typed to get there. With an empty box you see suggestions.
+As with a result, a click selects one, and a double-click or Enter opens it. An entry's right-click
+menu can pin it, lower it, or forget it.
+
+## Two menus
+
+**A right-click on a file**, Shift+F10 or the Menu key shows what can be done with that file:
+open it, show it in its folder, copy its path, move it to the Recycle Bin. On Windows its last line,
+"More options", is Explorer's own menu, with what your other programs add to it. **Ctrl+K**, or the
+Actions button, shows what the window can do whatever is selected: filters, the order, the columns,
+disk space, what is running, settings.
+
+## Deleting
+
+Among the results, Delete moves the file or folder you clicked or moved to into the Recycle Bin
+(Trash on Linux), as "Move to the Recycle Bin" in its menu does. Its row fades at once and goes from the results as soon as
+it is off the disk. While there is text after the cursor in the search box, the key deletes that
+instead. Where the bin cannot take it (a USB stick or a network share, a bin that is turned off, a
+file larger than the bin) the window says why and asks before it deletes anything for good.
+Shift+Delete asks that at once. A folder that the system, your account or a program needs is not
+deleted for good from here.
+
+The **status** at the left of the bottom bar opens a panel that says what the index is doing: how far
+a walk is, the entries in each place and how fresh they are, what the index takes, and every folder
+that could not be read, with the reason. Page Up and Page Down scroll it.
 
 ## The results table
 

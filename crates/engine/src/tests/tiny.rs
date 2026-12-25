@@ -264,7 +264,7 @@ fn a_start_from_the_tiny_file_sends_only_the_folders_that_changed() {
         report.same_as_file > folders / 2 && report.same_as_file < folders,
         "{report:?} of {folders}"
     );
-    let fresh = Engine::open(vec![root.clone()]);
+    let fresh = Engine::new(vec![root.clone()]);
     fresh.index_now();
     let answers = |e: &Engine| {
         let mut out = Vec::new();
@@ -454,7 +454,7 @@ fn the_tiny_profile_writes_a_first_index_straight_into_its_file() {
     let base = testkit::TempDir::new();
     let (root, store) = (base.join("root"), base.join("store"));
     fill(&root, 5, 20, "first");
-    let full = Engine::open(vec![root.clone()]);
+    let full = Engine::new(vec![root.clone()]);
     full.index_now();
     let queries = ["first", "first-2", "d3", "first-4-19", "nothing-here"];
     let sorts = [

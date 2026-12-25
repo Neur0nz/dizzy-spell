@@ -26,7 +26,8 @@ pub(crate) fn on_event(
             ..
         }) => {
             // Held down, Enter would answer the menu or the question that it has just opened.
-            if repeat && matches!(key, Key::Named(Named::Enter)) {
+            // And Delete would take one file after another.
+            if repeat && matches!(key, Key::Named(Named::Enter | Named::Delete)) {
                 return None;
             }
             let ctrl = modifiers.control();
@@ -45,6 +46,8 @@ pub(crate) fn on_event(
                 // Android's Back key goes back as Esc does.
                 Key::Named(Named::Escape | Named::BrowserBack | Named::GoBack) => Press::Esc,
                 Key::Named(Named::F12) => Press::F12,
+                Key::Named(Named::ContextMenu) => Press::Menu,
+                Key::Named(Named::F10) if modifiers.shift() => Press::Menu,
                 Key::Named(Named::Enter) if ctrl && modifiers.shift() => Press::CtrlShiftEnter,
                 Key::Named(Named::Enter) if ctrl => Press::CtrlEnter,
                 Key::Named(Named::Enter) => Press::Enter,

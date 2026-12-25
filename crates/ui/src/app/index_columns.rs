@@ -32,11 +32,9 @@ impl App {
 
     /// How far the walk under way is, in percent if it can tell, when it brings `attrs`.
     fn bringing(&self, attrs: AttrSet) -> Option<Option<u64>> {
-        let (Status::Indexing { entries } | Status::CatchingUp { entries }) = self.status else {
-            return None;
-        };
+        let progress = self.status.progress()?;
         let brings = self.engine.walk_attrs()?.contains(attrs);
-        brings.then(|| pace::percent(entries, self.engine.walk_expected()))
+        brings.then(|| pace::percent(progress))
     }
 
     fn stands(&self, column: Column, attr: Attr) -> Stands {
@@ -54,7 +52,7 @@ impl App {
             return Stands::Failed;
         }
         let when = match self.status {
-            Status::Indexing { .. } | Status::CatchingUp { .. } => "After this pass",
+            Status::Indexing(_) | Status::CatchingUp(_) => "After this pass",
             // The results are of a search from before, which reads files still.
             Status::Ready { .. } if self.engine.attrs().contains(needs) => "At the next search",
             // Its pass is about to begin.
@@ -432,12 +430,8 @@ mod tests {
         // As it was in the middle of that pass, which such an index ends at once.
         keep(&mut app, &[]);
         open_page(&mut app);
-        let expected = app.engine.walk_expected().unwrap();
-        assert!(expected >= 20, "{expected}");
-        app.status = Status::CatchingUp {
-            entries: expected / 2,
-        };
-        let p = pace::percent(expected / 2, Some(expected)).unwrap();
+        let p = 50;
+        app.status = Status::CatchingUp(engine::Progress::listing(10, Some(20)));
         let at = format!("› Created | Indexing, {p}% (off)");
         assert_eq!(listed(&app)[1], at);
         assert_eq!(listed(&app)[2], "Last opened | 8 MB per million");
@@ -597,7 +591,7 @@ mod tests {
         };
         edit(&mut full, Edit::ShareRescan(5));
         let mut summon = App::blank(full.engine.clone());
-        (summon.summon, summon.width, summon.height) = (true, 720.0, 460.0);
+        (summon.summon, summon.width, summon.height) = (true, 840.0, 460.0);
         let _ = summon.update(Message::OpenMenu(MenuKind::Columns));
         let _ = summon.update(Message::MenuPage(Page::Index(None)));
         choose(&mut summon, "Marks");

@@ -25,7 +25,7 @@ impl App {
 
     /// The widest a row's content gets.
     pub(crate) fn content_max(&self) -> f32 {
-        self.table.content_max(self.kept) * table_unit()
+        (self.table.content_max(self.kept) * table_unit()).round()
     }
 
     /// This window's widths as they show: while a line between two is dragged, what that makes
@@ -136,6 +136,8 @@ impl App {
             self.list.set_row(table.row);
         }
         self.table = table;
+        // Other rows in the window as it is now.
+        self.top_window = self.top_window.map(|_| self.window_height);
         if system::touch() && self.touch_row() != self.list.touch_row {
             self.list.set_touch_row(self.touch_row());
         }

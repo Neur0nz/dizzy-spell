@@ -100,6 +100,7 @@ pub struct Field<'a, Message> {
     ghost: Option<(String, Message)>,
     /// What Backspace sends at the very start of the value, where it has nothing to delete.
     before: Option<Message>,
+    after: Option<fn(bool) -> Message>,
     /// Stretches drawn as one piece each, in graphemes: the whole and its names.
     marks: Vec<(std::ops::Range<usize>, std::ops::Range<usize>)>,
     mark_style: Option<MarkStyle>,
@@ -121,6 +122,7 @@ impl<'a, Message: Clone> Field<'a, Message> {
             on_input: None,
             ghost: None,
             before: None,
+            after: None,
             marks: Vec::new(),
             mark_style: None,
             style: Box::new(iced::widget::text_input::default),
@@ -148,6 +150,13 @@ impl<'a, Message: Clone> Field<'a, Message> {
     /// What Backspace sends with the caret at the very start and nothing selected.
     pub fn before(mut self, msg: Option<Message>) -> Self {
         self.before = msg;
+        self
+    }
+
+    /// The message sent when Delete is pressed with nothing after the caret to delete, made of
+    /// whether Shift is held. Not one of a key held down: that was deleting the text.
+    pub fn after(mut self, msg: Option<fn(bool) -> Message>) -> Self {
+        self.after = msg;
         self
     }
 
@@ -564,6 +573,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Field<'_, Message> {
                 modified_key,
                 physical_key,
                 modifiers,
+                repeat,
                 ..
             }) => {
                 if state.is_focused.is_none() {
@@ -672,6 +682,17 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Field<'_, Message> {
                                 shell.capture_event();
                                 return;
                             }
+                        }
+                        let nothing_after = at == self.value.len()
+                            && state.cursor.selection(&shape).is_none()
+                            && !modifiers.command()
+                            && !modifiers.alt();
+                        if let Some(msg) = self.after.filter(|_| !back && nothing_after) {
+                            if !repeat {
+                                shell.publish(msg(modifiers.shift()));
+                            }
+                            shell.capture_event();
+                            return;
                         }
                         let mut editor = Editor {
                             value: &mut self.value,

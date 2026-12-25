@@ -301,8 +301,8 @@ fn fake(args: &[OsString]) {
     };
     let served = match &*mode {
         "away" => away(input, output),
-        "leave" => content::worker::serve(First(Some(input)), output, &setup, &before),
-        _ => content::worker::serve(input, output, &setup, &before),
+        "leave" => content::worker::serve(First(Some(input)), output, &setup, &before, None),
+        _ => content::worker::serve(input, output, &setup, &before, None),
     };
     std::process::exit(served.is_err() as i32);
 }

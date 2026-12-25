@@ -17,14 +17,14 @@ use iced::{Alignment, Element, Length, Padding};
 type El<'a> = Element<'a, Message>;
 
 /// The room at the right for the totals by kind, and the window's width from which it shows.
-pub(super) const SIDE: f32 = 232.0;
+pub(super) const SIDE: f32 = 272.0;
 pub(super) const SIDE_FROM: f32 = tk::NARROW;
 pub(super) const EDGE: f32 = tk::SPACE_XL;
 /// The columns after the name.
 const BAR_W: f32 = 84.0;
 pub(super) const SIZE_W: f32 = 76.0;
 const SHARE_W: f32 = 48.0;
-const FILES_W: f32 = 76.0;
+const FILES_W: f32 = 88.0;
 /// The words beside an entry that is set aside.
 const ASIDE_W: f32 = 60.0;
 const GAP: f32 = tk::SPACE_LG;
@@ -205,7 +205,7 @@ fn crumbs<'a>(t: Tokens, folder: &Path, room: f32) -> El<'a> {
 /// how far that is.
 fn headline<'a>(t: Tokens, w: &Window, page: &Page, room: f32) -> El<'a> {
     let s = tk::sizes();
-    let big = tk::text(tk::QUERY);
+    let big = s.query;
     let least = if page.at_least { "at least " } else { "" };
     let size = capitalized(&format!("{least}{}", data::size(page.bytes)));
     let lens = &page.ask.lens;

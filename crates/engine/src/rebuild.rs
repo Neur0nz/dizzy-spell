@@ -4,10 +4,10 @@ use crate::catch_up::Guarded;
 use crate::identity::whole;
 use crate::settings_files::SettingsFile;
 use crate::start::{build_options, use_own_smb_client, walk_roots, Cause, Walking, Watch, NO_WALK};
-use crate::{AttrSet, Engine, IndexSettings, Status};
+use crate::{AttrSet, Engine, IndexSettings, Progress, Status};
 use index_core::Snapshot;
 use oskit::lock;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::Arc;
 use std::time::Duration;
@@ -145,6 +145,7 @@ impl Engine {
         let Ok(_one) = self.shared.reindexing.try_lock() else {
             return Err(BUSY.into());
         };
+        let _job = self.job();
         let n = self.shared.installs.load(Ordering::SeqCst);
         let before = {
             let mut at = lock(&self.shared.status);
@@ -158,7 +159,7 @@ impl Engine {
             }
             let before = at.clone();
             self.shared
-                .put_status(&mut at, Status::CatchingUp { entries: 0 });
+                .put_status(&mut at, Status::CatchingUp(Progress::Starting));
             before
         };
         // The person waits for it: no waiting for idle.
@@ -219,6 +220,7 @@ impl Engine {
         // One at a time. A request queued behind one whose walk already used the latest
         // settings finds them applied and does nothing.
         let _one = lock(&self.shared.reindexing);
+        let _job = self.job();
         if self.change_places(n) {
             return;
         }
@@ -264,7 +266,7 @@ impl Engine {
         drop(watch);
         // Before a client hears of the walk and asks.
         *lock(&self.shared.walk_attrs) = rebuild.then_some(attrs);
-        self.report(Some(n), Status::CatchingUp { entries: 0 });
+        self.report(Some(n), Status::CatchingUp(Progress::Starting));
         // Asked for by the person: no waiting for idle.
         if rebuild {
             let _ = self.rebuild(n, false, false);
@@ -286,6 +288,7 @@ impl Engine {
         };
         let roots = walk_roots(&settings, &self.shared.given);
         let attrs = settings.attributes.set();
+        let listed = Arc::new(AtomicU64::new(0));
         let asked = {
             let r = lock(&self.shared.run);
             if self.shared.stopped(n) {
@@ -298,7 +301,8 @@ impl Engine {
                         && (r.attrs == attrs || self.lags(r.attrs, attrs))
                         && !damaged =>
                 {
-                    h.change_places(&roots, &settings, self.admin_reads(Cause::Settings))
+                    let admin = self.admin_reads(Cause::Settings);
+                    h.change_places(&roots, &settings, admin, listed.clone())
                 }
                 _ => None,
             }
@@ -306,17 +310,19 @@ impl Engine {
         let Some(asked) = asked else {
             return false;
         };
-        self.report(Some(n), Status::CatchingUp { entries: 0 });
+        self.report(Some(n), Status::CatchingUp(Progress::Starting));
         // Answered once the writer (or the live layer) applied every change.
-        let mut last = None;
+        let mut last = (Progress::Starting, None);
         let answer = loop {
             match asked.recv_timeout(Duration::from_millis(100)) {
                 Ok(a) => break a,
                 Err(RecvTimeoutError::Timeout) if !self.shared.stopped(n) => {
-                    let reading = ingest::admin::reading();
-                    if reading != last {
-                        last = reading;
-                        self.report(Some(n), Status::CatchingUp { entries: 0 });
+                    // Only what is new is listed: how much that is, nobody knows.
+                    let entries = listed.load(Ordering::Relaxed);
+                    let now = (Progress::listing(entries, None), ingest::admin::reading());
+                    if now != last {
+                        last = now;
+                        self.report(Some(n), Status::CatchingUp(now.0));
                     }
                 }
                 // Shutting down, or replaced: nothing to do.
@@ -328,6 +334,9 @@ impl Engine {
         if answer.is_err() {
             // The roots could not be read: as for other settings.
             return false;
+        }
+        if listed.load(Ordering::Relaxed) > 0 {
+            self.report(Some(n), Status::CatchingUp(Progress::Finishing));
         }
         *lock(&self.shared.roots) = roots;
         {
@@ -452,7 +461,7 @@ impl Engine {
             return stopping();
         }
         // A walk of everything again finds about what the index holds now.
-        *lock(&self.shared.expected) = self
+        let held = self
             .pin()
             .map(|s| s.rows())
             .or_else(|| self.tiny().map(|v| v.rows()));
@@ -462,7 +471,8 @@ impl Engine {
             (_, true) => Cause::Unasked,
             _ => Cause::Settings,
         });
-        let walking = Walking::of(&mut opt);
+        let mut walking = Walking::of(&mut opt);
+        walking.expected = held;
         opt.walk.low_priority = Some(self.shared.low_priority.clone());
         // A log of its own: the old watcher goes on retrying, and taking out, the folders in
         // the engine's, for the old index, and a walk of every root empties the log it has.
@@ -477,12 +487,13 @@ impl Engine {
         let moved = roots != self.shared.roots();
         #[cfg(test)]
         let unwhole = lock(&self.shared.unwhole).clone();
-        let held = *lock(&self.shared.expected);
-        let status = |entries| Status::CatchingUp { entries };
+        let status = Status::CatchingUp;
+        let all_listed = walking.all_listed.clone();
         let cancelled = walking.cancel.clone();
         let done = self.run_walk(&walking, Some(n), status, move || -> Result<_, String> {
             let w = ingest::Watcher::new(&roots, &opt).map_err(|e| e.to_string())?;
             let walked = w.walk();
+            all_listed.store(true, Ordering::Relaxed);
             if cancelled.load(Ordering::Relaxed) {
                 return Err("cancelled".into());
             }

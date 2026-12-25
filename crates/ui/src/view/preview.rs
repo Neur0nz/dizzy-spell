@@ -1,8 +1,11 @@
 //! What a preview shows, by its kind.
 
+use std::cell::Cell;
 use std::hash::Hash;
+use std::rc::Rc;
 
 use super::*;
+use crate::found::{At, Find, Goal, To};
 use iced::widget::column;
 
 fn hashed(what: &impl Hash) -> u64 {
@@ -11,13 +14,16 @@ fn hashed(what: &impl Hash) -> u64 {
     std::hash::Hasher::finish(&h)
 }
 
-/// The file's content in a sunken box that scrolls; reaching its end reads further.
+/// The file's content in a sunken box that scrolls; reaching its end reads further. The words
+/// that found it are marked, and it starts at the first match, `at`.
 pub(crate) fn preview_box<'a>(
     t: Tokens,
     p: &'a Preview,
     items: &'a [markdown::Item],
     inner: f32,
+    at: Option<At>,
 ) -> El<'a> {
+    let find = &p.ask.find;
     let more = p.more;
     // A grid fills the box to its edges; text sits in from them, as in `lines`.
     let mut pad = Padding::from([crate::lines::PAD_Y, crate::lines::PAD_X]);
@@ -28,21 +34,25 @@ pub(crate) fn preview_box<'a>(
     let body: El = match &p.body {
         Body::None | Body::Note(_) => Space::new().into(),
         Body::Sheet(sheet) => {
-            pad = Padding::ZERO;
-            crate::sheetgrid::grid(&sheet.drawn, t).into()
+            // But for the scrollbars, which would lie over its last row and column.
+            pad = Padding::ZERO.right(styles::THUMB).bottom(styles::THUMB);
+            crate::sheetgrid::grid(&sheet.drawn, t, find).into()
         }
         // Draws only the lines in view, and scrolls on its own.
         Body::Lines(_) => Space::new().into(),
-        Body::Markdown(_) => prose(t, items, width, what),
+        Body::Markdown(_) => prose(t, items, width, what, find),
         Body::Picture(pic) => picture(t, pic, width, f32::INFINITY),
-        Body::Pages { pages, total } => pdf_pages(t, pages, *total, width),
-        Body::Doc(blocks) => doc_blocks(t, blocks, width, what),
+        Body::Pages(pages) => pdf_pages(t, pages, width, what, p.ask.px),
+        Body::Doc(blocks) => doc_blocks(t, blocks, width, what, find),
         Body::Listing { entries, total } => archive_listing(t, entries, *total, width, what),
     };
     // Another file starts at its top.
     let file = hashed(&p.ask.path);
+    // Other words start it at another match.
+    let goal = hashed(&(&p.ask.path, find));
     if let Body::Lines(lines) = &p.body {
-        let view = crate::lines::view(lines, file, t, Message::PreviewLines);
+        let to = (goal, at);
+        let view = crate::lines::view(lines, file, t, find, to, Message::PreviewLines);
         return sunken(t, crate::touch::pan(view)).into();
     }
     // A photo shows whole, one taller than wide too. What is far taller than the box, a
@@ -77,7 +87,14 @@ pub(crate) fn preview_box<'a>(
         });
     // A step not near the end says nothing: the scrollable redraws itself as it moves.
     let scroll = crate::quiet::quiet(scroll, |m| !matches!(m, Message::Noop));
-    let scroll = crate::touch::pan(crate::lines::release_ends(scroll, file));
+    let scroll = crate::steady::steady(inner, scroll);
+    let to = at.and_then(|at| match &p.body {
+        Body::Sheet(sheet) => Some(To::Spot(sheet.drawn.spot(at.row)?)),
+        Body::Doc(_) | Body::Markdown(_) | Body::Pages(_) => Some(To::Row(at)),
+        _ => None,
+    });
+    let goal = to.map(|to| Goal { id: goal, to });
+    let scroll = crate::touch::pan(crate::lines::release_ends(scroll, file, goal));
     let framed = sunken(t, scroll);
     match &p.body {
         Body::Sheet(sheet) => column![framed, sheet_tabs(t, sheet)]
@@ -188,37 +205,103 @@ fn row_count(sheet: &crate::sheets::Sheet) -> String {
 const TABS_BAR: f32 = styles::THUMB / 2.0;
 
 /// A PDF's pages one under another, each scaled to the box's width, with the page count under
-/// the last one when more pages exist than are drawn.
-fn pdf_pages<'a>(t: Tokens, pages: &'a [crate::preview::Page], total: usize, width: f32) -> El<'a> {
-    let mut col = column![].spacing(tk::SPACE_MD).width(width);
-    for p in pages {
-        let h = width * p.height as f32 / p.width.max(1) as f32;
-        col = col.push(
-            container(
-                iced::widget::image(p.image.clone())
-                    .width(width)
-                    .height(h)
-                    .filter_method(iced::widget::image::FilterMethod::Linear),
-            )
-            .style(styles::page_frame(t)),
-        );
-    }
-    let caption = if total == 1 {
-        "1 page".to_string()
-    } else if pages.len() == 1 {
-        format!("Page 1 of {}", group(total as u64))
-    } else if pages.len() < total {
-        format!("Pages 1 to {} of {}", pages.len(), group(total as u64))
-    } else {
-        format!("{} pages", group(total as u64))
+/// the last one. Those not drawn yet are blank, and asked for as they come near the view.
+fn pdf_pages<'a>(
+    t: Tokens,
+    pages: &'a crate::preview::Pages,
+    width: f32,
+    what: u64,
+    px: u32,
+) -> El<'a> {
+    let high = move |i: usize| pages.height(i) * width;
+    let page = move |i: usize| {
+        let sheet = container(Space::new()).width(width).height(high(i));
+        let drawn = pages.page(i).and_then(|p| Some((p, p.image.clone()?)));
+        let Some((p, image)) = drawn else {
+            return sheet.style(styles::page_frame(t)).into();
+        };
+        let image = iced::widget::image(image)
+            .width(width)
+            .height(high(i))
+            .content_fit(iced::ContentFit::Fill)
+            .filter_method(iced::widget::image::FilterMethod::Linear);
+        let marked: El = match p.marks.is_empty() {
+            true => image.into(),
+            false => iced::widget::stack![image, El::new(Marks(&p.marks))].into(),
+        };
+        container(marked).style(styles::page_frame(t)).into()
     };
-    col.push(label(caption, tk::sizes().caption, t.ink_muted))
+    let total = pages.total();
+    let drawn: Vec<usize> = pages.drawn.iter().map(|p| p.index).collect();
+    let near = move |first: usize, last: usize| {
+        // One more on either side, for scrolling on.
+        let around = Message::PreviewLines(first.saturating_sub(1), (last + 1).min(total - 1));
+        (!pages.has(first, last)).then_some(around)
+    };
+    let have = hashed(&(px, drawn));
+    let shown = crate::tall::rows_loaded(what, total, tk::SPACE_MD, high, page, have, near);
+    let caption = counted(total as u64, "page");
+    column![shown, label(caption, tk::sizes().caption, t.ink_muted)]
+        .spacing(tk::SPACE_MD)
+        .width(width)
         .into()
+}
+
+/// The matches on a page, over it: boxes in parts of its size.
+struct Marks<'a>(&'a [iced::Rectangle]);
+
+impl iced::advanced::Widget<Message, iced::Theme, iced::Renderer> for Marks<'_> {
+    fn size(&self) -> iced::Size<Length> {
+        iced::Size::new(Length::Fill, Length::Fill)
+    }
+
+    fn layout(
+        &mut self,
+        _: &mut iced::advanced::widget::Tree,
+        _: &iced::Renderer,
+        limits: &iced::advanced::layout::Limits,
+    ) -> iced::advanced::layout::Node {
+        iced::advanced::layout::Node::new(limits.max())
+    }
+
+    fn draw(
+        &self,
+        _: &iced::advanced::widget::Tree,
+        renderer: &mut iced::Renderer,
+        _: &iced::Theme,
+        _: &iced::advanced::renderer::Style,
+        layout: iced::advanced::Layout<'_>,
+        _: iced::mouse::Cursor,
+        _: &iced::Rectangle,
+    ) {
+        use iced::advanced::{renderer::Quad, Renderer as _};
+        let page = layout.bounds();
+        for m in self.0 {
+            let mark = iced::Rectangle {
+                x: page.x + m.x * page.width,
+                y: page.y + m.y * page.height,
+                width: m.width * page.width,
+                height: m.height * page.height,
+            };
+            let mark = Quad {
+                bounds: mark.expand(1.0),
+                border: styles::hit_edge(),
+                ..Quad::default()
+            };
+            renderer.fill_quad(mark, styles::PAGE_MARK);
+        }
+    }
 }
 
 /// A document's text: headings larger and semibold, list items bulleted and indented, table
 /// rows with their cells split by a bar, and a rule where each slide starts.
-fn doc_blocks<'a>(t: Tokens, blocks: &'a [crate::preview::Block], width: f32, what: u64) -> El<'a> {
+fn doc_blocks<'a>(
+    t: Tokens,
+    blocks: &'a [crate::preview::Block],
+    width: f32,
+    what: u64,
+    find: &'a Find,
+) -> El<'a> {
     use crate::preview::BlockKind as K;
     let s = tk::sizes();
     // As much over the next heading as on the desktop.
@@ -256,7 +339,7 @@ fn doc_blocks<'a>(t: Tokens, blocks: &'a [crate::preview::Block], width: f32, wh
                     }),
             );
         }
-        let para = rich_text(spans)
+        let para = rich_text(find.mark(t, spans).0)
             .size(size)
             .line_height(1.4)
             .wrapping(Wrapping::WordOrGlyph);
@@ -358,7 +441,7 @@ impl Listed<'_> {
 
 /// The room for a listed entry's size.
 fn size_w() -> f32 {
-    (SIZE_W * tk::sizes().caption / tk::CAPTION).ceil()
+    (SIZE_W * tk::sizes().caption / tk::MEASURED_AT).ceil()
 }
 
 /// An entry's line: the path (a folder's with a trailing slash) and its size.
@@ -449,8 +532,13 @@ fn prose_sizes(t: Tokens) -> markdown::Settings {
 }
 
 /// Markdown, as `markdown::view_with` shows it, but for what is out of view, which is not made.
-fn prose<'a>(t: Tokens, items: &'a [markdown::Item], width: f32, what: u64) -> El<'a> {
-    let settings = prose_sizes(t);
+fn prose<'a>(
+    t: Tokens,
+    items: &'a [markdown::Item],
+    width: f32,
+    what: u64,
+    find: &'a Find,
+) -> El<'a> {
     let parts = parts(items);
     let n = parts.len();
     // Read further, a list may get numbers that want more room, and be one row from then on: the
@@ -458,36 +546,89 @@ fn prose<'a>(t: Tokens, items: &'a [markdown::Item], width: f32, what: u64) -> E
     let whole = |part: &Part| matches!(part, Part::Item(_, markdown::Item::List { .. }));
     let whole: Vec<usize> = (0..n).filter(|&i| whole(&parts[i])).collect();
     let what = hashed(&(what, whole));
-    let part = move |i: usize| {
-        let spacing = settings.spacing.0;
-        let below = |item: usize| if item == 0 { 0.0 } else { spacing };
-        match parts[i] {
-            Part::Item(i, item) => under(below(i), markdown::item(&Prose(t), settings, item, i)),
-            Part::Bullet {
-                item,
-                start,
-                bullets,
-                at,
-            } => {
-                let gap = if at == 0 { below(item) } else { spacing * 0.75 };
-                let bullet = &bullets[at..=at];
-                let bullet = match start {
-                    None => markdown::unordered_list(&Prose(t), settings, bullet),
-                    Some(n) => markdown::ordered_list(&Prose(t), settings, n + at as u64, bullet),
-                };
-                under(gap, bullet)
-            }
-        }
-    };
+    let part = move |i: usize| part(t, parts[i], find.clone(), None);
     container(crate::tall::blocks(what, n, part))
         .width(width)
         .into()
 }
 
+/// A row of Markdown, with what `find` finds marked; `seen` is told of its texts as they come.
+fn part<'a>(t: Tokens, part: Part<'a>, find: Find, seen: Option<Rc<Cell<Seen>>>) -> El<'a> {
+    let settings = prose_sizes(t);
+    let prose = Prose { t, find, seen };
+    let spacing = settings.spacing.0;
+    let below = |item: usize| if item == 0 { 0.0 } else { spacing };
+    match part {
+        Part::Item(i, item) => under(below(i), markdown::item(&prose, settings, item, i)),
+        Part::Bullet {
+            item,
+            start,
+            bullets,
+            at,
+        } => {
+            let gap = if at == 0 { below(item) } else { spacing * 0.75 };
+            let bullet = &bullets[at..=at];
+            let bullet = match start {
+                None => markdown::unordered_list(&prose, settings, bullet),
+                Some(n) => markdown::ordered_list(&prose, settings, n + at as u64, bullet),
+            };
+            under(gap, bullet)
+        }
+    }
+}
+
+/// How far the texts of a row went, about, and how far it was to its first match.
+#[derive(Clone, Copy, Default)]
+struct Seen {
+    all: usize,
+    first: Option<usize>,
+}
+
+impl Seen {
+    /// A text that starts a line comes next.
+    fn add(&mut self, text: &str, hit: Option<usize>) {
+        self.first = self.first.or(hit.map(|at| self.all + at));
+        self.all += text.len().max(40);
+    }
+}
+
+/// Where the first match in Markdown is. How the texts lie in a row, a table's or a quote's,
+/// only the row made of them knows.
+pub(crate) fn first_in_markdown(items: &[markdown::Item], find: &Find) -> Option<At> {
+    let t = tk::LIGHT;
+    parts(items).into_iter().enumerate().find_map(|(row, p)| {
+        let seen = Rc::new(Cell::default());
+        drop(part(t, p, find.clone(), Some(seen.clone())));
+        let Seen { all, first } = seen.get();
+        let part = first? as f32 / all.max(1) as f32;
+        Some(At { row, part })
+    })
+}
+
 /// How the preview shows Markdown: as Iced's default does, but headings in semibold, so
 /// they read as headings and not only as larger text, code on a sunken block in the mono
 /// face, and a picture as its description (none is fetched).
-struct Prose(Tokens);
+struct Prose {
+    t: Tokens,
+    find: Find,
+    seen: Option<Rc<Cell<Seen>>>,
+}
+
+impl Prose {
+    /// `spans`, a line or a paragraph, with the matches marked.
+    fn marked(
+        &self,
+        spans: Vec<Span<'static, markdown::Uri>>,
+    ) -> Vec<Span<'static, markdown::Uri>> {
+        if let Some(seen) = &self.seen {
+            let text: String = spans.iter().map(|s| &*s.text).collect();
+            let mut now = seen.get();
+            now.add(&text, self.find.first(&text));
+            seen.set(now);
+        }
+        self.find.mark(self.t, spans).0
+    }
+}
 
 /// `spans` with the body face changed to `font`; bold, italic and code keep theirs.
 fn in_font(
@@ -512,6 +653,14 @@ impl<'a> markdown::Viewer<'a, Message> for Prose {
         Message::OpenLink(url.to_string())
     }
 
+    fn paragraph(&self, settings: markdown::Settings, text: &markdown::Text) -> El<'a> {
+        let spans = text.spans(settings.style).to_vec();
+        rich_text(self.marked(spans))
+            .size(settings.text_size)
+            .on_link_click(Self::on_link_click)
+            .into()
+    }
+
     fn code_block(
         &self,
         settings: markdown::Settings,
@@ -519,9 +668,9 @@ impl<'a> markdown::Viewer<'a, Message> for Prose {
         _: &'a str,
         lines: &'a [markdown::Text],
     ) -> El<'a> {
-        let t = self.0;
+        let t = self.t;
         let lines = lines.iter().map(|line| {
-            iced::widget::rich_text(in_font(line, settings, crate::MONO))
+            iced::widget::rich_text(self.marked(in_font(line, settings, crate::MONO)))
                 .on_link_click(Self::on_link_click)
                 .size(settings.code_size)
                 .into()
@@ -543,8 +692,9 @@ impl<'a> markdown::Viewer<'a, Message> for Prose {
         _: &'a str,
         alt: &markdown::Text,
     ) -> El<'a> {
-        let spans = in_font(alt, settings, sans()).into_iter();
-        iced::widget::rich_text(spans.map(|s| s.color(self.0.ink_muted)).collect::<Vec<_>>())
+        let muted = |s: Span<'static, _>| s.color(self.t.ink_muted);
+        let spans = in_font(alt, settings, sans()).into_iter().map(muted);
+        iced::widget::rich_text(self.marked(spans.collect()))
             .on_link_click(Self::on_link_click)
             .size(settings.text_size)
             .into()
@@ -557,7 +707,7 @@ impl<'a> markdown::Viewer<'a, Message> for Prose {
         text: &'a markdown::Text,
         index: usize,
     ) -> El<'a> {
-        let spans = in_font(text, settings, SANS_SEMIBOLD);
+        let spans = self.marked(in_font(text, settings, SANS_SEMIBOLD));
         let size = match level {
             markdown::HeadingLevel::H1 => settings.h1_size,
             markdown::HeadingLevel::H2 => settings.h2_size,
@@ -688,12 +838,9 @@ mod tests {
                 full: Some((w, h)),
                 system: false,
             };
-            let p = Preview {
-                ask: crate::preview::Ask::new("/a.jpg".into(), 1, 0, false),
-                body: Body::Picture(picture),
-                more: false,
-            };
-            let el = preview_box(app_tokens(), &p, &[], 300.0);
+            let ask = crate::preview::Ask::new("/a.jpg".into(), 1, 0, false);
+            let p = Preview::of(ask, Body::Picture(picture));
+            let el = preview_box(app_tokens(), &p, &[], 300.0, None);
             let texts = placed_in(el, Size::new(300.0, 300.0));
             let (_, size) = texts.iter().find(|(s, _)| s.contains("px")).unwrap();
             size.y + size.height
@@ -709,9 +856,9 @@ mod tests {
     /// and in memory still, starts at its top.
     #[test]
     fn another_files_preview_forgets_where_the_last_was_scrolled() {
-        let listing = |path: &str, n: usize| Preview {
-            ask: crate::preview::Ask::new(path.into(), 1, 0, false),
-            body: Body::Listing {
+        let listing = |path: &str, n: usize| {
+            let ask = crate::preview::Ask::new(path.into(), 1, 0, false);
+            let listing = Body::Listing {
                 entries: vec![
                     crate::preview::Entry {
                         path: "docs/plan.md".into(),
@@ -722,8 +869,8 @@ mod tests {
                     n
                 ],
                 total: Some(n),
-            },
-            more: false,
+            };
+            Preview::of(ask, listing)
         };
         let t = app_tokens();
         let (a, further, b) = (
@@ -731,12 +878,148 @@ mod tests {
             listing("/a.zip", 30),
             listing("/b.zip", 9),
         );
-        let mut tree = Tree::new(preview_box(t, &a, &[], 300.0).as_widget());
+        let mut tree = Tree::new(preview_box(t, &a, &[], 300.0, None).as_widget());
         let before = states(&tree);
-        tree.diff(preview_box(t, &further, &[], 300.0).as_widget());
+        tree.diff(preview_box(t, &further, &[], 300.0, None).as_widget());
         assert_eq!(lost(&before, &tree), 0);
-        tree.diff(preview_box(t, &b, &[], 300.0).as_widget());
+        tree.diff(preview_box(t, &b, &[], 300.0, None).as_widget());
         assert!(lost(&before, &tree) > 0);
+    }
+
+    /// From where to where the first frame of `p`'s preview has the colour `mark`, if there is
+    /// ink on it, and what it asked for.
+    fn marked(p: &Preview, mark: Color) -> (Option<(usize, usize)>, Vec<Message>) {
+        use iced::advanced::renderer::{Headless, Style};
+        use iced::advanced::{clipboard, Layout, Shell};
+        let size = Size::new(300.0, 400.0);
+        let items = match &p.body {
+            Body::Markdown(md) => md.take(),
+            _ => Default::default(),
+        };
+        let mut el = preview_box(tk::LIGHT, p, &items, size.width, p.at);
+        let mut r = renderer();
+        let limits = iced::advanced::layout::Limits::new(Size::ZERO, size);
+        let mut tree = Tree::new(el.as_widget());
+        let mut node = el.as_widget_mut().layout(&mut tree, &r, &limits);
+        let window = iced::Rectangle::with_size(size);
+        let mut messages = Vec::new();
+        // As iced has it: the event again while the layout changes.
+        for _ in 0..3 {
+            let now = std::time::Instant::now();
+            let mut shell = Shell::new(&mut messages);
+            el.as_widget_mut().update(
+                &mut tree,
+                &iced::Event::Window(iced::window::Event::RedrawRequested(now)),
+                Layout::new(&node),
+                iced::mouse::Cursor::Unavailable,
+                &r,
+                &mut clipboard::Null,
+                &mut shell,
+                &window,
+            );
+            if !shell.is_layout_invalid() {
+                break;
+            }
+            node = el.as_widget_mut().layout(&mut tree, &r, &limits);
+        }
+        el.as_widget().draw(
+            &tree,
+            &mut r,
+            &iced::Theme::Light,
+            &Style::default(),
+            Layout::new(&node),
+            iced::mouse::Cursor::Unavailable,
+            &window,
+        );
+        let pixels = r.screenshot(Size::new(300, 400), 1.0, Color::WHITE);
+        let mark = mark.into_rgba8();
+        let is = |px: &[u8]| (0..3).all(|k| px[k].abs_diff(mark[k]) <= 2);
+        let rows = pixels.chunks(4 * 300).enumerate();
+        let mut inked = false;
+        let mut marked = rows.filter(|(_, row)| {
+            let px: Vec<&[u8]> = row.chunks(4).collect();
+            let from = px.iter().position(|px| is(px)).unwrap_or(0);
+            let to = px.iter().rposition(|px| is(px)).unwrap_or(0);
+            let many = px.iter().filter(|px| is(px)).count() >= 3;
+            let dark = |px: &&[u8]| px[..3].iter().all(|&c| c < 170);
+            inked |= many && px[from..=to].iter().any(dark);
+            many
+        });
+        let first = marked.next().map(|(y, _)| y);
+        let last = marked.last().map(|(y, _)| y);
+        (first.zip(last).filter(|_| inked), messages)
+    }
+
+    /// The first frame of every kind of preview has the first match in view, marked, however far
+    /// down the file it is.
+    #[test]
+    fn a_preview_opens_at_the_words_that_found_its_file() {
+        let d = testkit::TempDir::new();
+        let more = |s: &str, n: usize, hit: &str| s.repeat(n) + hit + &s.repeat(60);
+        let long = "words that wrap in a pane as narrow as this one is, twice or so\n\n";
+        let code = more("let x = 1;\n", 300, "let annual_budget = 2;\n");
+        for (name, text) in [
+            ("a.txt", more("nothing\n", 5_000, "the annual\nbudget\n")),
+            ("a.rs", more("let x = 1;\n", 700, "// annual budget\n")),
+            ("a.csv", more("1,2\n", 700, "\"The annual budget\",3\n")),
+            ("a.md", more(long, 300, "# The **annual** budget\n")),
+            ("list.md", more("1. next\n", 700, "1. annual budget\n")),
+            ("code.md", format!("```\n{}```\n", code.replace('_', " "))),
+        ] {
+            std::fs::write(d.join(name), text).unwrap();
+        }
+        let says = |i| if i == 37 { "annual budget" } else { "" };
+        crate::preview::tests::pdf_saying(&d.join("a.pdf"), 60, says);
+        let (ink, paper) = (styles::PAGE_MARK, 1.0 - styles::PAGE_MARK.a);
+        let over = |c: f32| c * ink.a + paper;
+        let on_paper = Color::from_rgb(over(ink.r), over(ink.g), over(ink.b));
+        let find = Find::new(&["annual budget".into()]);
+        for name in [
+            "a.txt", "a.rs", "a.csv", "a.md", "list.md", "code.md", "a.pdf",
+        ] {
+            let ask = crate::preview::Ask::new(d.join(name), 1, 0, false).sized(300.0, 1.0);
+            let shown = |ask| crate::preview::Previews::default().show(ask);
+            let colour = match name {
+                "a.pdf" => on_paper,
+                _ => tk::LIGHT.match_bg,
+            };
+            let p = shown(ask.clone().finding(find.clone()));
+            let (at, asked) = marked(&p, colour);
+            let asked = asked.iter().any(|m| matches!(m, Message::PreviewLines(..)));
+            assert!(!asked, "{name}: what it opens at is there");
+            let (top, foot) = at.unwrap_or_else(|| panic!("{name}: no mark"));
+            assert!(top > 40 && foot < 380, "{name}: {top} to {foot}");
+            let (at, _) = marked(&shown(ask), colour);
+            assert_eq!(at, None, "{name}: found by its name");
+        }
+    }
+
+    /// Pages in view that are not drawn are asked for, also where all of them fit the pane.
+    #[test]
+    fn a_pdf_asks_for_the_pages_in_view() {
+        let page = |index| crate::preview::Page {
+            index,
+            image: None,
+            width: 0,
+            height: 0,
+            marks: Default::default(),
+        };
+        let asked = |drawn: usize, high: f32| {
+            let pages = crate::preview::Pages {
+                ends: (1..=5).map(|i| i as f32 * high).collect(),
+                drawn: (0..drawn).map(page).collect(),
+            };
+            let ask = crate::preview::Ask::new("/a.pdf".into(), 1, 0, false);
+            let (_, asked) = marked(&Preview::of(ask, Body::Pages(pages)), Color::BLACK);
+            let pages = asked.iter().filter_map(|m| match m {
+                Message::PreviewLines(first, last) => Some((*first, *last)),
+                _ => None,
+            });
+            pages.collect::<Vec<_>>()
+        };
+        assert_eq!(asked(2, 0.2), [(0, 4)]);
+        assert_eq!(asked(5, 0.2), []);
+        assert_eq!(asked(2, 5.0), []);
     }
 
     /// A long file with every kind of Markdown, and lists with numbers of one to three digits.
@@ -831,9 +1114,15 @@ mod tests {
         let items = long_markdown(25);
         assert!(parts(&items).len() > 25 * 10);
         let settings = prose_sizes(t);
-        let rows = || prose(t, &items, 300.0, 0);
+        let none = Find::default();
+        let prose_all = Prose {
+            t,
+            find: none.clone(),
+            seen: None,
+        };
+        let rows = || prose(t, &items, 300.0, 0, &none);
         let all = || {
-            let all = markdown::view_with(&items, settings, &Prose(t));
+            let all = markdown::view_with(&items, settings, &prose_all);
             container(all).width(300.0).into()
         };
         same(rows(), all());
@@ -853,14 +1142,15 @@ mod tests {
         };
         let (first, further) = (read(90, 0), read(300, 60));
         assert_eq!((parts(&first).len(), parts(&further).len()), (110, 81));
-        let mut el = prose(t, &first, 300.0, 0);
+        let none = Find::default();
+        let mut el = prose(t, &first, 300.0, 0, &none);
         let (mut tree, node) = settled(&mut el);
         // Its end is in view, and what is above is as it was laid out.
         let end = iced::Point::new(0.0, node.size().height - 100.0);
         let view = iced::Rectangle::new(end, Size::new(300.0, 100.0));
         settled_in(&mut tree, &mut el, view);
         let high = |mut tree: Tree| {
-            let mut el = prose(t, &further, 300.0, 0);
+            let mut el = prose(t, &further, 300.0, 0, &none);
             tree.diff(el.as_widget());
             settled_in(&mut tree, &mut el, view).size().height
         };

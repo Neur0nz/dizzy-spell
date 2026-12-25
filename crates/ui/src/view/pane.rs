@@ -5,15 +5,15 @@ use super::*;
 use crate::Action;
 use iced::widget::column;
 
-pub(crate) fn pane(app: &App) -> El<'_> {
+pub(crate) fn pane<'a>(app: &'a App) -> El<'a> {
     let t = app.tokens;
-    let Some(r) = app.selected_item() else {
+    let Some(r) = app.pane_item() else {
         // Nothing to show: the pane keeps its place (see `view`), with a word on what would
         // fill it where a line is selected that has no preview. With no results at all the
         // list says why, and one voice is enough.
         let words = match app.list.is_empty() {
             _ if app.on_offer() => "This line looks for your words inside files",
-            _ if app.list.is_blank() => "",
+            _ if app.list.is_blank() || app.entry_to_come() => "",
             true => "",
             false => "Select a file to see it here",
         };
@@ -198,7 +198,7 @@ pub(crate) fn pane(app: &App) -> El<'_> {
     let fact = |k: &'static str, v: String| -> El<'static> {
         row![
             container(label(k, s.caption, t.ink_muted))
-                .width((FACT_KEY * s.caption / tk::CAPTION).ceil()),
+                .width((FACT_KEY * s.caption / tk::MEASURED_AT).ceil()),
             text(v).size(s.caption).color(t.ink).font(sans())
         ]
         .align_y(Alignment::Start)
@@ -267,18 +267,31 @@ pub(crate) fn pane(app: &App) -> El<'_> {
     // The actions and the preview are one child, with a place for the actions whether they are
     // there or not: they come and go with the soft keyboard, and the preview's scroll position is
     // kept by its place.
-    let over = |p, actions: Option<El<'static>>| {
+    let over = |shown: El<'a>| {
+        // A folder has its actions at once, and what it holds under them once read.
+        let actions: Option<El> = (r.row.is_dir || touch).then(actions).flatten();
         let actions = actions.map(|a| container(a).padding(Padding::ZERO.bottom(gap)).into());
-        column![or_empty(actions), preview_box(t, p, &app.markdown, inner)].height(Length::Fill)
+        column![or_empty(actions), shown].height(Length::Fill)
     };
+    // Still being read (an app never is, and has its actions at once): the box what comes will
+    // stand in, so that it does not go and come back while arrowing through slow files.
+    let waits = app.pane_waits();
+    let boxed = waits && (r.row.is_dir || crate::preview::Kind::of(&r.row.path).boxed());
     let content = match shown {
-        // A folder: its actions at once, and what it holds under them once read.
-        Some(p) if r.row.is_dir || touch => content.push(over(p, actions())).height(Length::Fill),
-        Some(p) => content.push(over(p, None)).height(Length::Fill),
+        Some(p) => content
+            .push(over(preview_box(
+                t,
+                p,
+                &app.markdown,
+                inner,
+                app.preview_at,
+            )))
+            .height(Length::Fill),
+        None if boxed => content
+            .push(over(sunken(t, Space::new()).into()))
+            .height(Length::Fill),
+        None if waits => content,
         None if r.row.is_dir => content.push(actions()),
-        // Still being read: the facts alone, so nothing flashes while arrowing through files.
-        // An app is never read, so it has its actions at once.
-        None if read.is_none() && app.previewable() => content,
         None if short => content.push(actions()),
         // Nothing to preview: its type's icon, large, why if there is something to say, and
         // what can be done with it, rather than a blank.
@@ -311,7 +324,7 @@ pub(crate) fn pane(app: &App) -> El<'_> {
         bottom,
         ..Padding::from([0.0, PANE_PAD])
     });
-    let content: El = if shown.is_some() {
+    let content: El = if shown.is_some() || boxed {
         content.height(Length::Fill).into()
     } else {
         thin_scroll(t, content)
@@ -471,11 +484,10 @@ mod tests {
             let mut app = touch_window(Default::default(), size, 1.0);
             (app.preview, app.page) = (Some(true), app.paged());
             let path = app.selected_item().expect("an entry").row.path.clone();
-            app.shown = Some(std::sync::Arc::new(Preview {
-                ask: crate::preview::Ask::new(path, 1, 0, false),
-                body: sheet_body("a cell"),
-                more: false,
-            }));
+            app.shown = Some(std::sync::Arc::new(Preview::of(
+                crate::preview::Ask::new(path, 1, 0, false),
+                sheet_body("a cell"),
+            )));
             let says = |app: &App, what: &str| {
                 let heard = heard(app, size);
                 heard.nodes.iter().any(|(_, n)| n.label() == Some(what))
@@ -498,6 +510,23 @@ mod tests {
                     assert!(has(what), "{what}: {texts:?}");
                 }
             }
+        }
+    }
+
+    /// While a slow file is read the box its preview will stand in is there, empty; not for one
+    /// that may turn out to have none.
+    #[test]
+    fn the_box_stays_while_a_slow_file_is_read() {
+        let mut app = App::blank(engine::Engine::new(Vec::new()));
+        (app.width, app.height) = (1280.0, 800.0);
+        app.line.text = "q".into();
+        let t = app.tokens;
+        for (name, ground) in [("scan.pdf", t.surface), ("setup.exe", t.surface_raised)] {
+            app.list.put(0, vec![item(name, "/home/ada", "")], 2);
+            assert!(app.pane_waits());
+            let rgba = painted(&mut app, 1280.0, 800.0);
+            let at = (600 * 1280 + 1280 - 200) * 4;
+            assert_eq!(rgba[at..at + 3], ground.into_rgba8()[..3], "{name}");
         }
     }
 
@@ -541,11 +570,10 @@ mod tests {
         app.preview = Some(true);
         let path = app.selected_item().expect("an entry").row.path.clone();
         let shows = |body| {
-            Some(std::sync::Arc::new(Preview {
-                ask: crate::preview::Ask::new(path.clone(), 1, 0, false),
+            Some(std::sync::Arc::new(Preview::of(
+                crate::preview::Ask::new(path.clone(), 1, 0, false),
                 body,
-                more: false,
-            }))
+            )))
         };
         app.shown = shows(sheet_body("a cell"));
         assert!(app.entry_bar());

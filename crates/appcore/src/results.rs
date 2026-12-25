@@ -955,6 +955,11 @@ impl List {
         })
     }
 
+    /// Whether the selection is on a result that is still to be fetched.
+    pub fn selection_to_come(&self) -> bool {
+        self.row_count() > 0 && self.is_result(self.selected) && self.selected_item().is_none()
+    }
+
     /// The exact number of rows of the current run, from the counts.
     pub fn set_total(&mut self, n: usize) {
         self.total = n;

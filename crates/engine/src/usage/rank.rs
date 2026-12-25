@@ -414,6 +414,14 @@ impl Engine {
         }
     }
 
+    /// This program just deleted, or moved to the bin, what was at each of `paths`: they leave
+    /// the index at once, not when the watcher gets to their folder.
+    pub fn gone(&self, paths: &[PathBuf]) {
+        if let Some(h) = &lock(&self.shared.run).watch {
+            h.gone(paths);
+        }
+    }
+
     /// As `record_use`, at a given time (Unix seconds).
     pub fn record_use_at(&self, path: &Path, how: Use, typed: &str, at: i64) {
         let e = Event {

@@ -1,4 +1,4 @@
-//! Windows: the Recycle Bin through `SHFileOperation`, its settings in the registry, and what
+//! Windows: the Recycle Bin through the shell, its settings in the registry, and what
 //! a handle says of a file.
 
 use std::ffi::OsString;
@@ -9,6 +9,7 @@ use std::os::windows::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
 use std::path::{Component, Path, PathBuf};
 
+use windows_sys::Win32::Foundation::E_ACCESSDENIED;
 use windows_sys::Win32::Storage::FileSystem::{
     FileBasicInfo, FileIdInfo, FileStandardInfo, GetDriveTypeW, GetFileInformationByHandleEx,
     GetVolumeNameForVolumeMountPointW, GetVolumePathNameW, FILE_ATTRIBUTE_OFFLINE,
@@ -21,10 +22,16 @@ use windows_sys::Win32::System::Registry::{
     HKEY_LOCAL_MACHINE, KEY_READ, RRF_RT_REG_DWORD,
 };
 use windows_sys::Win32::System::WindowsProgramming::DRIVE_FIXED;
-use windows_sys::Win32::UI::Shell::{SHEmptyRecycleBinW, SHQueryRecycleBinW, SHQUERYRBINFO};
+use windows_sys::Win32::UI::Shell::{
+    SHEmptyRecycleBinW, SHQueryRecycleBinW, COPYENGINE_E_ACCESS_DENIED_SRC,
+    COPYENGINE_E_RECYCLE_BIN_NOT_FOUND, COPYENGINE_E_RECYCLE_FORCE_NUKE,
+    COPYENGINE_E_RECYCLE_PATH_TOO_LONG, COPYENGINE_E_RECYCLE_SIZE_TOO_BIG,
+    COPYENGINE_E_REQUIRES_ELEVATION, COPYENGINE_E_SHARING_VIOLATION_SRC, SHQUERYRBINFO,
+};
 
 use super::{Bin, Room, Synced};
 use crate::win;
+use appcore::actions::Stays;
 use appcore::aside::{Reach, Stamp};
 use oskit::wide;
 
@@ -323,26 +330,41 @@ fn volume(path: &Path) -> Option<Vec<u16>> {
     (ok != 0).then_some(root)
 }
 
-pub fn bin(path: &Path) -> Bin {
+/// The root of the drive `path` is on, which can be a folder of another one.
+pub fn volume_of(path: &Path) -> Option<PathBuf> {
+    volume(path).map(|root| text(&root))
+}
+
+/// How the bin of a drive is set.
+enum Set {
+    /// It takes what is sent to it, and holds this many bytes at most, where Windows says so.
+    Takes(Option<u64>),
+    /// Why it takes nothing.
+    Refuses(&'static str),
+}
+
+/// How the bin is set of the drive with this `root`, NUL-ended.
+fn set(root: &[u16]) -> Set {
     const POLICY: &str = r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer";
     const BINS: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume";
-    let Some(root) = volume(path) else {
-        return Bin::Refuses;
-    };
     // SAFETY: a NUL-ended root.
     let kind = unsafe { GetDriveTypeW(root.as_ptr()) };
+    // A stick and a share have none.
+    if kind != DRIVE_FIXED {
+        return Set::Refuses("its drive has no Recycle Bin");
+    }
+    const OFF: Set = Set::Refuses("the Recycle Bin is turned off for its drive");
     let never = [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE]
         .iter()
         .any(|&k| number(k, POLICY, "NoRecycleFiles").is_some_and(|n| n != 0));
-    // A stick and a share have none.
-    if kind != DRIVE_FIXED || never {
-        return Bin::Refuses;
+    if never {
+        return OFF;
     }
     let mut guid = [0u16; 64];
     // SAFETY: a NUL-ended root with its last `\`, and a buffer as long as the call is told.
     let ok = unsafe { GetVolumeNameForVolumeMountPointW(root.as_ptr(), guid.as_mut_ptr(), 64) };
     if ok == 0 {
-        return Bin::Takes(None);
+        return Set::Takes(None);
     }
     let name = text(&guid).to_string_lossy().into_owned();
     let id = name
@@ -350,10 +372,21 @@ pub fn bin(path: &Path) -> Bin {
         .trim_end_matches('\\');
     let key = format!(r"{BINS}\{id}");
     if number(HKEY_CURRENT_USER, &key, "NukeOnDelete").is_some_and(|n| n != 0) {
-        return Bin::Refuses;
+        return OFF;
     }
     // In MiB. Not there until the bin was first used: Windows picks one then.
-    let most = number(HKEY_CURRENT_USER, &key, "MaxCapacity").map(|m| u64::from(m) << 20);
+    let most = number(HKEY_CURRENT_USER, &key, "MaxCapacity");
+    Set::Takes(most.map(|m| u64::from(m) << 20))
+}
+
+pub fn bin(path: &Path) -> Bin {
+    let Some(root) = volume(path) else {
+        return Bin::Refuses;
+    };
+    let most = match set(&root) {
+        Set::Refuses(_) => return Bin::Refuses,
+        Set::Takes(most) => most,
+    };
     let mut held = SHQUERYRBINFO {
         cbSize: size_of::<SHQUERYRBINFO>() as u32,
         i64Size: 0,
@@ -379,8 +412,61 @@ pub fn empty() -> Result<(), String> {
     }
 }
 
+/// Move `path` to the bin: a large folder in one move (`whole`), anything else through the
+/// shell's `ITransferSource::RecycleItem`, which takes a fifth of the time that `SHFileOperation`
+/// does and fails where that would ask in a window of its own, behind this one, or delete for
+/// good.
+pub fn throw(path: &Path) -> Result<(), Stays> {
+    // The shell's names would be of another entry.
+    if misread(path) {
+        return Err(Stays::Trouble(
+            "Windows takes a name that ends in a dot or a space for another one".into(),
+        ));
+    }
+    if let Some(Set::Refuses(why)) = volume(path).map(|root| set(&root)) {
+        return Err(Stays::NoBin(why.into()));
+    }
+    if super::whole::move_folder(path) {
+        return Ok(());
+    }
+    // On a thread of its own, for COM: another's may be set up in a way the shell does not take.
+    let p = path.to_path_buf();
+    let said = oskit::spawn("bin", move || trash::delete(p)).join();
+    let Ok(said) = said else {
+        return Err(Stays::Trouble("Windows could not move it".into()));
+    };
+    let e = match said {
+        Ok(()) => return Ok(()),
+        Err(e) => e,
+    };
+    let trash::Error::Os { code, .. } = e else {
+        return Err(Stays::Trouble(e.to_string()));
+    };
+    let no_bin = |why: &str| Err(Stays::NoBin(why.into()));
+    match code {
+        COPYENGINE_E_RECYCLE_FORCE_NUKE | COPYENGINE_E_RECYCLE_BIN_NOT_FOUND => {
+            no_bin("its drive has no Recycle Bin")
+        }
+        COPYENGINE_E_RECYCLE_SIZE_TOO_BIG => no_bin("it is too large for the Recycle Bin"),
+        COPYENGINE_E_RECYCLE_PATH_TOO_LONG => no_bin("its path is too long for the Recycle Bin"),
+        COPYENGINE_E_SHARING_VIOLATION_SRC => Err(Stays::Trouble("a program has it open".into())),
+        // This one asks for administrator rights, as Explorer does.
+        COPYENGINE_E_REQUIRES_ELEVATION | COPYENGINE_E_ACCESS_DENIED_SRC | E_ACCESSDENIED => {
+            crate::system_windows::trash(path).map_err(Stays::Trouble)
+        }
+        _ => Err(Stays::Trouble(e.to_string())),
+    }
+}
+
 pub fn move_all(paths: &[PathBuf]) -> Result<(), String> {
-    crate::system_windows::trash_all(paths)
+    let mut said = Ok(());
+    for p in paths {
+        // One that stays does not keep the others.
+        if let Err(Stays::NoBin(why) | Stays::Trouble(why)) = throw(p) {
+            said = said.and(Err(why));
+        }
+    }
+    said
 }
 
 pub fn delete_one(path: &Path, kind: FileType) -> io::Result<()> {
@@ -427,5 +513,80 @@ mod tests {
         for p in [r"C:\w\.git", r"C:\w\a b.txt", r"\\?\C:\w\a"] {
             assert!(!misread(Path::new(p)), "{p}");
         }
+    }
+
+    /// Into the real bin and back out of it, which Wine does not have: a file, a small folder
+    /// and a large one, each of which Windows then lists and restores. What the bin holds of
+    /// others stays.
+    ///
+    /// `cargo test -p dizzy-ui --lib -- --ignored --nocapture the_real_bin`
+    #[test]
+    #[ignore = "puts things in this user's Recycle Bin"]
+    fn the_real_bin_lists_and_restores_what_is_thrown() {
+        let d = testkit::TempDir::new();
+        let d = super::super::real(&d).unwrap();
+        for (name, files) in [
+            ("one.txt", 0),
+            ("two.txt", 0),
+            ("few", 20),
+            ("many.d", 3000),
+        ] {
+            let path = d.join(name);
+            if files == 0 {
+                std::fs::write(&path, b"12345").unwrap();
+            }
+            for i in 0..files {
+                let dir = path.join(format!("in{}", i % 10));
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(dir.join(format!("{i}")), b"12345").unwrap();
+            }
+            let began = std::time::Instant::now();
+            throw(&path).unwrap();
+            println!("{name}: {:.1?}", began.elapsed());
+            assert!(!path.exists());
+            let ours = || {
+                let mut all = trash::os_limited::list().unwrap();
+                all.retain(|i| i.original_parent == d && i.name == name);
+                all
+            };
+            let there = ours();
+            assert_eq!(there.len(), 1, "{name}");
+            trash::os_limited::restore_all(there).unwrap();
+            assert!(ours().is_empty(), "{name}");
+            let mut back = vec![path.clone()];
+            let mut found = 0;
+            while let Some(at) = back.pop().filter(|at| at.is_dir()) {
+                for e in std::fs::read_dir(at).unwrap() {
+                    let e = e.unwrap();
+                    match e.file_type().unwrap().is_dir() {
+                        true => back.push(e.path()),
+                        false => found += 1,
+                    }
+                }
+            }
+            assert!(path.exists() && found == files, "{name}: {found}");
+            throw(&path).unwrap();
+            trash::os_limited::purge_all(ours()).unwrap();
+        }
+    }
+
+    /// A folder with an open file in it stays, whole, and so does the bin.
+    #[test]
+    #[ignore = "asks this user's Recycle Bin"]
+    fn the_real_bin_leaves_a_large_folder_with_an_open_file() {
+        let d = testkit::TempDir::new();
+        let path = super::super::real(&d).unwrap().join("many");
+        std::fs::create_dir(&path).unwrap();
+        for i in 0..600 {
+            std::fs::write(path.join(format!("{i}")), b"1").unwrap();
+        }
+        let _open = std::fs::File::open(path.join("7")).unwrap();
+        let Err(Stays::Trouble(why)) = throw(&path) else {
+            panic!("it is still open");
+        };
+        assert!(why.contains("a program has it open"), "{why}");
+        assert_eq!(std::fs::read_dir(&path).map(|d| d.count()).ok(), Some(600));
+        let all = trash::os_limited::list().unwrap();
+        assert!(all.iter().all(|i| i.original_path() != path));
     }
 }

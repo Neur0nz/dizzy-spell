@@ -59,7 +59,7 @@ pub(crate) fn text() -> f32 {
 /// The size of the marks beside the bar's words (the status dot, a menu's arrow): `MARK`,
 /// growing with the text.
 pub(crate) fn mark() -> f32 {
-    (MARK * text() / tk::CAPTION).round().max(MARK)
+    (MARK * text() / tk::MEASURED_AT).round().max(MARK)
 }
 
 /// `content` padded as a quiet button pads its label, and as tall: a lead that is not a
@@ -136,43 +136,15 @@ pub(crate) fn roots_label(app: &App) -> String {
 /// to say than fits.
 pub(crate) fn state(app: &App) -> (Dot, Color, String, Option<String>) {
     let t = app.tokens;
-    let group = crate::group;
-    match &app.status {
-        Status::Idle => (Dot::Offline, t.offline, "Not read yet".into(), None),
-        Status::Indexing { .. } | Status::CatchingUp { .. } if app.reading.is_some() => {
-            let words = app.reading.map(crate::status::reading_words);
-            (Dot::Busy, t.busy, words.unwrap_or_default(), None)
-        }
-        Status::Indexing { entries } => (
-            Dot::Busy,
-            t.busy,
-            format!("Reading, {} so far", group(*entries)),
-            None,
-        ),
-        Status::CatchingUp { entries } => (
-            Dot::Busy,
-            t.busy,
-            format!("Catching up, {} so far", group(*entries)),
-            None,
-        ),
-        Status::Ready { unsaved: None, .. } => (Dot::Live, t.live, "Live".into(), None),
-        // Searching works; only saving does not. A quiet word, not an error.
-        Status::Ready {
-            unsaved: Some(why), ..
-        } => (
-            Dot::Live,
-            t.live,
-            "Live, changes not saved".into(),
-            Some(why.clone()),
-        ),
-        Status::ReadOnly(m) => (
-            Dot::Offline,
-            t.offline,
-            "As last saved".into(),
-            Some(m.clone()),
-        ),
-        Status::Failed(m) => (Dot::Offline, t.danger, "Stopped".into(), Some(m.clone())),
-    }
+    let (dot, ink, why) = match &app.status {
+        Status::Idle => (Dot::Offline, t.offline, None),
+        Status::Indexing(_) | Status::CatchingUp(_) => (Dot::Busy, t.busy, None),
+        Status::Ready { unsaved, .. } => (Dot::Live, t.live, unsaved.clone()),
+        Status::ReadOnly(m) => (Dot::Offline, t.offline, Some(m.clone())),
+        Status::Failed(m) => (Dot::Offline, t.danger, Some(m.clone())),
+    };
+    let words = crate::status::state_words(&app.status, app.reading);
+    (dot, ink, words, why)
 }
 
 /// The status's words: the state, after what is indexed in a wide window.

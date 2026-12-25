@@ -96,11 +96,11 @@ fn saved_index_survives_a_restart() {
     let history = app.shared.history.lock().unwrap().clone();
     assert_eq!(
         history.first(),
-        Some(&Status::CatchingUp { entries: 0 }),
+        Some(&Status::CatchingUp(Progress::Starting)),
         "{history:?}"
     );
     assert!(
-        !history.iter().any(|s| matches!(s, Status::Indexing { .. })),
+        !history.iter().any(|s| matches!(s, Status::Indexing(_))),
         "{history:?}"
     );
     assert!(
@@ -280,7 +280,7 @@ fn shutdown_during_catch_up_returns_and_starts_nothing_after() {
     wait_until(&app, "catch-up starts", || {
         let history = app.shared.history.lock().unwrap();
         let mut seen = history.iter();
-        seen.any(|s| matches!(s, Status::CatchingUp { .. }))
+        seen.any(|s| matches!(s, Status::CatchingUp(_)))
     });
     let a = app.clone();
     assert!(
@@ -308,6 +308,7 @@ fn shutdown_during_catch_up_returns_and_starts_nothing_after() {
 #[test]
 fn shutdown_ends_a_walk_under_way() {
     let app = Engine::new(vec![PathBuf::from("/r")]);
+    let _job = app.job();
     let mut opt = ingest::WatchOptions::default();
     let walking = Walking::of(&mut opt);
     let (began, wait) = std::sync::mpsc::channel();
@@ -316,7 +317,7 @@ fn shutdown_ends_a_walk_under_way() {
         wait.recv().unwrap();
         stopping.shutdown();
     });
-    let status = |entries| Status::Indexing { entries };
+    let status = Status::Indexing;
     let found = app.run_walk(&walking, None, status, move || {
         began.send(()).unwrap();
         let cancel = opt.walk.cancel.unwrap();
@@ -665,4 +666,50 @@ fn a_search_is_current_until_the_index_changes() {
     let h = engine.search("new", Sort::default()).unwrap();
     assert_eq!(h.count(), 1);
     assert!(engine.is_current(&h));
+}
+
+/// What a client is told of a walk: no number before anything is listed, then what is listed,
+/// and once every folder is, that the rest is under way. A count that no longer grows, or one
+/// of nothing, is never told.
+#[test]
+fn a_walk_tells_only_numbers_that_say_something() {
+    let app = Engine::new(vec![PathBuf::from("/r")]);
+    let _job = app.job();
+    let told = |walk: fn(&AtomicU64, &AtomicBool, &dyn Fn(Progress))| {
+        let before = app.shared.history.lock().unwrap().len();
+        let mut opt = ingest::WatchOptions::default();
+        let mut walking = Walking::of(&mut opt);
+        walking.expected = Some(9);
+        let (listed, all) = (walking.progress.clone(), walking.all_listed.clone());
+        let e = app.clone();
+        app.run_walk(&walking, None, Status::CatchingUp, move || {
+            let until = |p: Progress| {
+                let told =
+                    || e.shared.history.lock().unwrap().last() == Some(&Status::CatchingUp(p));
+                wait_until(&e, "the status", told);
+            };
+            walk(&listed, &all, &until);
+        });
+        let all = app.shared.history.lock().unwrap()[before..].to_vec();
+        all.iter()
+            .map(|s| s.progress().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let listing = |n| Progress::listing(n, Some(9));
+    let whole = told(|listed, all, until| {
+        for n in [3, 7] {
+            listed.store(n, Ordering::Relaxed);
+            until(Progress::listing(n, Some(9)));
+        }
+        all.store(true, Ordering::Relaxed);
+        until(Progress::Finishing);
+    });
+    let (starting, over) = (Progress::Starting, Progress::Finishing);
+    assert_eq!(whole, [starting, listing(3), listing(7), over]);
+    // Over between two looks.
+    let quick = told(|listed, _, _| listed.store(5, Ordering::Relaxed));
+    assert_eq!(quick, [starting, over]);
+    // The system's record of changes named nothing to list.
+    assert_eq!(told(|_, _, _| ()), [starting]);
+    assert_eq!(listing(0), Progress::Starting);
 }

@@ -383,7 +383,7 @@ impl Window {
     }
 
     /// The selected line, for a menu or something done to it.
-    fn selected(&self) -> Option<Arc<About>> {
+    pub(crate) fn selected(&self) -> Option<Arc<About>> {
         let (_, line) = self.list.selected()?;
         Some(Arc::new(About {
             line: line.clone(),
@@ -704,7 +704,7 @@ impl App {
         Some(msg.map_or_else(Task::none, |m| self.update(say(m))))
     }
 
-    /// The Actions menu opens: it is about the program selected now.
+    /// A menu opens: a program's is about the one selected now.
     pub(crate) fn programs_menu(&mut self) {
         if let Some(w) = &mut self.procs {
             w.about = w.selected();
@@ -715,7 +715,7 @@ impl App {
 
     /// Open it by what may be pressed again at once: Enter, or a click on a line.
     fn open_programs_menu(&mut self) -> Task<Message> {
-        let open = self.open_menu(MenuKind::Actions);
+        let open = self.open_menu(MenuKind::Item);
         if let Some(w) = &mut self.procs {
             w.opened = Some(Instant::now());
         }
@@ -727,15 +727,18 @@ impl App {
         self.programs_entries().1
     }
 
-    /// The entries of the Actions menu for the program it is about; and whether they are all, a
+    /// The entries of the menu of the program it is about; and whether they are all, a
     /// question.
     pub(crate) fn programs_entries(&self) -> (Vec<Entry>, bool) {
         let w = self.procs.as_ref().filter(|_| !self.settings_open);
         w.map_or_else(Default::default, |w| (w.entries(), w.sure.is_some()))
     }
 
-    /// What the Actions menu is about, by name.
+    /// What the open menu is about, by name.
     pub(crate) fn menu_is_of(&self) -> Option<String> {
+        if let Some(doomed) = &self.deleting {
+            return Some(doomed.row.name.clone());
+        }
         match &self.procs {
             Some(w) => (w.about.as_ref()).map(|a| data::shown(&a.line.name).into_owned()),
             None => self.selected_item().map(|i| i.name.to_string()),
@@ -868,7 +871,7 @@ impl App {
             Msg::Ask(deed, about) if asks_first(deed, &about) => {
                 let open = match self.menu.is_some() {
                     true => Task::none(),
-                    false => self.open_menu(MenuKind::Actions),
+                    false => self.open_menu(MenuKind::Item),
                 };
                 if let (Some(w), Some(m)) = (&mut self.procs, &mut self.menu) {
                     w.about = Some(about);

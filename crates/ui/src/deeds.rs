@@ -31,19 +31,36 @@ pub(crate) fn choose(id: i32, path: PathBuf) -> Acted {
 
 /// The question before a file is deleted for good, in the menu that asked it: the no as well
 /// as the yes, so a finger that came for the first entry finds a choice either way, and Enter
-/// (on the no) keeps the file.
-pub(crate) fn delete_entries(row: &Row) -> Vec<Entry> {
+/// (on the no) keeps the file. Over the yes stands what goes, and why no bin takes it.
+pub(crate) fn delete_entries(of: &Doomed) -> Vec<Entry> {
+    let Doomed { row, why } = of;
+    let what = match row.is_dir {
+        true => format!("{} and all in it", row.name),
+        false => row.name.clone(),
+    };
+    let about = match why {
+        Some(why) => format!("{}. Delete {what} for good?", capital(why)),
+        None => format!("Delete {what} for good? There is no way to get it back."),
+    };
     vec![
         Entry::new(
             Group::DeleteForGood,
             "Delete for good",
             Message::Delete(Box::new(row.clone())),
         )
+        .about(about)
         .with(Glyph::Trash),
         Entry::new(Group::DeleteForGood, "Cancel", Message::CloseMenu)
             .keys("Esc")
             .with(Glyph::Cancel),
     ]
+}
+
+/// `s` with its first letter a capital.
+fn capital(s: &str) -> String {
+    let mut rest = s.chars();
+    let first = rest.next().map(char::to_uppercase);
+    first.into_iter().flatten().chain(rest).collect()
 }
 
 /// Start the app a launcher is for: a `.desktop` file, which a file opener shows as text, or a
@@ -132,14 +149,6 @@ pub(crate) fn act(action: Action, row: &Row) -> Acted {
         Action::MoreOptions => match system::more_options(&path) {
             Ok(()) => Acted::Notice(None),
             Err(e) => Acted::Notice(Some(e)),
-        },
-        Action::Trash => match system::trash(&path) {
-            Ok(()) => Acted::Flash(format!("Moved {} to the {}", row.name, system::TRASH)),
-            Err(e) => Acted::Notice(Some(e)),
-        },
-        Action::Delete => match system::delete(&path) {
-            Ok(()) => Acted::Flash(format!("Deleted {}", row.name)),
-            Err(e) => Acted::Notice(Some(format!("Could not delete {}: {e}", row.name))),
         },
     }
 }

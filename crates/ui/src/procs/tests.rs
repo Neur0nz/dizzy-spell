@@ -285,7 +285,7 @@ fn several_that_run_on_their_own_are_closed_after_a_yes() {
     let _ = press(&mut app, Press::Esc);
     assert!(app.menu.is_none());
     // The question is not there the next time the menu opens.
-    let _ = press(&mut app, Press::CtrlK);
+    let _ = press(&mut app, Press::Menu);
     assert_eq!(entries(&app)[0], "Close");
 }
 
@@ -331,7 +331,7 @@ fn a_program_that_is_closing_is_not_asked_again() {
 fn a_menu_opened_over_no_program_stays_about_none() {
     let mut app = app();
     let _ = app.update(Message::QueryChanged("ps:".into()));
-    let _ = press(&mut app, Press::CtrlK);
+    let _ = app.update(Message::OpenMenu(crate::MenuKind::Item));
     let before = entries(&app);
     read(&mut app, running());
     assert_eq!(entries(&app), before);

@@ -235,10 +235,28 @@ impl Cache {
 
         let image = memory.host()?;
 
-        const MAX_SYNC_SIZE: usize = 2 * 1024 * 1024;
+        const MAX_SHARED_SIZE: usize = 2 * 1024 * 1024;
 
-        // TODO: Concurrent Wasm support
-        if image.len() < MAX_SYNC_SIZE || cfg!(target_arch = "wasm32") {
+        // A large one gets a texture of its own, as those the worker loads do. Upstream had the
+        // worker upload it too, and drew nothing in its place until then: a flash at every photo
+        // and page shown (dizzy-spell patch).
+        if image.len() >= MAX_SHARED_SIZE {
+            let (entry, bind_group) = Atlas::upload_alone(
+                device,
+                encoder,
+                self.atlas.backend,
+                self.atlas.texture_layout.clone(),
+                image.width(),
+                image.height(),
+                &image,
+            )?;
+
+            *memory = Memory::Device {
+                entry,
+                bind_group: Some(bind_group),
+                allocation: None,
+            };
+        } else {
             let entry = self.atlas.upload(
                 device,
                 encoder,
@@ -253,20 +271,17 @@ impl Cache {
                 bind_group: None,
                 allocation: None,
             };
-
-            if let Memory::Device { entry, .. } = memory {
-                return Some((entry, self.atlas.bind_group()));
-            }
         }
 
-        if !self.raster.pending.contains_key(&handle.id()) {
-            let _ = self.raster.pending.insert(handle.id(), Vec::new());
-
-            #[cfg(not(target_arch = "wasm32"))]
-            self.worker.upload(handle, image);
+        match memory {
+            Memory::Device {
+                entry, bind_group, ..
+            } => Some((
+                entry,
+                bind_group.as_ref().unwrap_or_else(|| self.atlas.bind_group()),
+            )),
+            Memory::Host(_) | Memory::Error(_) => None,
         }
-
-        None
     }
 
     #[cfg(feature = "svg")]
@@ -453,11 +468,9 @@ fn load_image<'a>(
 #[cfg(all(feature = "image", not(target_arch = "wasm32")))]
 mod worker {
     use crate::core::Bytes;
-    use crate::core::Size;
     use crate::core::image;
     use crate::graphics::Shell;
     use crate::image::atlas::{self, Atlas};
-    use crate::image::raster;
 
     use std::sync::Arc;
     use std::sync::mpsc;
@@ -507,15 +520,6 @@ mod worker {
             let _ = self.jobs.send(Job::Load(handle.clone()));
         }
 
-        pub fn upload(&self, handle: &image::Handle, image: raster::Image) {
-            let _ = self.jobs.send(Job::Upload {
-                handle: handle.clone(),
-                width: image.width(),
-                height: image.height(),
-                rgba: image.into_raw(),
-            });
-        }
-
         pub fn drop(&self, bind_group: Arc<wgpu::BindGroup>) {
             let _ = self.jobs.send(Job::Drop(bind_group));
         }
@@ -545,12 +549,6 @@ mod worker {
     #[derive(Debug)]
     enum Job {
         Load(image::Handle),
-        Upload {
-            handle: image::Handle,
-            rgba: Bytes,
-            width: u32,
-            height: u32,
-        },
         Drop(Arc<wgpu::BindGroup>),
         Quit,
     }
@@ -586,7 +584,6 @@ mod worker {
                                 image.width(),
                                 image.height(),
                                 image.into_raw(),
-                                Shell::invalidate_layout,
                             ),
                             Err(error) => {
                                 let _ = self
@@ -594,20 +591,6 @@ mod worker {
                                     .send(Work::Error { handle, error });
                             }
                         }
-                    }
-                    Job::Upload {
-                        handle,
-                        rgba,
-                        width,
-                        height,
-                    } => {
-                        self.upload(
-                            handle,
-                            width,
-                            height,
-                            rgba,
-                            Shell::request_redraw,
-                        );
                     }
                     Job::Drop(bind_group) => {
                         drop(bind_group);
@@ -623,7 +606,6 @@ mod worker {
             width: u32,
             height: u32,
             rgba: Bytes,
-            callback: fn(&Shell),
         ) {
             let mut encoder = self.device.create_command_encoder(
                 &wgpu::CommandEncoderDescriptor {
@@ -631,22 +613,11 @@ mod worker {
                 },
             );
 
-            let mut atlas = Atlas::with_size(
-                &self.device,
-                self.backend,
-                self.texture_layout.clone(),
-                Size::new(width, height),
-            );
-
-            // A belt keeps what it was given for the next upload. These are large and rare,
-            // so each gets its own; upstream kept as much as the largest picture ever shown
-            // (dizzy-spell patch).
-            let mut belt = wgpu::util::StagingBelt::new(1024 * 1024);
-
-            let Some(entry) = atlas.upload(
+            let Some((entry, bind_group)) = Atlas::upload_alone(
                 &self.device,
                 &mut encoder,
-                &mut belt,
+                self.backend,
+                self.texture_layout.clone(),
                 width,
                 height,
                 &rgba,
@@ -657,11 +628,7 @@ mod worker {
             let output = self.output.clone();
             let shell = self.shell.clone();
 
-            belt.finish();
             let submission = self.queue.submit([encoder.finish()]);
-            drop(belt);
-
-            let bind_group = atlas.bind_group().clone();
 
             self.queue.on_submitted_work_done(move || {
                 let _ = output.send(Work::Upload {
@@ -670,7 +637,7 @@ mod worker {
                     bind_group,
                 });
 
-                callback(&shell);
+                shell.invalidate_layout();
             });
 
             let _ = self.device.poll(wgpu::PollType::Wait {

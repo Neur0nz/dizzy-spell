@@ -74,7 +74,7 @@ pub(crate) fn with_menu<'a>(app: &'a App, window: El<'a>, top: f32) -> El<'a> {
                 },
             )
         }
-        (MenuKind::Actions, None) => (
+        (MenuKind::Item | MenuKind::Actions, None) => (
             Alignment::End,
             Alignment::End,
             Padding {
@@ -215,7 +215,8 @@ fn menu_box<'a>(
         );
     } else if menu.kind != MenuKind::Order && !pointed {
         let (lead, hint) = match menu.kind {
-            MenuKind::Actions => (
+            MenuKind::Actions => (String::new(), "Search actions"),
+            MenuKind::Item => (
                 app.menu_is_of()
                     .map(|name| fit_text(&name, lead_room, tk::CAPTION))
                     .unwrap_or_default(),
@@ -535,7 +536,7 @@ pub(crate) fn sheet_title(app: &App, menu: &Menu) -> String {
     if of_table(menu.kind) {
         return menu_heading(menu).unwrap_or(app.columns_title()).into();
     }
-    let item = app.selected_item().filter(|_| !app.window_actions_only());
+    let item = app.selected_item().filter(|_| menu.kind == MenuKind::Item);
     let room = menu_width(app, menu) - 2.0 * (MENU_FRAME + tk::SPACE_MD);
     item.map(|i| fit_text(&data::shown(&i.name), room, tk::sizes().body))
         .unwrap_or_default()
@@ -563,8 +564,8 @@ fn menu_width(app: &App, menu: &Menu) -> f32 {
         _ if menu.anchor.is_some() => POINT_W,
         MenuKind::Title(_) | MenuKind::Order => 220.0,
         MenuKind::Status => STATUS_W,
-        MenuKind::Filter | MenuKind::Save => 340.0,
-        MenuKind::Actions | MenuKind::Columns => tk::MENU_W,
+        MenuKind::Filter | MenuKind::Save => 400.0,
+        MenuKind::Item | MenuKind::Actions | MenuKind::Columns => tk::MENU_W,
     }
 }
 
@@ -608,7 +609,10 @@ fn entry_height(e: &crate::Entry, width: f32) -> f32 {
 /// the actions, as Android's overflow actions do, and the order. A long press's menu stays at the
 /// finger, and a tablet's others at their button, columns under their header.
 pub(crate) fn sheet(app: &App, menu: &Menu) -> bool {
-    let kind = matches!(menu.kind, MenuKind::Actions | MenuKind::Order) || of_table(menu.kind);
+    let kind = matches!(
+        menu.kind,
+        MenuKind::Item | MenuKind::Actions | MenuKind::Order
+    ) || of_table(menu.kind);
     crate::system::touch() && menu.anchor.is_none() && (kind || app.phone())
 }
 
@@ -625,9 +629,9 @@ const GRIP_H: f32 = 4.0;
 pub(crate) const SHEET_GRIP: f32 = 20.0;
 const SHEET_TITLE: f32 = 40.0;
 const SHEET_HEAD: f32 = SHEET_GRIP + SHEET_TITLE + 1.0 + tk::SPACE_XS;
-/// A group heading's height: 28, more by as much as its text is larger than a mouse's.
+/// A group heading's height: 28, more by as much as its text is higher than one of 12 px.
 pub(crate) fn menu_group() -> f32 {
-    28.0 + (tk::line(tk::sizes().caption) - tk::line(tk::CAPTION)).max(0.0)
+    28.0 + (tk::line(tk::sizes().caption) - tk::line(tk::MEASURED_AT)).max(0.0)
 }
 /// The picture before an entry on a touch screen, and its tick on the one in use.
 const TOUCH_MARK: f32 = 20.0;
@@ -707,7 +711,7 @@ fn list_room(app: &App, menu: &Menu, title: &str) -> f32 {
     }
     let around = match menu.kind {
         // Over the footer, with a margin above.
-        MenuKind::Actions | MenuKind::Order | MenuKind::Status => {
+        MenuKind::Item | MenuKind::Actions | MenuKind::Order | MenuKind::Status => {
             crate::bar::height(app) + tk::SPACE_MD + tk::SPACE_MD
         }
         // Under the query line, with a margin below.
@@ -757,6 +761,7 @@ mod tests {
     use super::*;
     use crate::view::testing::*;
     use appcore::columns::Table;
+    use engine::Progress;
     use iced::advanced::layout::Node;
     use std::path::PathBuf;
 
@@ -781,7 +786,7 @@ mod tests {
                 ..Default::default()
             });
             app.status = if reading {
-                Status::Indexing { entries: 1_234_567 }
+                Status::Indexing(Progress::listing(1_234_567, None))
             } else {
                 Status::Ready {
                     unsaved: None,
@@ -1228,10 +1233,7 @@ mod tests {
             app.engine = engine::Engine::new(vec![PathBuf::from("/storage/emulated/0")]);
             let _ = app.update(Message::OpenMenu(MenuKind::Status));
             app.live_details = true;
-            app.status_panel = Some(crate::status::Panel {
-                counts: Some(vec![(PathBuf::from("/storage/emulated/0"), 1_234_567)]),
-                ..Default::default()
-            });
+            count(&mut app, &[1_234_567]);
             let texts = placed(&app, size);
             let (_, at) = texts.iter().find(|(s, _)| s == "1,234,567").expect("it");
             assert!(at.x >= 0.0 && at.x + at.width <= width - 10.0, "{at:?}");
@@ -1452,7 +1454,7 @@ mod tests {
     fn the_speed_chip_and_menu_lay_out() {
         let mut app = App::blank(engine::Engine::new(Vec::new()));
         app.width = 700.0;
-        app.status = Status::Indexing { entries: 1_234_567 };
+        app.status = Status::Indexing(Progress::listing(1_234_567, None));
         let plain = lay(footer(&app), 700.0);
         app.engine.set_speed(engine::Speed::Background);
         let chosen = lay(footer(&app), 700.0);
@@ -1477,11 +1479,11 @@ mod tests {
         let mut app = App::blank(engine::Engine::new(vec![PathBuf::from("/home/ada")]));
         app.width = width;
         app.height = height;
-        app.status = Status::Indexing { entries: 1_234_567 };
-        let t0 = std::time::Instant::now();
+        let progress = engine::Progress::listing(1_234_567, None);
+        app.status = Status::Indexing(progress);
+        let before = std::time::Instant::now() - std::time::Duration::from_secs(5);
         let mut clock = crate::pace::Clock::default();
-        clock.see(t0, 0);
-        clock.see(t0 + std::time::Duration::from_secs(10), 452_000);
+        clock.see(before, engine::Progress::listing(782_567, None));
         app.walk_clock = Some(clock);
         if std::env::var("SHOT_DARK").is_ok() {
             app.tokens = crate::tokens::DARK;
@@ -1555,12 +1557,8 @@ mod tests {
             p.overview.storage.packed = true;
             p.overview.storage.names_compressed = true;
             p.overview.memory = Some(412 << 20);
-            p.counts = Some(vec![
-                (PathBuf::from("/home/ada"), 1_204_551),
-                (PathBuf::from("/mnt/media"), 2_412_880),
-                (PathBuf::from("/mnt/backup"), 9_301_774),
-            ]);
         }
+        count(&mut app, &[1_204_551, 2_412_880, 9_301_774]);
         app.usage = Some(crate::usage::Usage {
             ram: Some(640 << 20),
             disk: Some(1100 << 20),

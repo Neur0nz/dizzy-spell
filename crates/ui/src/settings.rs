@@ -171,7 +171,7 @@ const PAGE_GUTTER: f32 = 2.0 * tk::SPACE_XXL;
 /// The section list's width, at the left of a wide window.
 const NAV_W: f32 = 184.0;
 /// The hotkey field's least width, and the width of a field that adds a name or folder.
-const HOTKEY_FIELD_W: f32 = 180.0;
+const HOTKEY_FIELD_W: f32 = 200.0;
 const ADD_FIELD_W: f32 = 320.0;
 /// A switch's height, and on a touch screen, where it is tapped.
 const SWITCH_H: f32 = 16.0;
@@ -546,13 +546,14 @@ pub fn view(app: &App) -> El<'_> {
         }
     });
     let page = crate::quiet::quiet(page, |m| !matches!(m, Message::Noop));
-    let page = crate::touch::pan(page);
-    // The section list, in a window wide enough to spare it the room.
-    let middle: El = if app.narrow() {
-        page
-    } else {
-        row![nav(app), page].into()
+    let page = crate::touch::pan(crate::steady::steady(app.width, page));
+    // The section list, in a window wide enough to spare it the room. The page has the same place
+    // beside it or alone, so that it stays scrolled as the window is resized past that width.
+    let list: El = match app.narrow() {
+        true => Space::new().into(),
+        false => nav(app),
     };
+    let middle = row![list, page];
 
     // The scope of Tab's steps (`step`).
     container(
@@ -610,7 +611,7 @@ fn nav(app: &App) -> El<'_> {
 
 fn header(app: &App) -> El<'_> {
     let t = app.tokens;
-    let title = label("Settings", tk::QUERY, t.ink).font(SANS_SEMIBOLD);
+    let title = label("Settings", tk::sizes().query, t.ink).font(SANS_SEMIBOLD);
     let bar: El = if crate::system::touch() {
         // A phone's app bar: the way back is an arrow at the top left, as in every Android
         // app, tall enough for a finger; Back does the same.
@@ -674,24 +675,16 @@ fn footer(app: &App) -> El<'_> {
             .spacing(tk::SPACE_SM)
             .align_y(Alignment::Center),
         ));
-    } else if let Some(a) = &s.applying {
-        let seen = match app.status {
-            Status::Indexing { entries } | Status::CatchingUp { entries } => entries,
-            _ => 0,
-        };
-        let words = if a.before > 0 {
-            format!("Re-indexing, {} of about {}", group(seen), group(a.before))
-        } else {
-            format!("Re-indexing, {} so far", group(seen))
-        };
+    } else if s.applying.is_some() {
+        let words = status::applying_words(&app.status);
         let mut r = row![
             icon(icons::dot(Dot::Busy, t.busy), MARK),
             label(words, caption(), t.ink_muted)
         ]
         .spacing(tk::SPACE_SM)
         .align_y(Alignment::Center);
-        if a.before > 0 {
-            r = r.push(progress(t, seen as f32 / a.before as f32));
+        if let Some(share) = app.status.progress().and_then(crate::pace::share) {
+            r = r.push(progress(t, share));
         }
         lead.push(inset(r));
         note = Some(bar::cut_note(
@@ -737,14 +730,10 @@ fn footer(app: &App) -> El<'_> {
         lead.push(bar::status(app));
         let held = match (&s.done, &app.status) {
             (Some(w), _) => Some(w.clone()),
-            (None, Status::Ready { entries, .. }) => Some(match &s.index_memory {
-                Some(m) => format!(
-                    "{} entries indexed, {} in memory",
-                    group(*entries),
-                    data::size(m.total())
-                ),
-                None => format!("{} entries indexed", group(*entries)),
-            }),
+            (None, Status::Ready { entries, .. }) => {
+                let memory = s.index_memory.as_ref().map(|m| m.total());
+                Some(status::held_words(*entries, memory))
+            }
             _ => None,
         };
         note = held.map(|w| bar::cut_note(t, w, t.ink_muted));
@@ -961,8 +950,8 @@ fn memory_rows(app: &App) -> El<'_> {
         stacked,
         "Index on disk",
         match s.index_disk {
-            None => "\u{2026}".to_string(),
-            Some(None) => "Not saved".to_string(),
+            None => "Looking".to_string(),
+            Some(None | Some(0)) => "Not saved".to_string(),
             Some(Some(b)) => data::size(b),
         },
     ));
@@ -1383,11 +1372,8 @@ fn troubleshooting(app: &App) -> El<'_> {
         _ if running && app.reading.is_some() => app
             .reading
             .map(|r| format!("{}.", crate::status::reading_words(r))),
-        Status::CatchingUp { entries } if running && *entries > 0 => {
-            Some(format!("Rebuilding: {} entries read.", group(*entries)))
-        }
-        _ if running => Some("Rebuilding.".to_string()),
-        Status::Idle | Status::Indexing { .. } | Status::CatchingUp { .. } => {
+        _ if running => Some(status::rebuilding_words(&app.status)),
+        Status::Idle | Status::Indexing(_) | Status::CatchingUp(_) => {
             Some("The index is being brought up to date now.".to_string())
         }
         _ => None,
@@ -1399,7 +1385,7 @@ fn troubleshooting(app: &App) -> El<'_> {
             match said {
                 Some(Rebuild::Done(0)) => words.push(note_text("Rebuilt.", t.ink_muted)),
                 Some(Rebuild::Done(n)) => words.push(note_text_owned(
-                    format!("Rebuilt, with {} entries.", group(*n)),
+                    format!("Rebuilt, with {}.", status::entries_words(*n)),
                     t.ink_muted,
                 )),
                 Some(Rebuild::Failed(why)) => words.push(note_text_owned(
@@ -2634,7 +2620,8 @@ mod tests {
 
     /// Folders kept ready in every state that adds to their row.
     fn stressed_inside(long: &str) -> crate::inside::Page {
-        use crate::inside::{Chosen, Doing, Folder, Found, Group, Page, Report};
+        use crate::inside::{Chosen, Doing, Folder, Found, Group, Model, Page, Report};
+        use crate::inside::{Scans, LANGUAGES};
         let path = |n: usize| PathBuf::from(format!("/data/{long}/{long}/{n}"));
         let folder = |n: usize| Folder {
             on: n != 1,
@@ -2648,6 +2635,8 @@ mod tests {
             files: 1_234_567,
             bytes: 123_456_789_000,
             ready: 1_034_567,
+            scans: 123_456,
+            scanned: 12_345,
             online: 100_000,
             unread: 12_345,
             unread_first: vec![path(n).join(long).join(format!("{long}{long}{long}.pdf"))],
@@ -2656,11 +2645,22 @@ mod tests {
         Page {
             chosen: Chosen {
                 folders: (0..4).map(folder).collect(),
+                scans: Scans {
+                    on: true,
+                    languages: LANGUAGES.iter().collect(),
+                },
             },
             report: Report {
                 folders: (0..4).map(found).collect(),
                 bytes: 1_234_567_890,
                 doing: Doing::Reading(Some(std::time::Duration::from_secs(100_000))),
+                models: vec![
+                    (&LANGUAGES[0], Model::Coming(1_234_567)),
+                    (
+                        &LANGUAGES[1],
+                        Model::Failed(format!("curl: {long}{long}{long}")),
+                    ),
+                ],
                 problem: Some(format!(
                     "They cannot be kept: /home/ada/{long}/{long} is full."
                 )),

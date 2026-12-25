@@ -103,18 +103,22 @@ impl App {
             return Task::none();
         }
         let Some(path) = self.home_opened().map(|o| o.path.clone()) else {
+            // A saved filter has no pane.
+            self.unstand();
             return Task::none();
         };
         if self.selected_item().is_some() {
             return self.load_preview();
         }
-        blocking(
+        let hold = self.await_entry();
+        let read = blocking(
             move || {
                 let item = data::row_on_disk(&path).map(|r| Box::new(Item::new(r, &[])));
                 (path, item)
             },
             |(path, item)| Message::HomeItem(path, item),
-        )
+        );
+        Task::batch([hold, read])
     }
 
     /// The path the history actions are for: the selected entry, or in the first view, the
@@ -177,6 +181,23 @@ impl App {
             .retain(|s| !s.name.eq_ignore_ascii_case(&name));
         let gone = self.flash(format!("Removed @{name}"));
         Task::batch([gone, self.store_saved()])
+    }
+
+    /// A click on line `i` of the first view: a saved filter is used at once, a suggestion is
+    /// selected, and a second click opens it, as with a result. A tap on a touch screen, which
+    /// marks no line there, uses either at once.
+    pub(crate) fn click_home(&mut self, i: usize) -> Task<Message> {
+        self.keyed = false;
+        let again = self.clicked_again(Clicked::Home(i));
+        let on = self.first.at == i;
+        self.first.at = i;
+        if self.home_opened().is_none() || system::touch() || again && on {
+            return self.activate_home();
+        }
+        if on {
+            return Task::none();
+        }
+        self.load_home_item()
     }
 
     /// A right-click on line `i` of the first view.
@@ -307,9 +328,9 @@ mod tests {
         assert!(home[2..].iter().all(|h| matches!(h, Home::Saved(_))));
         assert_eq!(app.home_line(), Some(Home::Opened(0)));
         app.first.saved.clear();
-        // The actions menu over a suggestion can stop it being suggested.
+        // The menu of a suggestion can stop it being suggested.
         let names: Vec<String> = app
-            .menu_entries(MenuKind::Actions)
+            .menu_entries(MenuKind::Item)
             .into_iter()
             .map(|e| e.name)
             .collect();
@@ -367,6 +388,103 @@ mod tests {
         assert!(app.recent().is_empty());
     }
 
+    /// One click on a suggestion selects it, as with a result, and a second one opens it. A saved
+    /// filter needs one, and so does a tap.
+    #[test]
+    fn a_suggestion_opens_by_a_double_click() {
+        let dir = testkit::TempDir::new();
+        // They are not there, so that opening one says so and starts nothing.
+        let gone = |name: &str| Opened {
+            path: dir.join(name),
+            at: 0,
+            is_dir: false,
+        };
+        let suggested = || vec![gone("one.txt"), gone("two.txt")];
+        let new = || {
+            let mut app = app();
+            let _ = app.update(Message::Suggested(suggested()));
+            app
+        };
+        // Whether a click on line `i` opened it.
+        let opens = |app: &mut App, i: usize| {
+            app.notice = None;
+            let task = app.update(Message::HomeClick(i));
+            run(app, task);
+            assert_eq!(app.home_line(), Some(Home::Opened(i)));
+            app.notice.is_some()
+        };
+        let mut app = new();
+        let _ = app.update(Message::HomeClick(1));
+        assert_eq!(app.home_line(), Some(Home::Opened(1)));
+        assert!(app.notice.is_none());
+        assert!(opens(&mut app, 1));
+        // The line highlighted from the start needs both clicks too, and two lines clicked in
+        // turn are no double click.
+        let mut app = new();
+        assert!(!opens(&mut app, 0));
+        assert!(!opens(&mut app, 1));
+        assert!(!opens(&mut app, 0));
+        // Nor is a click on each side of a key, or of a change of what the line holds.
+        let _ = app.update(Message::Key(Press::Down));
+        assert!(!opens(&mut app, 0));
+        let _ = app.update(Message::Suggested(vec![gone("two.txt"), gone("one.txt")]));
+        assert!(!opens(&mut app, 0));
+        // Enter opens what one click selected.
+        let _ = app.update(Message::Suggested(suggested()));
+        assert!(!opens(&mut app, 1));
+        let task = app.update(Message::Key(Press::Enter));
+        run(&mut app, task);
+        assert!(app.notice.is_some());
+
+        let mut app = new();
+        system::set_touch_for_test(true);
+        let tapped = opens(&mut app, 1);
+        system::set_touch_for_test(false);
+        assert!(tapped);
+
+        let mut app = new();
+        store::put(&mut app.first.saved, "Invoices", "type:doc invoice", None);
+        assert_eq!(app.home_entries().last(), Some(&Home::Saved(0)));
+        let _ = app.update(Message::HomeClick(2));
+        assert!(!app.home());
+        assert_eq!(app.file_type(), Some(FileType::Documents));
+    }
+
+    /// The first view has a pane only for an entry: it stays from one to the next, which is read
+    /// from the disk first, and is not closed and opened again.
+    #[test]
+    fn the_first_views_pane_stays_from_entry_to_entry() {
+        let dir = testkit::TempDir::new();
+        let mut app = app();
+        app.width = 1400.0;
+        let opened = ["one.md", "two.md"].map(|name| {
+            let path = dir.join(name);
+            std::fs::write(&path, "# words").unwrap();
+            Opened {
+                path,
+                at: 0,
+                is_dir: false,
+            }
+        });
+        let task = app.update(Message::Suggested(opened.to_vec()));
+        run(&mut app, task);
+        let shown = |app: &App| app.pane_item().map(|i| i.row.path.clone());
+        assert_eq!(shown(&app), Some(opened[0].path.clone()));
+        assert!(app.pane_beside().is_some());
+        let task = app.update(Message::Key(Press::Down));
+        assert!(app.selected_item().is_none());
+        assert_eq!(shown(&app), Some(opened[0].path.clone()));
+        assert!(app.pane_beside().is_some());
+        run(&mut app, task);
+        assert_eq!(shown(&app), Some(opened[1].path.clone()));
+        assert!(app.shown.is_some() && !app.pane_waits());
+        // And to the first result.
+        let _ = app.update(Message::QueryChanged("o".into()));
+        assert!(!app.home() && app.selected_item().is_none());
+        assert_eq!(shown(&app), Some(opened[1].path.clone()));
+        assert!(app.shown.is_some());
+    }
+
     /// A suggested or pinned entry of the first view previews and has a result's actions, by
     /// keyboard and by right-click, once it is read from the disk.
     #[test]
@@ -401,7 +519,7 @@ mod tests {
         assert_eq!(app.selected_item().unwrap().row.path, one);
         assert_eq!(app.selected_item().unwrap().row.size, 5);
         let names = |app: &App| -> Vec<String> {
-            app.menu_entries(MenuKind::Actions)
+            app.menu_entries(MenuKind::Item)
                 .into_iter()
                 .map(|e| e.name)
                 .collect()
@@ -420,7 +538,7 @@ mod tests {
         assert_eq!(app.home_line(), Some(Home::Opened(0)));
         assert!(app.menu.is_none());
         let _ = app.update(read(&one));
-        assert_eq!(app.menu.as_ref().map(|m| m.kind), Some(MenuKind::Actions));
+        assert_eq!(app.menu.as_ref().map(|m| m.kind), Some(MenuKind::Item));
         assert!(names(&app).iter().any(|n| n == "Show in folder"));
         assert!(names(&app).iter().any(|n| n == "Never suggest it"));
         // A late timer for it opens nothing more.
@@ -446,7 +564,7 @@ mod tests {
         let _ = app.update(Message::HomeMenu(1));
         std::fs::remove_file(&two).unwrap();
         let _ = app.update(read(&two));
-        assert_eq!(app.menu.as_ref().map(|m| m.kind), Some(MenuKind::Actions));
+        assert_eq!(app.menu.as_ref().map(|m| m.kind), Some(MenuKind::Item));
         assert!(!names(&app).iter().any(|n| n == "Copy path"));
     }
 

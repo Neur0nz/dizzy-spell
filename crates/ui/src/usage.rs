@@ -4,7 +4,8 @@
 //! Sampled every `EVERY` while the full window shows the readout. A sample reads two process
 //! counters (on Linux `/proc/self/status` and `getrusage`, on Windows two kernel32 calls). The
 //! disk figure lists the save folder, whose drive may be asleep: that is done off the window's
-//! thread (`App::sample_usage`), when the index changed, and at most every `DISK_EVERY`.
+//! thread (`App::sample_usage`), when the index changed, at most every `DISK_EVERY`, and once
+//! more after `DISK_SETTLED`, by when what changed is saved.
 
 use std::time::{Duration, Instant};
 
@@ -12,6 +13,14 @@ use std::time::{Duration, Instant};
 pub const EVERY: Duration = Duration::from_secs(3);
 /// How often the save folder is listed again.
 const DISK_EVERY: Duration = Duration::from_secs(30);
+/// How long after it the save folder is listed once more though the index did not change since:
+/// what changed last is written to it a minute or so later.
+const DISK_SETTLED: Duration = Duration::from_secs(150);
+/// The processor's share is over a time from this long, less of which says how busy the app was
+/// drawing the figure,
+const CPU_LEAST: Duration = Duration::from_secs(1);
+/// to this long: over the hour that nobody looked, it would say nothing of now.
+const CPU_MOST: Duration = Duration::from_secs(15);
 
 /// One reading. Each part is `None` where the system would not say.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -28,37 +37,46 @@ pub struct Usage {
 
 #[derive(Debug, Default)]
 pub struct Sampler {
-    /// When the last reading was taken and the processor time used by then.
-    last_cpu: Option<(Instant, Duration)>,
-    /// When the save folder was last listed, and the index's generation then.
-    disk: Option<(Instant, u64)>,
+    /// When the last reading was taken, the processor time used by then, and the share it gave.
+    last_cpu: Option<(Instant, Duration, Option<f32>)>,
+    /// When the save folder was last listed, the index's generation then, and whether that was
+    /// a while after it changed.
+    disk: Option<(Instant, u64, bool)>,
 }
 
 impl Sampler {
     /// A reading, with `disk` as last listed.
     pub fn sample(&mut self, disk: Option<u64>) -> Usage {
-        let now = Instant::now();
         let ram = engine::private_resident_memory();
-        let used = cpu_time();
-        let cpu = match (self.last_cpu, used) {
-            (Some((at, before)), Some(used)) => {
+        let cpu = self.cpu(Instant::now(), cpu_time());
+        Usage { ram, disk, cpu }
+    }
+
+    /// The processor's share, of `used` by `now`. The bottom bar and the status panel both ask,
+    /// each in its own time: one right after the other gets the same.
+    fn cpu(&mut self, now: Instant, used: Option<Duration>) -> Option<f32> {
+        let used = used?;
+        let cpu = match self.last_cpu {
+            Some((at, _, was)) if now.duration_since(at) < CPU_LEAST => return was,
+            Some((at, before, _)) if now.duration_since(at) <= CPU_MOST => {
                 share(used.saturating_sub(before), now.duration_since(at), cores())
             }
             _ => None,
         };
-        self.last_cpu = used.map(|u| (now, u));
-        Usage { ram, disk, cpu }
+        self.last_cpu = Some((now, used, cpu));
+        cpu
     }
 
     /// Whether to list the save folder again: the index, at `generation`, changed since it last
-    /// was, and that is a while ago.
+    /// was, and that is a while ago; or what changed last is saved by now.
     pub fn disk_due(&mut self, generation: u64) -> bool {
-        let due = match self.disk {
-            Some((at, then)) => then != generation && at.elapsed() >= DISK_EVERY,
-            None => true,
+        let (due, settled) = match self.disk {
+            Some((at, then, _)) if then != generation => (at.elapsed() >= DISK_EVERY, false),
+            Some((at, _, settled)) => (!settled && at.elapsed() >= DISK_SETTLED, true),
+            None => (true, false),
         };
         if due {
-            self.disk = Some((Instant::now(), generation));
+            self.disk = Some((Instant::now(), generation, settled));
         }
         due
     }
@@ -82,13 +100,14 @@ fn cores() -> u32 {
     std::thread::available_parallelism().map_or(1, |n| n.get() as u32)
 }
 
-/// The readout's words: "RAM 142 MB · Disk 88 MB · CPU 0.4%", leaving out what is unknown.
+/// The readout's words: "RAM 142 MB · Disk 88 MB · CPU 0.4%", leaving out what is unknown and
+/// an index that is not saved.
 pub fn words(u: &Usage) -> String {
     let mut parts = Vec::with_capacity(3);
-    if let Some(b) = u.ram {
+    if let Some(b) = u.ram.filter(|&b| b > 0) {
         parts.push(format!("RAM {}", crate::data::size(b)));
     }
-    if let Some(b) = u.disk {
+    if let Some(b) = u.disk.filter(|&b| b > 0) {
         parts.push(format!("Disk {}", crate::data::size(b)));
     }
     if let Some(p) = u.cpu {
@@ -211,9 +230,26 @@ mod tests {
                 x = x.wrapping_mul(31).wrapping_add(i);
             }
             std::hint::black_box(x);
-            std::thread::sleep(Duration::from_millis(5));
+            assert_eq!(s.sample(None).cpu, None, "too soon to tell");
+            s.last_cpu.as_mut().unwrap().0 -= CPU_LEAST;
             assert!(s.sample(None).cpu.is_some());
         }
+    }
+
+    #[test]
+    fn the_processor_s_share_is_of_the_last_seconds() {
+        let t = Instant::now();
+        let ms = Duration::from_millis;
+        let all = |n: u64| Some(ms(n * u64::from(cores())));
+        let mut s = Sampler::default();
+        assert_eq!(s.cpu(t, all(0)), None);
+        assert_eq!(s.cpu(t + ms(2000), all(1000)), Some(50.0));
+        // The other reader, 5 ms later, all of them busy.
+        assert_eq!(s.cpu(t + ms(2005), all(1005)), Some(50.0));
+        assert_eq!(s.cpu(t + ms(4000), all(1000)), Some(0.0));
+        // Nobody looked for a minute: not that minute's share.
+        assert_eq!(s.cpu(t + ms(64_000), all(40_000)), None);
+        assert_eq!(s.cpu(t + ms(66_000), all(41_000)), Some(50.0));
     }
 
     #[test]
@@ -221,9 +257,15 @@ mod tests {
         let mut s = Sampler::default();
         assert!(s.disk_due(1));
         assert!(!s.disk_due(1) && !s.disk_due(2));
-        let long_ago = Instant::now().checked_sub(DISK_EVERY).unwrap();
-        s.disk = Some((long_ago, 1));
+        let wait = |s: &mut Sampler, d| s.disk.as_mut().unwrap().0 -= d;
+        wait(&mut s, DISK_EVERY);
         assert!(!s.disk_due(1), "nothing changed");
         assert!(s.disk_due(2));
+        // The change is saved by then: once more, and no more than that.
+        wait(&mut s, DISK_SETTLED);
+        assert!(s.disk_due(2));
+        wait(&mut s, DISK_SETTLED);
+        assert!(!s.disk_due(2));
+        assert!(s.disk_due(3));
     }
 }

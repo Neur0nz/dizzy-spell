@@ -218,12 +218,29 @@ pub struct WatchStats {
     pub round_ms: AtomicU64,
     /// Roots set aside by `walk_when_idle` and not walked yet. A gauge.
     pub waiting_for_idle: AtomicU64,
+    /// Which those are, for `waiting_roots`.
+    pub(crate) waiting: Mutex<Vec<PathBuf>>,
     /// Share folders a rescan did not list because they had not changed since listed.
     pub unchanged_skipped: AtomicU64,
     /// Share rescans begun (`WatchOptions::share_rescan`).
     pub share_rescans: AtomicU64,
     /// Folders walked again because their listing had failed (`Failures::due`).
     pub retries: AtomicU64,
+}
+
+impl WatchStats {
+    /// The roots set aside until the PC is idle (`Watcher::walk_when_idle`): what the index
+    /// holds of them is as it was saved, until they are walked.
+    pub fn waiting_roots(&self) -> Vec<PathBuf> {
+        self.waiting
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    fn set_waiting(&self, roots: &[PathBuf]) {
+        *self.waiting.lock().unwrap_or_else(|e| e.into_inner()) = roots.to_vec();
+    }
 }
 
 /// A watcher that is buffering events until it is attached to a writer.
@@ -244,6 +261,8 @@ pub struct Watcher {
     rescan_every: Arc<AtomicU64>,
     /// Paths the user just used (`WatchHandle::share_used`), not yet looked at.
     used: Arc<Mutex<Vec<PathBuf>>>,
+    /// Paths this program just took away (`WatchHandle::gone`), not yet looked at.
+    gone: Arc<Mutex<Vec<PathBuf>>>,
     /// A change of places asked for (`WatchHandle::change_places`), not yet made.
     places: Arc<Mutex<Option<PlacesRequest>>>,
     opt: WatchOptions,
@@ -341,6 +360,7 @@ impl Watcher {
             baseline: None,
             rescan_every: Arc::new(AtomicU64::new(rescan_millis(opt.share_rescan))),
             used: Arc::new(Mutex::new(Vec::new())),
+            gone: Arc::new(Mutex::new(Vec::new())),
             places: Arc::new(Mutex::new(None)),
             roots,
             polls_in_flight: Arc::new(Flights::new(START, 1, opt.walk.remote_threads.max(1))),
@@ -513,6 +533,7 @@ impl Watcher {
         let stats = self.stats.clone();
         let rescan_every = self.rescan_every.clone();
         let used = self.used.clone();
+        let gone = self.gone.clone();
         let places = self.places.clone();
         let wake = Mutex::new(self.wake.clone());
         let settings = Mutex::new(self.opt.walk.settings.clone());
@@ -543,6 +564,7 @@ impl Watcher {
             stats,
             rescan_every,
             used,
+            gone,
             places,
             wake,
             settings,

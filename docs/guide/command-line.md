@@ -29,6 +29,8 @@ takes the output, Enter prints the path instead: `vim "$(dizzy)"`.
 shells (PowerShell, bash, zsh, fish); in a new terminal, `dz proj` jumps to the folder you use
 most that matches `proj`, and `dzi proj` lists the matches and asks which. When your history
 knows no match, `dz` takes a matching folder from the index, or the folder of a matching file.
+While Dizzy Spell is running, in the tray too, `dz` asks it, so a folder made a moment ago is found
+as well. Otherwise it reads the saved index itself.
 `dizzy init --uninstall` takes it out again, and `dizzy init bash` (or `zsh`, `fish`,
 `powershell`) prints the code to add by hand; `--cmd <name>` picks another name, such as `z`.
 `dizzy import zoxide` or `dizzy import recent` brings in your existing history.

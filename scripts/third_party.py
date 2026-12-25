@@ -10,7 +10,7 @@ link (normal dependencies only: build tools and tests are not shipped) from `car
 each crate's own LICENSE, COPYING and NOTICE files from where cargo unpacked it, and prints a text that several
 crates share once. For a crate that ships no such file (iced's, for one) it uses the standard
 text of the licence its manifest names, with the authors named there. The bundled fonts and
-icons are added at the end.
+icons, and the C and C++ libraries kept in vendor/, are added at the end.
 
 `deny.toml` decides which licences are allowed; this only reports them.
 """
@@ -28,6 +28,9 @@ SHIPPED = ["cli", "dizzy-ui"]
 ASSETS = [
     ("IBM Plex fonts", "OFL-1.1", ROOT / "crates/ui/fonts/LICENSE-OFL.txt"),
     ("Material Symbols (interface icons)", "Apache-2.0", ROOT / "LICENSE-APACHE"),
+    ("Tesseract 5.5.6", "Apache-2.0", ROOT / "vendor/tesseract/LICENSE"),
+    ("Leptonica 1.87.0", "BSD-2-Clause", ROOT / "vendor/leptonica/leptonica-license.txt"),
+    ("Windows Terminal (contrast of text)", "MIT", ROOT / "vendor/iced_graphics/LICENSE-MICROSOFT"),
 ]
 # Crates that ship no licence file, whose text is in another crate of the same repository.
 SIBLINGS = {"alloc-stdlib": "alloc-no-stdlib"}

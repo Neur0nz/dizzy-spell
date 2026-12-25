@@ -3,6 +3,7 @@
 use crate::{AttrSet, Engine, Index, WalkReport};
 use index_core::Snapshot;
 use oskit::lock;
+use std::num::NonZeroU64;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -13,13 +14,12 @@ use std::time::{Duration, Instant};
 pub enum Status {
     /// Nothing indexed yet and nothing started.
     Idle,
-    /// The first walk is running; this many entries seen so far. Search answers from what was
-    /// indexed before, which may be nothing.
-    Indexing { entries: u64 },
-    /// A saved index is searchable and is being brought up to date with the disk; this many
-    /// entries walked so far.
-    CatchingUp { entries: u64 },
-    /// Searchable and following changes. `unsaved` says why changes are not being saved,
+    /// The first walk is running. Search answers from what was indexed before, which may be
+    /// nothing.
+    Indexing(Progress),
+    /// A saved index is searchable and is being brought up to date with the disk.
+    CatchingUp(Progress),
+    /// Searchable and following changes. `unsaved` is the reason why changes are not being saved,
     /// while that lasts: the save folder cannot be written, or another process owns it. Always
     /// `None` for an engine made without a save folder.
     Ready {
@@ -31,6 +31,96 @@ pub enum Status {
     ReadOnly(String),
     /// Indexing failed; search answers from what was indexed before.
     Failed(String),
+}
+
+/// How far what a status tells of has come. A number is only there where it says something: a
+/// client cannot show "0 found" for a catch-up that has nothing to list, nor a count that
+/// stopped growing for one still going.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Progress {
+    /// Nothing is listed yet, and maybe nothing has to be: the index opens, the system's record
+    /// of changes is read, files are moved.
+    #[default]
+    Starting,
+    /// Folders are being listed.
+    Listing(Listed),
+    /// Every folder is listed. What was found is put into the index, and saved.
+    Finishing,
+}
+
+/// The entries listed so far: at least one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Listed {
+    entries: NonZeroU64,
+    of: Option<NonZeroU64>,
+}
+
+impl Progress {
+    /// `entries` listed so far, of about `of` where that can be told.
+    pub fn listing(entries: u64, of: Option<u64>) -> Progress {
+        match NonZeroU64::new(entries) {
+            Some(entries) => Progress::Listing(Listed {
+                entries,
+                of: of.and_then(NonZeroU64::new),
+            }),
+            None => Progress::Starting,
+        }
+    }
+}
+
+impl Listed {
+    pub fn entries(self) -> u64 {
+        self.entries.get()
+    }
+
+    /// About how many there will be when the walk ends: for a walk of the whole index again,
+    /// what the index holds. `None` for a first index and a catch-up, which cannot tell. An
+    /// estimate: entries may have come or gone since, so there may be more already.
+    pub fn of(self) -> Option<u64> {
+        self.of.map(NonZeroU64::get)
+    }
+}
+
+impl Status {
+    /// What is told when `next` is reported after this: `next` itself, unless it would have a
+    /// client show a walk going backwards. Every status passes here (`Shared::put_status`), so
+    /// whatever the paths that build the index do, and in whatever order, this holds of what is
+    /// told:
+    ///
+    /// - a walk begins with `Starting`;
+    /// - its count never falls, and what it is expected to reach stays the same;
+    /// - nothing more is listed once it is `Finishing`, and it is only that after it began.
+    ///
+    /// It looks at one status and the next alone, and at which count is larger: so the test that
+    /// goes through every pair of them proves it for every sequence.
+    pub(crate) fn then(&self, next: Status) -> Status {
+        use Progress::*;
+        let (now, walk): (_, fn(Progress) -> Status) = match next {
+            Status::Indexing(p) => (p, Status::Indexing),
+            Status::CatchingUp(p) => (p, Status::CatchingUp),
+            _ => return next,
+        };
+        // Of the walk under way, if it is this kind.
+        let before = match (self, &next) {
+            (Status::Indexing(p), Status::Indexing(_)) => Some(*p),
+            (Status::CatchingUp(p), Status::CatchingUp(_)) => Some(*p),
+            _ => None,
+        };
+        walk(match (before, now) {
+            (_, Starting) | (None, _) => Starting,
+            (Some(Starting), _) | (Some(Listing(_) | Finishing), Finishing) => now,
+            (Some(Listing(a)), Listing(b)) if a.of == b.of && a.entries <= b.entries => now,
+            (Some(before), Listing(_)) => before,
+        })
+    }
+
+    /// How far the walk is that it tells of, if it does.
+    pub fn progress(&self) -> Option<Progress> {
+        match self {
+            Status::Indexing(p) | Status::CatchingUp(p) => Some(*p),
+            _ => None,
+        }
+    }
 }
 
 /// How a saved index was brought up to date at start.
@@ -101,7 +191,37 @@ impl std::fmt::Display for SettingsProblem {
     }
 }
 
+/// Work that indexes, for as long as it runs. A status tells of a walk only while there is one of
+/// these: whichever way the last of them ends, by an early return or a panic too, nothing is left
+/// that says "catching up" for good.
+pub(crate) struct Job<'a>(&'a Engine);
+
+impl Drop for Job<'_> {
+    fn drop(&mut self) {
+        let shared = &self.0.shared;
+        // Counted under the lock that a status is set under: a job that begins now sets its own
+        // after this.
+        let mut at = lock(&shared.status);
+        let last = shared.jobs.fetch_sub(1, Ordering::SeqCst) == 1;
+        // (`shutdown` leaves a status of its own.)
+        if last && at.progress().is_some() && !shared.closing.load(Ordering::SeqCst) {
+            shared.put_status(&mut at, Status::Failed(CUT_SHORT.into()));
+        }
+    }
+}
+
+/// Said when indexing ended without saying how.
+pub(crate) const CUT_SHORT: &str =
+    "indexing ended before it was done; Settings can build the index again";
+
 impl Engine {
+    /// Held by whatever builds the index, or brings it up to date, from before its first status.
+    #[must_use]
+    pub(crate) fn job(&self) -> Job<'_> {
+        self.shared.jobs.fetch_add(1, Ordering::SeqCst);
+        Job(self)
+    }
+
     /// Whether an index path must stop: the one that made install `id`, or with `None` one that
     /// has not installed yet.
     pub(crate) fn must_stop(&self, id: Option<u64>) -> bool {
@@ -202,14 +322,6 @@ impl Engine {
         drop(before);
     }
 
-    /// About how many entries the walk in progress (`Status::Indexing` or
-    /// `Status::CatchingUp`) will have found when it ends, when that can be told: for a walk
-    /// of the whole index again, the entries it holds. `None` for a first index and a
-    /// catch-up. An estimate: entries may have come or gone since.
-    pub fn walk_expected(&self) -> Option<u64> {
-        *lock(&self.shared.expected)
-    }
-
     /// The optional attributes the index will keep once the walk in progress ends, when that
     /// makes an index anew: a first one, or one for settings set. Settings set while it ran are
     /// not in it; their own walk follows. `None` for a catch-up, which keeps those there are.
@@ -244,15 +356,14 @@ impl Engine {
                 return Some(why.clone());
             }
         }
-        let error = r.feed.as_ref()?.status().saving?.error?;
-        Some(format!("changes are not being saved: {error}"))
+        r.feed.as_ref()?.status().saving?.error
     }
 
     /// For tests: say `s`, whatever the engine is doing.
     #[doc(hidden)]
     pub fn set_status(&self, s: Status) {
-        let mut at = lock(&self.shared.status);
-        self.shared.put_status(&mut at, s);
+        *lock(&self.shared.status) = s;
+        self.shared.bump();
     }
 
     /// A number that changes whenever the data or the status changes. Cheap: a client may

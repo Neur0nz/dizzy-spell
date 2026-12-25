@@ -5,7 +5,9 @@
 //! go through the activity (Java), which `crates/android` reaches over JNI and hands to this
 //! crate with [`set_android`], so that the window crate needs no JNI of its own.
 
+use appcore::actions::Stays;
 pub use appcore::actions::TRASH;
+use appcore::aside::Kept;
 use std::path::{Path, PathBuf};
 
 use appcore::themes::{Look, System, Theming};
@@ -533,7 +535,7 @@ pub struct Deeds {
     pub terminal: bool,
     /// Move the entry to the Recycle Bin or Trash.
     pub trash: bool,
-    /// Delete a file for good, after asking (`delete`): for a system with no bin.
+    /// Delete a file for good from its menu, after asking: for a system with no bin.
     pub delete: bool,
     /// The file manager's own menu for the entry, with what installed programs add to it
     /// (Explorer's, from a helper process: `shellmenu`).
@@ -663,29 +665,38 @@ pub fn run_command(command: &str) -> Result<(), String> {
     Err(format!("{command}: {}", no(&dir)))
 }
 
-/// Move `path` to the Recycle Bin or Trash; never deletes it for good without asking. Off
-/// the interface thread: a large folder takes a while.
-pub fn trash(path: &Path) -> Result<(), String> {
-    #[cfg(windows)]
-    return crate::system_windows::trash(path);
-    #[cfg(target_os = "linux")]
-    return trash::delete(path).map_err(|e| e.to_string());
-    #[allow(unreachable_code)]
-    Err(no(path))
+/// Move `path` to the Recycle Bin or Trash; what neither takes stays where it is. Off the
+/// interface thread: a large folder can take a while.
+pub fn trash(path: &Path) -> Result<(), Stays> {
+    crate::recycle::throw(path)
 }
 
-/// Delete the file `path` for good: no bin takes it back. Only after the person said yes to
-/// it (the window's confirmation); files only, a folder is refused. The index sees it go
-/// through the watcher, as with any other change.
-pub fn delete(path: &Path) -> Result<(), String> {
+/// Delete `path` for good, a folder with all in it: no bin takes it back. Only after the person
+/// said yes to it (`App::ask_delete`). `kept` reads the places whose folders stay.
+pub fn delete(path: &Path, kept: impl FnOnce() -> Kept) -> Result<(), String> {
     let meta = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
     if meta.is_dir() {
-        return Err("Folders are not deleted from here".to_string());
+        if cfg!(target_os = "android") {
+            return Err("folders are not deleted from here".to_string());
+        }
+        crate::recycle::hold(path, 0, 1, &kept())?;
     }
-    std::fs::remove_file(path).map_err(|e| match e.kind() {
-        std::io::ErrorKind::PermissionDenied => "Not allowed to delete it".to_string(),
+    crate::recycle::delete(path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::PermissionDenied => "it may not be deleted".to_string(),
         _ => e.to_string(),
     })
+}
+
+/// Our menu opened on the entry at `path`, or closed: have the one that `more_options` shows
+/// ready, where reading it takes a while.
+pub fn ready_more_options(path: Option<PathBuf>) {
+    // A test's own executable is no helper.
+    #[cfg(windows)]
+    if !cfg!(test) {
+        crate::shellmenu::ready(path.filter(|_| !battery_saver()));
+    }
+    #[cfg(not(windows))]
+    let _ = path;
 }
 
 /// Explorer's own menu for `path`, at the pointer (`shellmenu`).

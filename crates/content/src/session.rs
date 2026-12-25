@@ -54,6 +54,15 @@ pub struct Asked<'a> {
     pub server: Option<&'a str>,
 }
 
+/// What reads pages that are pictures ([`Session::learn_scans`]): helpers that do (`crates/ocr`),
+/// and the documents they failed on, which are read as others are elsewhere.
+pub struct Scanner {
+    pub pool: Pool,
+    pub skips: Mutex<SkipList>,
+    /// Another for what gives other text ([`Id::scanned`]).
+    pub by: u64,
+}
+
 /// What came of reading a file for an index of words (`Session::learn`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Learned {
@@ -92,7 +101,8 @@ struct Seen {
 
 #[derive(Clone)]
 enum Kept {
-    Text(TextRef),
+    /// And whether it lacks that of scanned pages ([`crate::Text::scans`]).
+    Text(TextRef, bool),
     /// Refused for what the file is (encrypted, damaged, binary, too big): asking again gives
     /// the same. A file that could not be opened is not kept, as that may pass.
     Refused(Refusal),
@@ -187,11 +197,13 @@ impl Session {
         stop: &dyn Fn() -> bool,
         take: &mut dyn FnMut(&str) -> bool,
     ) -> Result<(), Unread> {
-        self.read_with(&self.pool, file, true, stop, take).0
+        let (read, _) = self.read_with(&self.pool, file, true, stop, take);
+        read.map(drop)
     }
 
     /// [`Self::read`] by the helpers of `pool`, keeping a document's text for the next time only
-    /// if `keep`. Also says what a helper found on opening the file, if one did.
+    /// if `keep`. Says whether it lacks that of scanned pages ([`crate::Text::scans`]), and what a
+    /// helper found on opening the file, if one did.
     fn read_with(
         &self,
         pool: &Pool,
@@ -199,7 +211,7 @@ impl Session {
         keep: bool,
         stop: &dyn Fn() -> bool,
         take: &mut dyn FnMut(&str) -> bool,
-    ) -> (Result<(), Unread>, Option<Opened>) {
+    ) -> (Result<bool, Unread>, Option<Opened>) {
         let key = self.hash.hash_one(file.path);
         let flight = file.server.map(|s| self.flights.get(s));
         let outages = flight.as_ref().map_or(0, |f| f.outages());
@@ -209,10 +221,10 @@ impl Session {
                 return (Err(Unread::Skipped(Why::TimedOut)), None);
             }
             Some(Kept::TimedOut(_)) => {}
-            Some(Kept::Text(at)) => {
+            Some(Kept::Text(at, scans)) => {
                 let read = self.store.as_ref().map(|s| s.read(at, |t| take(t)));
                 if let Some(Ok(_)) = read {
-                    return (Ok(()), None);
+                    return (Ok(scans), None);
                 }
             }
             None => {}
@@ -221,7 +233,7 @@ impl Session {
             if let Err(Unread::Refused(r)) = &read {
                 self.keep_refusal(key, &file, r);
             }
-            return (read, None);
+            return (read.map(|()| false), None);
         }
         let share = flight.as_ref().map(|flight| Share {
             flight,
@@ -234,7 +246,7 @@ impl Session {
             Ok(t) => {
                 take(&t.text);
                 if let Some(at) = (keep && !link).then(|| self.put(&t.text)).flatten() {
-                    self.keep(key, &file, Kept::Text(at));
+                    self.keep(key, &file, Kept::Text(at, t.scans));
                 }
             }
             // It did not even open: its server is to blame.
@@ -243,7 +255,7 @@ impl Session {
             Err(Unread::Refused(r)) if !link => self.keep_refusal(key, &file, r),
             Err(_) => {}
         }
-        (out.map(drop), opened)
+        (out.map(|t| t.scans), opened)
     }
 
     /// Read a file as a search would, and have `index` keep its words, or that it has none to
@@ -282,12 +294,8 @@ impl Session {
         }
         words.start();
         // A document's text is one piece, and may be a big table.
-        let mut take = |mut piece: &str| {
-            while !piece.is_empty() && !words.too_many() {
-                let (some, rest) = piece.split_at(piece.floor_char_boundary(1 << 16));
-                words.piece(some);
-                piece = rest;
-            }
+        let mut take = |piece: &str| {
+            words.whole(piece);
             !words.too_many()
         };
         let (read, opened) = self.read_with(self.learning(), file, false, stop, &mut take);
@@ -312,12 +320,58 @@ impl Session {
             }
         }
         match read {
-            Ok(()) => index.add(id, words)?,
+            Ok(scans) => {
+                words.scans = scans;
+                index.add(id, words)?;
+            }
             Err(Unread::Refused(r)) if r.may_pass() => return Ok(Learned::Later),
             Err(Unread::Stopped | Unread::Unavailable(_)) => return Ok(Learned::Later),
             Err(Unread::Refused(_)) => index.add_unread(id)?,
             // On a share, the network may be to blame.
             Err(_) if file.server.is_some() => return Ok(Learned::Later),
+            Err(_) => index.add_unread(id)?,
+        }
+        Ok(Learned::Kept)
+    }
+
+    /// Read a document that `learn` found to have pages that are pictures once more, by `scanner`,
+    /// which reads those, and have `index` keep all its words, as those that `by` stands for read.
+    pub fn learn_scans(
+        &self,
+        index: &Index,
+        scanner: &Scanner,
+        file: Asked<'_>,
+        words: &mut Words,
+        stop: &dyn Fn() -> bool,
+    ) -> io::Result<Learned> {
+        let id = Id::of(file.path, file.size, file.modified).scanned(scanner.by);
+        let flight = file.server.map(|s| self.flights.get(s));
+        let share = flight.as_ref().map(|flight| Share {
+            flight,
+            size: file.size,
+        });
+        let (read, opened) = scanner.pool.read(file.path, share, &scanner.skips, stop);
+        if matches!(read, Err(Unread::TimedOut | Unread::Crashed(_))) {
+            let _ = scanner.skips.lock().unwrap().save();
+        }
+        let as_said = |o: Opened| {
+            let modified = (o.version.modified / 1_000_000_000) as i64;
+            (o.version.size, modified) == (file.size, file.modified) && !o.link && !o.elsewhere
+        };
+        if stop() || !opened.is_some_and(as_said) {
+            return Ok(Learned::Later);
+        }
+        match read {
+            Ok(text) => {
+                words.start();
+                words.whole(&text.text);
+                words.finish();
+                index.add(id, words)?;
+            }
+            Err(Unread::Refused(r)) if r.may_pass() => return Ok(Learned::Later),
+            Err(Unread::Stopped | Unread::Unavailable(_)) => return Ok(Learned::Later),
+            Err(Unread::TimedOut) if share.is_some() => return Ok(Learned::Later),
+            // As the pages were never read: it is not tried again until the file changes.
             Err(_) => index.add_unread(id)?,
         }
         Ok(Learned::Kept)
@@ -436,7 +490,7 @@ impl Session {
             .lock()
             .unwrap()
             .values()
-            .filter(|s| matches!(s.kept, Kept::Text(_)))
+            .filter(|s| matches!(s.kept, Kept::Text(..)))
             .count()
     }
 }

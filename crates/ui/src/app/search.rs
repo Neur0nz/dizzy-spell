@@ -109,8 +109,10 @@ impl App {
         // (Before anything else is shown: no answer or command stays of the text before.)
         self.work_out();
         if let Some(list) = self.list_programs() {
+            self.unstand();
             return list;
         }
+        let hold = self.await_rows();
         self.procs = None;
         if let Some(past) = self.waiting.take() {
             past.end(false);
@@ -120,9 +122,10 @@ impl App {
         self.back = None;
         self.list.restart(true);
         self.top_fresh = true;
+        self.top_window = None;
         self.moved = false;
         let run = self.run();
-        Task::batch([run, self.load_home_item()])
+        Task::batch([hold, run, self.load_home_item()])
     }
 
     /// Whether the window is minimized, where the system says so (`away`).
@@ -358,7 +361,7 @@ impl App {
                 self.set_top_at(None);
                 // Nothing runs, so neither reading has anything to say.
                 self.readings = Readings::default();
-                Task::none()
+                self.load_preview()
             }
             Ok(q) => {
                 self.readings.main_count = None;
@@ -849,6 +852,7 @@ fn entries_known(status: &Status) -> Option<u64> {
 mod tests {
     use super::*;
     use crate::testing::*;
+    use engine::Progress;
 
     #[test]
     fn a_similar_top_hit_says_why_and_marks_its_letters() {
@@ -1132,7 +1136,10 @@ mod tests {
         assert!(app.list.is_empty());
         assert_eq!(app.files_inside(), Some(3));
         // Not while a name could still match: in an index not complete, or among the similar.
-        let ready = std::mem::replace(&mut app.status, Status::Indexing { entries: 4 });
+        let ready = std::mem::replace(
+            &mut app.status,
+            Status::Indexing(Progress::listing(4, None)),
+        );
         assert!(app.files_instead().is_none() && !app.enter_looks_inside());
         app.status = ready;
         app.list.restart(true);
@@ -1310,6 +1317,9 @@ mod tests {
         run(&mut app, task);
         assert_eq!(quotes(&app), ["The budget for 2027", "BUDGET again"]);
         assert_eq!(source.0.load(Ordering::Relaxed), 2);
+        // What the preview of one marks.
+        let budget = crate::found::Find::new(&["budget".into()]);
+        assert_eq!(app.found_by(), budget);
     }
 
     #[test]
@@ -1377,13 +1387,13 @@ mod tests {
     #[test]
     fn a_search_inside_files_begun_while_indexing_runs_again_once_the_index_is_complete() {
         let (mut app, _dir) = reading_window(engine::ContentGuard::default());
-        app.status = Status::Indexing { entries: 0 };
+        app.status = Status::Indexing(Progress::Starting);
         let _ = app.update(Message::QueryChanged("content:budget".into()));
         answer_fetches(&mut app);
         let first = app.run.handle.clone().unwrap();
         let status = app.engine.status();
         assert!(
-            !matches!(status, Status::Indexing { .. } | Status::Idle),
+            !matches!(status, Status::Indexing(_) | Status::Idle),
             "{status:?}"
         );
         let _ = app.update(Message::EngineChanged);
@@ -1570,10 +1580,14 @@ mod tests {
         let task = app.update(Message::QueryChanged("report".into()));
         run(&mut app, task);
         let before = app.run.handle.clone().unwrap();
-        engine.set_status(Status::CatchingUp { entries: 7 });
+        engine.set_status(Status::CatchingUp(Progress::listing(7, None)));
         let task = app.update(Message::EngineChanged);
         assert_eq!(task.units(), 0);
-        assert_eq!(app.status, Status::CatchingUp { entries: 7 }, "it shows");
+        assert_eq!(
+            app.status,
+            Status::CatchingUp(Progress::listing(7, None)),
+            "it shows"
+        );
         assert!(Arc::ptr_eq(&before, app.run.handle.as_ref().unwrap()));
 
         std::fs::write(dir.join("report-2.txt"), "x").unwrap();
@@ -1606,7 +1620,8 @@ mod tests {
         assert!(app.is_old_news(&same));
         let other = Message::Together(vec![Message::Suggested(Vec::new())]);
         assert!(!app.is_old_news(&other));
-        app.engine.set_status(Status::CatchingUp { entries: 7 });
+        app.engine
+            .set_status(Status::CatchingUp(Progress::listing(7, None)));
         let _ = app.update(Message::EngineChanged);
         assert!(!app.is_old_news(&same), "the status is new");
         assert!(app.is_old_news(&same), "and drawn once");
@@ -1969,22 +1984,28 @@ mod tests {
     #[test]
     fn a_count_begun_during_a_walk_is_done_again_after_it() {
         let mut app = app();
-        app.status = Status::Indexing { entries: 10 };
+        app.status = Status::Indexing(Progress::listing(10, None));
         let _ = app.update(Message::OpenMenu(MenuKind::Status));
-        assert!(app.counting, "the first count began during the walk");
+        assert!(
+            app.counted.under_way(),
+            "the first count began during the walk"
+        );
         app.status = Status::Ready {
             entries: 20,
             unsaved: None,
         };
         let _ = app.update(Message::StatusRefresh);
-        assert!(app.counting, "still the first count, under way");
-        let _ = app.update(Message::PlaceCounts(Vec::new()));
-        assert!(!app.counting);
+        assert!(app.counted.under_way(), "still the first count, under way");
+        let _ = app.update(Message::PlaceCounts(Ok(None)));
+        assert!(!app.counted.under_way());
         let _ = app.update(Message::StatusRefresh);
-        assert!(app.counting, "counted again after the walk");
-        let _ = app.update(Message::PlaceCounts(Vec::new()));
+        assert!(app.counted.under_way(), "counted again after the walk");
+        let _ = app.update(Message::PlaceCounts(Ok(None)));
         let _ = app.update(Message::StatusRefresh);
-        assert!(!app.counting, "and not again while nothing walks");
+        assert!(
+            !app.counted.under_way(),
+            "and not again while nothing walks"
+        );
     }
 
     #[test]

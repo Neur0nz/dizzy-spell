@@ -104,17 +104,25 @@ text):
 | IBM Plex Mono (400) | Sizes and dates in rows (not their titles), filter syntax, the keys list, code and text in the preview. |
 | IBM Plex Sans Hebrew (400, 450 Text in dark, 600) | Hebrew letters in any of the above. It is bundled and comes before any system font, so Hebrew names match Plex Sans. |
 
-All fonts are bundled with the app (`crates/ui/fonts`). There are four sizes:
+All fonts are bundled with the app (`crates/ui/fonts`). There are four sizes, on a touch screen the
+same but for a `query` of 18:
 
 | Token | Size | Used for |
 |---|---|---|
-| `query` | 18 | The search field, the settings page title (semibold) |
-| `heading` | 15 | The name at the top of the preview, settings sections (semibold) |
-| `body` | 13 | Names in rows, menu entries, settings text |
-| `caption` | 12 | Every column but the name, the header over the results, counts, the status bar, buttons, labels |
+| `query` | 20 | The search field, the settings page title (semibold) |
+| `heading` | 18 | The name at the top of the preview, settings sections (semibold) |
+| `body` | 16 | Names in rows, menu entries, settings text |
+| `caption` | 14 | Every column but the name, the header over the results, counts, the status bar, buttons, labels, the names on the disk space window's boxes |
 
 Line height is Iced's default, 1.3 times the size. Text does not wrap in rows; long names are
 cut in the middle, long folders at the start and the other columns at the end.
+
+Letters are drawn as Windows draws them, on every system. Up to 16 pixels, where the font asks for it
+(IBM Plex does), they are fitted to the rows of pixels and smoothed only from side to side, by an
+LCD's stripes where the system does so; larger ones are smoothed both ways. Their coverage is
+corrected for the colour of the text by Windows' gamma and contrast, or what its ClearType tuner was
+told (`vendor/README.md`, `iced_graphics`). A body of 16 is the largest that has such letters at a
+display scale of 100%.
 
 ## Spacing
 
@@ -154,12 +162,12 @@ Every gap and padding is one of these steps, or a named size such as `row-pad`.
 | `row-pad` | 10 | Inside a row, left and right |
 | `menu-w` | 360 | The actions menu |
 
-Layout widths: row content stops at `content-max` (1100), and further out by what the columns
-past those of a new table need. The preview pane is `pane` (420) wide, can be dragged down to
-`pane-min` (300), is on by default from `preview-from` (1200), and lies over the list under
-`narrow` (900). In a line of the first view that holds the folder too, and in a phone's row of one
-line, the name gets at most `name-share` (60%); in the latter a folder under `folder-min` (120) is
-dropped.
+Layout widths: row content stops at `content-max` (1100, which the size of the text makes 1283), and
+further out by what the columns past those of a new table need. The preview pane is `pane` (420)
+wide, can be dragged down to `pane-min` (300), is on by default from `preview-from` (1200), and lies
+over the list under `narrow` (900). In a line of the first view that holds the folder too, and in a
+phone's row of one line, the name gets at most `name-share` (60%); in the latter a folder under
+`folder-min` (120) is dropped.
 
 ## The search line, the summon window and the preview
 
@@ -185,6 +193,10 @@ dropped.
   goes away.
 - **A preview pane with nothing to show** says why in one line of `ink-faint` in its middle, and
   nothing at all where there are no results.
+- **From file to file** the preview pane changes in one step. It keeps the last file, its name and
+  contents together, until the next one's preview is read, for at most 300 ms (`HOLD` in
+  `crates/ui/src/app/pane.rs`). A file that takes longer has its name and facts then, over the empty
+  box its preview will stand in. A phone's page opens on the tapped file at once.
 - **A picture** shows whole, as large as the pane allows and never larger than it is. One more than
   three times as high as it is wide takes the pane's width and scrolls.
 - **Titles over a list with a scrollbar**, as in the disk space window: the scrollbar has its own 6
@@ -201,15 +213,15 @@ phone a few of the same columns under each name ("On a touch screen", below).
 - **Header.** The titles are `caption` in `ink-muted` on `surface-raised`, each right over its
   cells, with a `divider` line under them. It stands over everything in the results, and only
   while rows show. A click on a title orders the results by it, a second turns the order round.
-  The title they are ordered by is in `ink`, with a 12 px arrow on the side its words do not start
+  The title they are ordered by is in `ink`, with an arrow on the side its words do not start
   or end at: pointing down for largest or newest first, up for A to Z. The arrow is never cut.
 - **Columns button.** Over the rows' icons, the `icon` of three columns in `ink-muted`, `ink` on a
   tint of `surface-sunken` (`control` wide) under the pointer and while its menu is open. All the
   space from the window's edge to the first title is the button's.
 - **Dividers.** Between the titles, 1 px of `hairline`, 6 px clear of the header's edges, and
   `border-strong` while the pointer is over the header. There are none between the rows.
-- **Cells.** Words start at their column's left edge, figures end at its right one. Cells are 12 px
-  apart, and 24 where figures meet the words after them. The name is in `ink`, figures in
+- **Cells.** Words start at their column's left edge, figures end at its right one. Cells are 14 px
+  apart, and 28 where figures meet the words after them. The name is in `ink`, figures in
   `ink-muted`, other words in `ink-faint` (`ink-muted` on the selected row). Dates are in their
   short form for a whole column at a time, once the long one has no room.
 - **Too narrow.** Dates get short, then the name gives, then the last column drops, never the one
@@ -280,7 +292,7 @@ What can be changed is in menus too, so all of it has a key:
 - **Title menu.** From a right-click on a title, and as a page of the Columns menu from the right
   arrow, or a click on the arrow drawn there (left, Backspace or Esc goes back): the column's two
   orders in its own words, its width, its place, and hiding it. Wider and Narrower are steps of
-  24 px. Fit takes the widest value on screen, and leaves a date in the form it has.
+  28 px. Fit takes the widest value on screen, and leaves a date in the form it has.
 - **Order menu.** Newest, Largest and A to Z, then the orders by the other columns that show, then
   Reverse, which is ticked while the results run the other way than that column's first. Ctrl+K
   lists the same orders, and reverses the one in use.
@@ -374,6 +386,11 @@ with a mouse and keyboard only.
 
 ## Menus
 
+There are two of actions, and no line is in both. **An entry's**, from a right-click, a long press,
+Shift+F10 or the Menu key, holds what is done with that entry, and is the same whichever of them
+opened it. **The window's**, from Ctrl+K or the Actions button, holds what does not depend on what is
+selected. "More options", which leads to Explorer's menu, is the last line of the first.
+
 An entry is 30 px high: its picture or its box, its name in `body`, then at the end, in `caption`, a
 value in `ink-muted` and its keys in `ink-faint`. The choice in use is semibold, with a 6 px dot in
 `spell`. A box is for a line that is on or off by itself, never for one of several choices: filled in
@@ -397,6 +414,18 @@ back gesture takes it down by up to 56 px as the finger moves, and lets it come 
 A line whose name does not say enough has words over it, in `caption` and `ink-muted`, and an edge of
 `border-strong` of its own, as a button has. It unfolds under the line it is about, whose arrow then
 points down. A screen reader hears the words with the line, and whether the one above is unfolded.
+
+### Deleting
+
+- **The Delete key** is of a row that was chosen, by a click or the arrows: the first result is
+  selected as results come, and nobody chose that one. It is the search field's while there is text
+  after the caret or a selection, and held down it takes no second file.
+- **The row fades** to 40% at once and stays in its place until results come without it. After
+  300 ms the bar says "Moving … to the Recycle Bin…"; most are gone sooner.
+- **Moving to the bin asks nothing**, as it can be taken back. Where no bin takes the entry, the
+  menu's place holds a question with the reason in its words, "Delete for good" and Cancel, with
+  Cancel selected. Where the person is at something else by then, the bar says that the entry is
+  still there and why. No dialog of the system asks, save the one for administrator rights.
 
 ## Elevation
 

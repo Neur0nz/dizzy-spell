@@ -108,8 +108,8 @@ fn lead(app: &App, row_w: f32) -> Option<El<'_>> {
     let room = row_w - 2.0 * tk::ROW_PAD - s.icon - COL_GAP - end - tk::SPACE_LG;
     // (Semibold, it is a little wider than `sans_width` says.)
     let shown = data::shown(said);
-    let shown = fit_text(&shown, room.max(0.0) / 1.08, tk::QUERY);
-    let left = room - sans_width(&shown, tk::QUERY) * 1.08 - tk::SPACE_LG;
+    let shown = fit_text(&shown, room.max(0.0) / 1.08, s.query);
+    let left = room - sans_width(&shown, s.query) * 1.08 - tk::SPACE_LG;
     let note = note.as_deref().unwrap_or_default();
     let note = match left > 40.0 {
         true => fit_text(note, left, s.caption),
@@ -117,7 +117,7 @@ fn lead(app: &App, row_w: f32) -> Option<El<'_>> {
     };
     let content = row![
         icon(mark, s.icon),
-        label(shown, tk::QUERY, t.ink).font(SANS_SEMIBOLD),
+        label(shown, s.query, t.ink).font(SANS_SEMIBOLD),
         label(note, s.caption, t.ink_muted),
         hfill(),
     ]
@@ -338,6 +338,10 @@ fn list_results<'a>(app: &'a App, look: &Look, width: f32, row_w: f32, inner: f3
         let el = match l.slot(i) {
             list::Slot::Item(item) => {
                 let open = l.open_at() == Some(i);
+                let t = match app.is_going(&item.row.path) {
+                    true => t.faded(GOING),
+                    false => t,
+                };
                 result_row_with(t, item, i, selected, inner, look, l.row_height(i), open)
             }
             list::Slot::Header => {
@@ -628,6 +632,8 @@ fn scrollbar(app: &App) -> Option<El<'_>> {
     )
 }
 
+/// How much of its ink a row keeps whose entry is on its way to the bin.
+const GOING: f32 = 0.4;
 /// The list's thumb under the pointer or held; the lane that catches the pointer around it.
 const THUMB_WIDE: f32 = 8.0;
 const BAR_LANE: f32 = 10.0;
@@ -815,11 +821,7 @@ mod tests {
             Body::Note("password protected".into()),
             sheet_body(tricky),
         ] {
-            app.shown = Some(std::sync::Arc::new(Preview {
-                ask: ask.clone(),
-                body,
-                more: false,
-            }));
+            app.shown = Some(std::sync::Arc::new(Preview::of(ask.clone(), body)));
             lay(view(&app), 1300.0);
         }
     }
@@ -936,7 +938,7 @@ mod tests {
                     let made = format!("row {i} at {h}, {drag:?}, {width} wide");
                     assert_eq!((row.y, row.height), place, "{made}");
                 }
-                let (row_w, inner) = row_width(width, tk::CONTENT_MAX);
+                let (row_w, inner) = row_width(width, app.content_max());
                 let look = Look::of(&app, inner);
                 let top = lay(top_hits(&app, &look, row_w, inner).unwrap(), width);
                 assert_eq!(top.children()[1].size().height, h, "the top hit");

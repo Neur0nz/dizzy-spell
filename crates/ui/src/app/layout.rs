@@ -76,7 +76,7 @@ impl App {
             return None;
         }
         let sliding = self.motion.pane.moving(self.now);
-        let on = (self.preview_on() || sliding) && (self.selected_item().is_some() || !self.home());
+        let on = (self.preview_on() || sliding) && (self.pane_item().is_some() || !self.home());
         on.then(|| match sliding {
             true => (self.pane_width() * self.motion.pane.at(self.now)).round(),
             false => self.pane_width(),
@@ -85,7 +85,7 @@ impl App {
 
     /// Whether the pane lies over the list, or is a page in its place.
     pub fn pane_over(&self) -> bool {
-        self.narrow() && self.preview_on() && self.selected_item().is_some()
+        self.narrow() && self.preview_on() && self.pane_item().is_some()
     }
 
     /// Whether the bottom bar has the actions of the entry the preview shows: on a phone, whose
@@ -109,7 +109,10 @@ impl App {
     /// The top hits that show over the list: as many as leave it room for a few rows
     /// (`LIST_LEAST`), but one at least. Rows made high for photos would else fill a low window
     /// with them. Apps, which are in no list below, show as far as the window has room. The soft
-    /// keyboard takes none away: the list would move as it comes and goes.
+    /// keyboard takes none away: the list would move as it comes and goes. Nor does the window
+    /// as it is made lower or higher with a mouse, a row at a time, until the next search
+    /// (`top_window`): each would move the list up or down. They scroll with it, so none of it
+    /// is out of reach. Only a higher window shows more, of the apps that were cut off.
     pub(crate) fn top_hits(&self) -> &[TopItem] {
         let row = if system::touch() {
             self.touch_row()
@@ -120,15 +123,18 @@ impl App {
         let window = if self.summon {
             shell::SUMMON.height
         } else {
-            self.window_height
+            // A phone turned on its side has another window at once.
+            let first = self.top_window.filter(|_| !system::touch());
+            first.unwrap_or(self.window_height)
         };
         let over = view::results_top(self) + view::lead_height(self);
         let around = over + bar::height(self) + 2.0 * tokens::LIST_PAD;
         // Large text has taller headings.
         let headings = TOP_HEADINGS.max(2.0 * view::heading_height());
-        let rows = ((window - around - headings) / row).max(0.0) as usize;
+        let rows = |window: f32| ((window - around - headings) / row).max(0.0) as usize;
         let apps = self.top.iter().take_while(|t| t.app).count();
-        let most = rows.saturating_sub(LIST_LEAST).max(apps.min(rows)).max(1);
+        let apps = apps.min(rows(window.max(self.window_height)));
+        let most = rows(window).saturating_sub(LIST_LEAST).max(apps).max(1);
         &self.top[..self.top.len().min(most)]
     }
 
@@ -214,17 +220,6 @@ impl App {
         !system::touch() || self.keyed || self.page_shown() || (!self.paged() && self.preview_on())
     }
 
-    /// Whether the open menu is the Actions sheet of a touch screen with no row marked: it
-    /// then holds only the window's own actions.
-    pub fn window_actions_only(&self) -> bool {
-        system::touch()
-            && !self.shows_selection()
-            && self
-                .menu
-                .as_ref()
-                .is_some_and(|m| m.kind == MenuKind::Actions && m.anchor.is_none())
-    }
-
     /// Whether the preview shows as a page in place of the list just now.
     pub fn page_shown(&self) -> bool {
         self.paged() && self.page && self.selected_item().is_some()
@@ -281,6 +276,9 @@ impl App {
         // Wide enough now for a pane that was not shown.
         if self.shown.is_none() {
             return self.load_preview();
+        }
+        if !self.pane_held() {
+            self.stand();
         }
         self.sharpen_preview()
     }
@@ -472,7 +470,7 @@ mod tests {
     #[test]
     fn a_pane_over_the_list_covers_none_of_its_columns() {
         let mut app = app();
-        app.width = 720.0;
+        app.width = crate::shell::SUMMON.width;
         app.line.text = "r".into();
         let _ = app.update(page(&app, 0, rows(5), false));
         let of = |app: &App| -> Vec<Column> {
@@ -482,7 +480,7 @@ mod tests {
         assert_eq!(of(&app).len(), 4);
         let _ = app.update(Message::Key(Press::CtrlI));
         assert!(app.pane_over());
-        assert_eq!(app.list_width(), 300.0);
+        assert_eq!(app.list_width(), 420.0);
         assert_eq!(of(&app), [Column::Name, Column::Modified]);
         // Nor its scrollbar.
         app.list.set_total(200);
@@ -490,7 +488,7 @@ mod tests {
         let mut live = crate::view::testing::Live::new(app);
         live.go(150.0, 300.0);
         live.go(150.0, 301.0);
-        let sent = live.go(296.0, 300.0);
+        let sent = live.go(416.0, 300.0);
         let over = |m: &Message| matches!(m, Message::BarOver(true));
         assert!(live.app.list.thumb().is_some());
         assert!(sent.iter().any(over), "{sent:?}");
@@ -693,7 +691,7 @@ mod tests {
     }
 
     #[test]
-    fn on_a_phone_no_row_is_marked_and_actions_hold_the_windows_own() {
+    fn on_a_phone_no_row_is_marked_and_its_page_has_its_menu() {
         system::set_touch_for_test(true);
         let mut app = app();
         app.width = 400.0;
@@ -704,7 +702,6 @@ mod tests {
         );
         assert!(!app.shows_selection(), "but not marked");
         let _ = app.update(Message::OpenMenu(MenuKind::Actions));
-        assert!(app.window_actions_only());
         let groups: Vec<Group> = app.shown_entries().iter().map(|e| e.group).collect();
         assert!(!groups.is_empty());
         assert!(
@@ -717,12 +714,11 @@ mod tests {
             .shown_entries()
             .iter()
             .any(|e| e.name == "Open settings"));
-        // On the row's preview page the row is in sight: its actions are back.
+        // On the row's preview page the row is in sight, with a button for its menu.
         let _ = app.update(Message::CloseMenu);
         let _ = app.update(Message::Click(2));
         assert!(app.page_shown() && app.shows_selection());
-        let _ = app.update(Message::OpenMenu(MenuKind::Actions));
-        assert!(!app.window_actions_only());
+        let _ = app.update(Message::OpenMenu(MenuKind::Item));
         assert!(app.shown_entries().iter().any(|e| e.group == Group::Open));
         // A keyboard's arrows mark what they move, until the next tap.
         let _ = app.update(Message::CloseMenu);
@@ -767,13 +763,15 @@ mod tests {
     #[test]
     fn past_the_widest_list_the_window_s_room_goes_to_the_pane() {
         let mut app = app();
-        for (width, pane) in [(1250.0, tokens::PANE), (1900.0, 1900.0 - 1118.0)] {
+        let widest = tokens::content_max() + 18.0;
+        for (width, pane) in [(1250.0, tokens::PANE), (1900.0, 1900.0 - widest)] {
             app.width = width;
             assert_eq!(app.pane_width(), pane);
         }
         // More columns make the widest list wider, by what they need.
         app.table.columns.push(Column::Type);
-        assert_eq!(app.pane_width(), 1900.0 - 1118.0 - 124.0);
+        let more = (124.0 * tokens::table_unit()).round();
+        assert_eq!(app.pane_width(), 1900.0 - widest - more);
         app.pane_width = Some(500.0);
         assert_eq!(app.pane_width(), 500.0, "as the person set it");
     }

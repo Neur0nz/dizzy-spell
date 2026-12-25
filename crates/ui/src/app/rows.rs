@@ -443,6 +443,9 @@ impl App {
         if fresh {
             self.top_fresh = false;
         }
+        if !hits.is_empty() {
+            self.top_window.get_or_insert(self.window_height);
+        }
         self.top = hits;
         let at = if self.top.is_empty() {
             None
@@ -486,6 +489,7 @@ impl App {
         self.run.reading = self.run.handle.as_ref().and_then(|h| h.content_progress());
         self.run.error = self.run.handle.as_ref().and_then(|h| h.too_large());
         self.list.put(offset, items, asked);
+        self.forget_gone();
         if offset < ECHO_ROWS {
             self.drop_echoed_top();
         }
@@ -678,7 +682,7 @@ mod tests {
             .unwrap();
         assert_eq!(app.list.get(at).unwrap().copies, 3);
         let names = |app: &App| -> Vec<String> {
-            app.menu_entries(MenuKind::Actions)
+            app.menu_entries(MenuKind::Item)
                 .into_iter()
                 .map(|e| e.name)
                 .collect()
@@ -902,9 +906,9 @@ mod tests {
         assert_eq!(selected_path(&app), Some("/r/1".into()));
         let _ = app.update(Message::TopClick(1));
         assert_eq!(selected_path(&app), Some("/t/b".into()));
-        // The actions menu offers to pin it for the words typed.
+        // Its menu offers to pin it for the words typed.
         let names: Vec<String> = app
-            .menu_entries(MenuKind::Actions)
+            .menu_entries(MenuKind::Item)
             .into_iter()
             .map(|e| e.name)
             .collect();

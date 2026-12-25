@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use engine::{KindFilter, Query, Status};
+use engine::{KindFilter, Progress, Query, Status};
 use iced_winit::turn::{self, Turn};
 
 use crate::advanced;
@@ -187,10 +187,15 @@ impl Search {
 }
 
 fn index(status: &Status) -> String {
+    let far = |p: &Progress| match p {
+        Progress::Starting => "nothing listed yet".into(),
+        Progress::Listing(l) => format!("{} entries listed", l.entries()),
+        Progress::Finishing => "all listed".to_string(),
+    };
     match status {
         Status::Idle => "none".into(),
-        Status::Indexing { entries } => format!("being built, {entries} entries"),
-        Status::CatchingUp { entries } => format!("catching up, {entries} entries looked at"),
+        Status::Indexing(p) => format!("being built, {}", far(p)),
+        Status::CatchingUp(p) => format!("catching up, {}", far(p)),
         Status::Ready { entries, .. } => format!("{entries} entries"),
         // The reasons can hold paths.
         Status::ReadOnly(_) => "read only".into(),

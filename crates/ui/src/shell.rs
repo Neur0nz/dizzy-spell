@@ -1,4 +1,4 @@
-//! The windows over one engine: the full window and the 720px summon window. Each window has
+//! The windows over one engine: the full window and the small summon window. Each window has
 //! its own search; the shell routes each window's events to it, and the engine's changes to
 //! both. The desktop (`desk`: the hotkey, the tray icon and later copies of the program)
 //! shows and hides them.
@@ -34,7 +34,7 @@ use crate::{after, blocking, let_go, on_event, slow, startup, store, view};
 use crate::{Acted, App, ForShell, Message, Shows};
 
 /// The summon window's size.
-pub const SUMMON: Size = Size::new(720.0, 460.0);
+pub const SUMMON: Size = Size::new(840.0, 460.0);
 
 /// The hotkey or a click on the tray icon takes the focus from the summon window just before
 /// it asks to show or hide it; within this long after the window went that way, the ask was to
@@ -315,7 +315,13 @@ impl Shell {
         // The saved index is searchable at once and catches up in the background.
         let engine = match engine::default_index_dir() {
             Some(dir) if std::env::var_os("DIZZY_NO_SAVE").is_none() => {
-                Engine::open_saved_for_window(roots, dir)
+                let places = roots.is_empty();
+                let engine = Engine::open_saved_for_window(roots, dir.clone());
+                // `dz` asks about the places, not about folders named for this run.
+                if places {
+                    appcore::running::answer_from(&engine, &dir);
+                }
+                engine
             }
             _ => Engine::open(roots),
         };
@@ -1032,6 +1038,7 @@ impl Shell {
                 | Message::HomeItem(..)
                 | Message::LayoutsRead(_)
                 | Message::Preview(..)
+                | Message::PaneWaited(_)
                 | Message::EngineChanged
                 | Message::Resized(_)
                 | Message::ListSize(_)
@@ -1507,6 +1514,16 @@ impl Shell {
         }
     }
 
+    /// What shows of a window where nothing is drawn: under its content, and on Windows in the
+    /// strip a larger size uncovers until the next frame. The content's own surface, so that the
+    /// strip cannot be told from it.
+    pub fn style(&self, theme: &Theme) -> iced::theme::Style {
+        iced::theme::Style {
+            background_color: crate::tokens::color(self.theming.tokens().surface),
+            ..iced::theme::Base::base(theme)
+        }
+    }
+
     /// The windows whose status panel is open: the full window's, the summon window's, or
     /// both. A panel whose menu closed is not refreshed again.
     fn status_panels(&self) -> Vec<window::Id> {
@@ -1721,7 +1738,7 @@ fn recorded(event: Event, _status: event::Status, id: window::Id) -> Option<Msg>
     }
 }
 
-/// The summon window: 720px, centred, on top, without a title bar.
+/// The summon window: small, centred, on top, without a title bar.
 fn summon_settings(visible: bool) -> window::Settings {
     window::Settings {
         size: SUMMON,

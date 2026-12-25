@@ -15,9 +15,11 @@ pub fn main() -> iced::Result {
     #[cfg(windows)]
     {
         let mut a = std::env::args_os().skip(1);
-        if a.next().is_some_and(|s| s == shellmenu::SWITCH) {
+        let switch = a.next().unwrap_or_default();
+        let waits = switch == shellmenu::READY;
+        if waits || switch == shellmenu::SWITCH {
             if let Some(path) = a.next() {
-                shellmenu::helper(Path::new(&path));
+                shellmenu::helper(Path::new(&path), waits);
             }
             return Ok(());
         }
@@ -101,6 +103,7 @@ fn run_window() -> iced::Result {
     .title(Shell::title)
     .subscription(Shell::subscription)
     .theme(Shell::theme)
+    .style(Shell::style)
     .scale_factor(|_, _| system::ui_scale())
     .default_font(SANS)
     .executor::<executor::Executor>()
@@ -116,6 +119,10 @@ fn run_window() -> iced::Result {
 /// Windows' compositor handles natively. Mailbox shows the newest frame at the next refresh
 /// without blocking the app and without tearing, and Direct3D 12 always offers it.
 ///
+/// A window being resized shows its last frame until there is one of its new size. iced_wgpu has
+/// it shown as it is, not stretched (`vendor/README.md`), and `Shell::style` says what shows in
+/// the strip a larger window uncovers.
+///
 /// Where the card or its driver has no Direct3D 12 (wgpu also leaves out Intel's Haswell, whose
 /// support Intel removed), Windows still offers WARP, which runs it on the processor, as Linux
 /// has llvmpipe. iced's own software renderer draws the windows then (`renderer::rules`): it
@@ -130,7 +137,6 @@ fn run_window() -> iced::Result {
 fn choose_graphics() {
     // The software renderer after a crash in the graphics stack.
     renderer::choose();
-    crate::smoothing::choose();
     #[cfg(windows)]
     if std::env::var_os("WGPU_BACKEND").is_none() && std::env::var_os("ICED_PRESENT_MODE").is_none()
     {
@@ -138,4 +144,6 @@ fn choose_graphics() {
         renderer::set_env("WGPU_BACKEND", "dx12");
         renderer::set_env("ICED_PRESENT_MODE", "mailbox");
     }
+    // This one starts a thread.
+    crate::smoothing::choose();
 }

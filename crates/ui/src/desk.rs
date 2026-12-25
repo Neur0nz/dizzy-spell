@@ -10,7 +10,8 @@
 //!   Only the same user reaches the socket (a private folder; a pipe that only the user can
 //!   open, checked to be the user's before anything is sent). A copy that is stopping says so,
 //!   and the later one waits for it to be gone and starts; one that does not answer in time is
-//!   left alone, and the later one runs on its own.
+//!   left alone, and the later one runs on its own. The shell's `dz` asks there too, and is
+//!   answered from the index without the windows knowing (`appcore::running`).
 //! - **The hotkey**, Alt+Space, on Windows, macOS and X11. On X11 a thread of this program's
 //!   own waits for it (`desk/desktop/x11.rs`), so a press is heard at once; global-hotkey, which
 //!   looks every 50 ms there, is the fallback when that cannot start, and what Windows and

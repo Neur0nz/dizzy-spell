@@ -12,6 +12,9 @@
 //! whose own limit on what is asked of it at once holds for both, and on a hard drive, which one
 //! reader keeps busy), not while a search reads files, and not while battery saver is on.
 //!
+//! Scanned pages, which take a second or so each, are read once every other file is, by one helper
+//! at a time, the newest documents first ([`Scanning`]).
+//!
 //! What it read is written after half a minute (`Index::add`) and as the program ends
 //! ([`Keeper::finish`]), and the windows are told, as their searches find it then.
 
@@ -23,11 +26,14 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use appcore::inside::{Chosen, Doing, Folder, Found, Group, Report, UNREAD_NAMED};
+use appcore::inside::{Chosen, Doing, Folder, Found, Group, Language, Model, Report, UNREAD_NAMED};
 use content::index::{Id, Index, Words};
-use content::session::Learned;
+use content::pool::{Config, Pool};
+use content::session::{Learned, Scanner};
+use content::skip::SkipList;
 use engine::{Engine, Status, WeakEngine};
 
+use super::models::Models;
 use super::Reader;
 
 /// Files read between two looks at the index of names.
@@ -56,6 +62,11 @@ const BUSY_WITHIN: i64 = 3600;
 const SETTLES: i64 = 3;
 /// The file beside the index for `Mind::dropped_for`.
 const DROPPED_FOR: &str = "chosen";
+/// How long scanned pages are read before the folders are looked at again, for files that are
+/// quicker to read.
+const SCAN_FOR: Duration = Duration::from_secs(60);
+/// So many documents in a row whose scanned pages could not be read now: it is not their fault.
+const SCANS_FAIL: usize = 5;
 /// Until battery saver is looked at again.
 const SAVER: Duration = Duration::from_secs(60);
 
@@ -78,6 +89,57 @@ struct Shared {
     closing: AtomicBool,
     /// What the windows were last told of (`Index::changes`).
     told: AtomicU64,
+    scans: Scanning,
+}
+
+/// What reads scanned pages.
+pub(super) struct Scanning {
+    models: Arc<Models>,
+    /// The documents it hung or crashed on.
+    skips: PathBuf,
+    /// The helpers, for the models there are.
+    scanner: Mutex<Option<Arc<Scanner>>>,
+}
+
+impl Scanning {
+    pub fn new(models: Models, skips: PathBuf) -> Scanning {
+        Scanning {
+            models: Arc::new(models),
+            skips,
+            scanner: Mutex::default(),
+        }
+    }
+
+    /// The helpers that read with those of `models` that are here, if any is.
+    fn scanner(&self, models: &[&'static Language]) -> Option<Arc<Scanner>> {
+        let here = models.iter().filter(|l| self.models.here(l));
+        let here: Vec<&Language> = here.copied().collect();
+        let mut scanner = self.scanner.lock().unwrap();
+        if here.is_empty() {
+            *scanner = None;
+            return None;
+        }
+        let names: Vec<&str> = here.iter().map(|l| l.model).collect();
+        let names = names.join("+");
+        // Another file under the same name, put there by hand, reads otherwise.
+        let size = |l: &&Language| std::fs::metadata(self.models.path(l)).map_or(0, |m| m.len());
+        let sizes = here.iter().map(size).flat_map(u64::to_le_bytes);
+        let by = names.bytes().chain(sizes).chain([dizzy_ocr::VERSION]);
+        let by = oskit::fnv1a(by).max(1);
+        if scanner.as_ref().is_none_or(|s| s.by != by) {
+            let mut config = Config::new(std::env::current_exe().ok()?);
+            config.prefix = dizzy_ocr::prefix(&self.models.dir, &names);
+            config.helpers = 1;
+            config.alone = true;
+            config.setup.background = true;
+            *scanner = Some(Arc::new(Scanner {
+                pool: Pool::new(config),
+                skips: Mutex::new(SkipList::open(&self.skips)),
+                by,
+            }));
+        }
+        scanner.clone()
+    }
 }
 
 /// What is asked of the thread.
@@ -99,6 +161,8 @@ struct Now {
     answers: u64,
     /// Since when files are being read, and how many were.
     reading: Option<(Instant, u64)>,
+    /// They are read for their scanned pages.
+    scanning: bool,
 }
 
 /// What the thread goes by from one pass to the next.
@@ -173,6 +237,28 @@ struct ToRead {
     id: Id,
 }
 
+impl ToRead {
+    fn new(
+        folder: usize,
+        share: bool,
+        away: bool,
+        path: &Path,
+        size: u64,
+        modified: i64,
+        id: Id,
+    ) -> ToRead {
+        ToRead {
+            folder,
+            share,
+            away,
+            path: path.to_path_buf(),
+            size,
+            modified,
+            id,
+        }
+    }
+}
+
 /// Files that could not be read lately, and why.
 struct PutOff {
     since: Instant,
@@ -188,6 +274,7 @@ impl Keeper {
         dir: PathBuf,
         chosen: Chosen,
         saver: fn() -> bool,
+        scans: Scanning,
     ) -> Keeper {
         let keeper = Keeper(Arc::new(Shared {
             reader,
@@ -204,6 +291,7 @@ impl Keeper {
             closing: AtomicBool::new(false),
             // Told once it is open, too: a window may have searched before.
             told: AtomicU64::new(u64::MAX),
+            scans,
         }));
         let shared = keeper.0.clone();
         oskit::spawn("inside", move || shared.run());
@@ -219,7 +307,14 @@ impl Keeper {
         if !chosen.any_on() {
             return self.clear(chosen);
         }
+        self.0.scans.models.try_again();
         self.0.ask(|a| a.chosen = chosen);
+    }
+
+    /// Fetch the models that could not be fetched.
+    pub fn fetch_again(&self) {
+        self.0.scans.models.try_again();
+        self.0.ask(|_| ());
     }
 
     /// Forget every file, with no folder chosen.
@@ -266,22 +361,34 @@ impl Keeper {
 
     pub fn report(&self) -> Report {
         let now = self.0.now.lock().unwrap();
-        let mut report = now.report.clone();
+        let (mut report, reading) = (now.report.clone(), now.reading);
         if now.answers != self.0.changed.load(Relaxed) {
             report.doing = Doing::Counting;
         }
-        if let (Doing::Reading(left), Some((since, read))) = (&mut report.doing, now.reading) {
-            let chosen = &self.0.asked.lock().unwrap().chosen;
-            let on = |f: &&Found| chosen.folders.iter().any(|c| c.on && c.path == f.path);
-            let to_read = report.folders.iter().filter(on);
-            let to_read: u64 = to_read
-                .map(|f| f.files.saturating_sub(f.ready + f.online))
-                .sum();
+        drop(now);
+        let chosen = self.chosen();
+        let (scans, scanned) = report.scans(&chosen);
+        let left = match &mut report.doing {
+            Doing::Reading(left) => {
+                let on = |f: &&Found| chosen.folders.iter().any(|c| c.on && c.path == f.path);
+                let to_read = report.folders.iter().filter(on);
+                let to_read = to_read.map(|f| f.files.saturating_sub(f.ready + f.online));
+                Some((left, to_read.sum(), 20))
+            }
+            Doing::Scanning(left) => Some((left, scans.saturating_sub(scanned), 5)),
+            _ => None,
+        };
+        if let (Some((left, to_read, least)), Some((since, read))) = (left, reading) {
             let took = since.elapsed();
             // Before that, a guess is worth little.
-            if read >= 20 && took >= Duration::from_secs(5) {
+            if read >= least && took >= Duration::from_secs(5) {
                 *left = Some(took.mul_f64(to_read as f64 / read as f64));
             }
+        }
+        if chosen.scans.on && chosen.any_on() {
+            let models = chosen.scans.models().into_iter();
+            let of = |l| (l, self.0.scans.models.of(l));
+            report.models = models.map(of).collect::<Vec<(_, Model)>>();
         }
         report
     }
@@ -313,7 +420,7 @@ impl Shared {
         self.changed.load(Relaxed) != changed || self.closing.load(Relaxed)
     }
 
-    fn run(&self) {
+    fn run(self: Arc<Self>) {
         engine::lower_this_thread(false);
         let mut answered = 0;
         let mut mind = Mind::new(std::fs::read_to_string(self.dir.join(DROPPED_FOR)).ok());
@@ -427,7 +534,7 @@ impl Shared {
     }
 
     fn pass(
-        &self,
+        self: &Arc<Self>,
         engine: Engine,
         asked: &Asked,
         changed: u64,
@@ -445,10 +552,29 @@ impl Shared {
         let began = Instant::now();
         let put_off = &mut mind.put_off;
         let stopped = || self.stopped(changed);
+        let scanner = asked.chosen.scans.on.then(|| {
+            let models = asked.chosen.scans.models();
+            // Weak: the program may end before it has come.
+            let shared = Arc::downgrade(self);
+            let again = move || {
+                if let Some(shared) = shared.upgrade() {
+                    shared.ask(|_| ());
+                }
+            };
+            if asked.chosen.any_on() {
+                self.scans.models.get(&models, again);
+            }
+            self.scans.scanner(&models)
+        });
+        let scanner = scanner.flatten();
+        if let Some(index) = index {
+            index.scans_by(scanner.as_ref().map_or(0, |s| s.by));
+        }
         let known = index.map(|i| i.files());
         let names = names(&engine);
         let mut found = Vec::new();
         let (mut to_read, mut current) = (Vec::new(), Vec::new());
+        let mut scans: Vec<ToRead> = Vec::new();
         let now = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs()) as i64;
         let mut fresh = false;
         mind.busy_until = None;
@@ -491,6 +617,22 @@ impl Shared {
                     }
                     let id = Id::of(path, size, modified);
                     current.push(id);
+                    if known.as_ref().is_some_and(|k| k.scans(id)) {
+                        f.scans += 1;
+                        let read = scanner.as_ref().map(|s| id.scanned(s.by));
+                        current.extend(read);
+                        let has = |id| known.as_ref().is_some_and(|k| k.has(id));
+                        if let Some(id) = read {
+                            if has(id) {
+                                f.scanned += 1;
+                            } else if !away && !put_off.files.contains_key(&id) {
+                                let folder = found.len();
+                                scans.push(ToRead::new(
+                                    folder, share, away, path, size, modified, id,
+                                ));
+                            }
+                        }
+                    }
                     if known.as_ref().is_some_and(|k| k.has(id)) {
                         f.ready += 1;
                         if known.as_ref().is_some_and(|k| k.unread(id)) {
@@ -506,15 +648,8 @@ impl Shared {
                     } else if (0..SETTLES).contains(&(now - modified)) {
                         fresh = true;
                     } else if to_read.len() < most {
-                        to_read.push(ToRead {
-                            folder: found.len(),
-                            share,
-                            away,
-                            path: path.to_path_buf(),
-                            size,
-                            modified,
-                            id,
-                        });
+                        let folder = found.len();
+                        to_read.push(ToRead::new(folder, share, away, path, size, modified, id));
                     }
                     !stopped()
                 },
@@ -541,9 +676,12 @@ impl Shared {
             n.report.bytes = index.map_or(0, |i| i.bytes());
             n.report.problem = None;
             n.report.doing = match () {
-                _ if to_read.is_empty() && names != Names::Missing => Doing::Nothing,
+                _ if to_read.is_empty() && scans.is_empty() && names != Names::Missing => {
+                    Doing::Nothing
+                }
                 _ if !ready => Doing::WaitingForNames,
                 _ if saver => Doing::Paused,
+                _ if to_read.is_empty() => Doing::Scanning(None),
                 _ => Doing::Reading(None),
             };
         });
@@ -582,7 +720,7 @@ impl Shared {
         }
         drop(current);
         self.tell(|n| n.report.bytes = index.bytes());
-        if to_read.is_empty() || !ready {
+        if to_read.is_empty() && scans.is_empty() || !ready {
             return Ok(rest);
         }
         if saver {
@@ -591,11 +729,23 @@ impl Shared {
         if mind.failed.is_some() {
             index.try_disk()?;
         }
+        // Each kind takes its own time.
+        let scanning = to_read.is_empty();
         self.tell(|n| {
-            n.reading.get_or_insert((Instant::now(), 0));
+            let of_this = n.reading.filter(|_| n.scanning == scanning);
+            n.scanning = scanning;
+            n.reading = of_this.or(Some((Instant::now(), 0)));
         });
         // Reading takes long, and holds up neither closing nor what the engine does then.
         drop(engine);
+        if let Some(scanner) = scanner.filter(|_| scanning) {
+            // The newest are the likeliest to be looked for.
+            scans.sort_by_key(|f| std::cmp::Reverse(f.modified));
+            let read = self.read_scans(index, &scanner, &scans, put_off, &stopped);
+            index.flush()?;
+            mind.failed = None;
+            return read.map(|()| Next::Again);
+        }
         let began = Instant::now();
         let read = self.read(index, &to_read, put_off, &mut mind.busy, &stopped);
         let written = index.flush();
@@ -613,6 +763,55 @@ impl Shared {
             folders.for_each(|f| f.away = self.reader.is_down(&f.path));
         });
         Ok(Next::After(TRY_AGAIN))
+    }
+
+    /// Read documents' scanned pages and have the index keep their words, for a while. Each that is
+    /// not read then is put off, or is there the next time.
+    fn read_scans(
+        &self,
+        index: &Index,
+        scanner: &Scanner,
+        files: &[ToRead],
+        put_off: &mut PutOff,
+        stopped: &dyn Fn() -> bool,
+    ) -> io::Result<()> {
+        let began = Instant::now();
+        let mut words = Words::default();
+        let mut failed = 0;
+        for (i, f) in files.iter().enumerate() {
+            while self.reader.searching() && !stopped() {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            if stopped() || (self.saver)() || began.elapsed() >= SCAN_FOR {
+                return Ok(());
+            }
+            let got = self.reader.asked(&f.path, f.size, f.modified, |file| {
+                let session = &self.reader.session;
+                session.learn_scans(index, scanner, file, &mut words, stopped)
+            })?;
+            self.tell_windows(index);
+            if stopped() {
+                return Ok(());
+            }
+            if got == Learned::Kept {
+                failed = 0;
+                self.tell(|n| {
+                    n.report.folders[f.folder].scanned += 1;
+                    if let Some((_, read)) = &mut n.reading {
+                        *read += 1;
+                    }
+                });
+                continue;
+            }
+            put_off.files.insert(f.id, got);
+            failed += 1;
+            if failed == SCANS_FAIL {
+                let rest = files[i + 1..].iter().map(|f| (f.id, got));
+                put_off.files.extend(rest);
+                return Ok(());
+            }
+        }
+        Ok(())
     }
 
     /// Read files and have the index keep their words, until all are read, `stopped`, or battery
@@ -840,7 +1039,7 @@ fn names(engine: &Engine) -> Names {
     match engine.status() {
         Status::Ready { .. } | Status::ReadOnly(_) => Names::Whole,
         Status::Failed(_) => Names::Partly,
-        Status::CatchingUp { .. } => Names::Saved,
+        Status::CatchingUp(_) => Names::Saved,
         _ => Names::Missing,
     }
 }
@@ -913,7 +1112,10 @@ mod tests {
             let pool = Pool::new(Config::new("no helper".into()));
             let reader = Arc::new(Reader::new(Session::new(pool, SkipList::in_memory(), None)));
             let words = dir.join("words");
-            let keeper = Keeper::start(engine.downgrade(), reader.clone(), words, chosen, saver);
+            let fetch = |_: &Language, _: &Path| Err("no network in tests".into());
+            let scans = Scanning::new(Models::new(dir.join("models"), fetch), dir.join("skips"));
+            let (weak, reader_) = (engine.downgrade(), reader.clone());
+            let keeper = Keeper::start(weak, reader_, words, chosen, saver, scans);
             Kept {
                 dir,
                 engine,
@@ -956,6 +1158,7 @@ mod tests {
         fn choose(&self, folders: &[Folder]) -> Report {
             self.keeper.choose(Chosen {
                 folders: folders.to_vec(),
+                ..Chosen::default()
             });
             self.once(|r| r.doing == Doing::Nothing)
         }
@@ -970,6 +1173,65 @@ mod tests {
             let id = |modified| self.reader.recall_id(&path, meta.len(), modified);
             known.map_or(Recalled::Unknown, |k| k.of(id(row.unwrap().modified)))
         }
+    }
+
+    /// A model that is there has them read, by helpers that these tests have not: put off, all they
+    /// had stays findable. With the switch off nothing of them is.
+    #[test]
+    fn scanned_pages_are_counted_and_found_as_the_models_there_read_them() {
+        use appcore::inside::Scans;
+        let k = Kept::new(
+            &[("a.pdf", "%PDF"), ("b.pdf", "%PDF"), ("c.txt", "plain")],
+            || false,
+        );
+        let models = k.dir.join("models");
+        std::fs::create_dir(&models).unwrap();
+        let mut chosen = Chosen {
+            folders: vec![k.folder("")],
+            ..Chosen::default()
+        };
+        chosen.scans = Scans {
+            on: true,
+            languages: Scans::start_with(&[]),
+        };
+        std::fs::write(models.join("eng.traineddata"), "a model").unwrap();
+        let ids = ["a.pdf", "b.pdf"].map(|name| {
+            let path = k.folder(name).path;
+            let row = k.engine.search_query(Query::default(), Sort::default());
+            let row = row
+                .rows(0, 100)
+                .into_iter()
+                .find(|r| r.path == path)
+                .unwrap();
+            Id::of(&path, row.size, row.modified)
+        });
+        let by = k.keeper.0.scans.scanner(&chosen.scans.models()).unwrap().by;
+        {
+            // As they were read before: both have scanned pages, and those of one were read.
+            let index = Index::open(&k.dir.join("words")).unwrap();
+            let mut words = Words::default();
+            words.start();
+            words.scans = true;
+            ids.iter().for_each(|id| index.add(*id, &words).unwrap());
+            words.start();
+            words.whole("invoice");
+            words.finish();
+            index.add(ids[0].scanned(by), &words).unwrap();
+            index.flush().unwrap();
+        }
+        let choose = |chosen: &Chosen| {
+            k.keeper.choose(chosen.clone());
+            let report = k.once(|r| r.doing == Doing::Nothing);
+            report.scans(chosen)
+        };
+        assert_eq!(choose(&chosen), (2, 1));
+        assert_eq!(k.told("a.pdf", "invoice"), Recalled::Scanned);
+        assert_eq!(k.told("b.pdf", "invoice"), Recalled::Lacks);
+        chosen.scans.on = false;
+        assert_eq!(choose(&chosen), (2, 0));
+        assert_eq!(k.told("a.pdf", "invoice"), Recalled::Lacks);
+        chosen.scans.on = true;
+        assert_eq!(choose(&chosen), (2, 0), "forgotten");
     }
 
     /// Make a file that was last changed so many seconds ago.
@@ -1038,6 +1300,7 @@ mod tests {
         docs.on = false;
         k.keeper.clear(Chosen {
             folders: vec![docs],
+            ..Chosen::default()
         });
         let report = k.once(|r| r.doing == Doing::Nothing && r.folders.is_empty());
         assert_eq!(report.bytes, 0);
@@ -1147,6 +1410,7 @@ mod tests {
         let searching = super::super::Reading::start(&k.reader);
         k.keeper.choose(Chosen {
             folders: vec![k.folder("")],
+            ..Chosen::default()
         });
         k.once(|r| matches!(r.doing, Doing::Reading(_)));
         let index = k.reader.index.get().unwrap();
@@ -1185,6 +1449,7 @@ mod tests {
         PANICS.store(true, Relaxed);
         k.keeper.choose(Chosen {
             folders: vec![all.clone()],
+            ..Chosen::default()
         });
         k.once(|r| r.problem.is_some());
         let report = k.choose(&[all]);
@@ -1209,6 +1474,7 @@ mod tests {
         let before = reads();
         let again = Chosen {
             folders: vec![all.clone()],
+            ..Chosen::default()
         };
         k.keeper.choose(again.clone());
         k.once(|r| r.doing == Doing::Nothing && r.problem.is_some());
@@ -1305,7 +1571,10 @@ mod tests {
         already_kept(&dir, &["a.txt"]);
         let k = Kept::unlisted(dir, Chosen::default(), || false);
         let folders = vec![k.folder("")];
-        k.keeper.choose(Chosen { folders });
+        k.keeper.choose(Chosen {
+            folders,
+            ..Chosen::default()
+        });
         let report = k.once(|r| r.doing == Doing::WaitingForNames);
         assert_eq!(ready(&report), [(0, 0)]);
         assert!(report.bytes > 0);
@@ -1327,6 +1596,7 @@ mod tests {
         docs.on = true;
         let chosen = Chosen {
             folders: vec![docs],
+            ..Chosen::default()
         };
         let k = Kept::unlisted(dir, chosen, || false);
         k.engine.index_once();
@@ -1349,6 +1619,7 @@ mod tests {
         k.reader.index.get().unwrap().close().unwrap();
         k.keeper.choose(Chosen {
             folders: vec![k.folder("docs")],
+            ..Chosen::default()
         });
         k.once(|r| r.problem.is_some());
         assert_eq!(k.told("off/a.txt", "apples"), Recalled::Holds);
@@ -1407,7 +1678,10 @@ mod tests {
     fn nothing_is_read_on_battery_saver() {
         let k = Kept::new(&[("a.txt", "apples")], || true);
         let all = k.folder("");
-        k.keeper.choose(Chosen { folders: vec![all] });
+        k.keeper.choose(Chosen {
+            folders: vec![all],
+            ..Chosen::default()
+        });
         let report = k.once(|r| r.doing == Doing::Paused);
         assert_eq!(ready(&report), [(1, 0)]);
         assert_eq!(k.told("a.txt", "apples"), Recalled::Unknown);
@@ -1418,7 +1692,10 @@ mod tests {
         let k = Kept::new(&[("a.txt", "apples")], || false);
         let _first = Index::open(&k.dir.join("words")).unwrap();
         let all = k.folder("");
-        k.keeper.choose(Chosen { folders: vec![all] });
+        k.keeper.choose(Chosen {
+            folders: vec![all],
+            ..Chosen::default()
+        });
         let report = k.once(|r| r.problem.is_some());
         assert!(report.problem.unwrap().contains("Another copy"));
     }

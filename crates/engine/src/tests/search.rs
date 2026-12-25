@@ -328,7 +328,7 @@ fn search_answers_during_a_large_first_walk() {
     let t = std::thread::spawn(move || e.index_now());
     let mut seen = false;
     while !t.is_finished() {
-        if matches!(engine.status(), Status::Indexing { .. })
+        if matches!(engine.status(), Status::Indexing(_))
             && engine.search("", Sort::default()).unwrap().count() > 0
         {
             seen = true;

@@ -11,9 +11,12 @@ the published crate, as a diff to carry to the next version; this page says why.
 | [`iced_wgpu`](#iced_wgpu) | 0.14.0 | less GPU memory, a limit on how long a graphics driver may take to start, going on when the graphics card is lost | iced makes the atlas size a setting or starts it small, and falls back from a driver that hangs |
 | [`iced_tiny_skia`](#iced_tiny_skia) | 0.14.1 | the software renderer's speed | iced's software renderer does the same |
 | [`cryoglyph`](#cryoglyph) | 0.1.0 | sharper text | iced's own text renderer does gamma-aware coverage and subpixel smoothing, or the UI moves past iced 0.14 |
-| [`winit`](#winit) | 0.30.13, without examples, tests, the changelog, and the web, iOS and Orbital back ends | the soft keyboard and dark theme on Android, scale changes on X11 | winit's Android backend sends `Ime` events itself and its X11 one keeps the scale |
+| [`winit`](#winit) | 0.30.13, without examples, tests, the changelog, and the web, iOS and Orbital back ends | the soft keyboard and dark theme on Android, scale changes on X11, a window with a shadow and no title bar on Windows | winit's Android backend sends `Ime` events itself, its X11 one keeps the scale, and `with_undecorated_shadow` shows the whole client area |
 
 The tests of every copy but `winit` run in the gate's `ui` step.
+
+Two more are not crates and are not changed: [`tesseract`](#tesseract-and-leptonica) and
+`leptonica`, C++ and C, built by `crates/ocr/build.rs`.
 
 ## iced_graphics
 
@@ -65,6 +68,11 @@ The tests of every copy but `winit` run in the gate's `ui` step.
     ways, so the same height could give two rows of pixels.
   - Bold text in a font with no bold face is thickened: of a system font for some script the app
     loads only the regular file.
+- `src/text/fitted.rs` (new): small letters drawn as Windows draws them. A font says in its `gasp`
+  table up to which size its letters are to be fitted to the rows of pixels and not smoothed from
+  top to bottom (16 pixels for IBM Plex); swash smooths them at every size, which spread the flat
+  parts of a letter over two rows and read as blur. The rule and the shades of an edge (6 or 8
+  samples of a pixel's middle line) were measured on what DirectWrite draws.
 - `src/text/emoji.rs` (new): emoji drawn with gradients (`COLR` version 1, the Noto Color Emoji
   of recent Linux distributions), which swash does not draw. Gradients that go around a point
   are drawn in one colour, as tiny-skia has none.
@@ -190,6 +198,10 @@ It also allows `deprecated`: upstream calls `try_next`, which newer `futures` de
   far side too (`atlas/allocator.rs`): upstream's had none, and blended with what the texture
   held there. `image::tests` draws pictures of every shape and reads them back, where there is a
   graphics driver.
+- `src/image/cache.rs` and `src/image/atlas.rs` (`upload_alone`): a picture of 2 MB or more is
+  uploaded with the first frame that has it. Upstream gave it to its worker thread and drew
+  nothing in its place until a later frame, so the preview flashed at every photo and page it
+  went to, or back to. `image::tests` reads back that first frame.
 - `src/window/compositor.rs`, `window::prepare` (new): the app starts making the wgpu instance on
   a thread of its own once it knows it will open a window, and the compositor takes it when it
   is made for the backends it asks for. Making the instance loads the system's graphics
@@ -242,6 +254,16 @@ It also allows `deprecated`: upstream calls `try_next`, which newer `futures` de
 - `src/window/compositor.rs`, `Rules::processor`: an adapter that draws with the processor
   (llvmpipe, WARP) is passed over for iced's software renderer, which is better at it
   (`crates/ui/src/launch.rs` has the numbers), but for WARP once a card was lost.
+- `src/window/surface.rs` (new): on Windows with Direct3D 12, a window's frames are the content of a
+  DirectComposition visual, over a sheet of the program's background colour. A swapchain made for
+  the window itself, wgpu's way, has its last frame stretched to the window's new size from each
+  step of a resize until the next frame, so that all in it jumped up or down and back; a visual
+  shows it as it is. The sheet is what shows in the strip that a larger size uncovers, which is
+  see-through without it. Recorded from the screen of a PC with an RTX 2070 (2026-12-25), with the
+  bottom edge moved 8 pixels at a time: rows out of place in 348 of 782 frames wgpu's way, and in
+  none of 776 this way. With the top edge it is the footer that is a step late.
+  Where the visuals cannot be made, and with `WGPU_DX12_PRESENTATION_SYSTEM=hwnd`, it is wgpu's
+  way.
 - `src/window/compositor.rs`, `create_renderer`: what the renderer before it had on the card is let
   go at once; wgpu would hold on to it until the next frame.
 
@@ -268,8 +290,8 @@ references and the area of centred text.
 - `src/raster.rs`, `dimensions`: a picture given as pixels is measured by the size it says, not
   by making the copy it is drawn from. Laying out a PDF's pages made one of every page, in view
   or not: 4 MB each.
-- `src/text.rs`: glyphs are placed and drawn as with the graphics card (`text::glyph`), light
-  text's coverage raised alike. They are blended directly instead of through a tiny-skia pipeline each, and
+- `src/text.rs`: glyphs are placed and drawn as with the graphics card (`text::glyph`), their
+  coverage corrected alike. They are blended directly instead of through a tiny-skia pipeline each, and
   cached as coverage, not once per colour, so fading text is not rasterized again every frame.
 - `src/window/compositor.rs`: a font loaded since the last frame redraws the whole window.
 - `src/vector.rs`: installed fonts are read only once an SVG asks for one, for its words. Upstream
@@ -282,10 +304,10 @@ iced's wgpu text renderer. Where a glyph goes and its picture come from `iced_gr
 `text::glyph` (above), as they do for the software renderer.
 
 - `src/shader.wgsl`, `text_coverage`: iced blends on sRGB values (`web-colors`, an iced default),
-  which draws the anti-aliased edges of light text too faint, so light letters looked thin and
-  soft on dark grounds. Coverage is raised by `pow(coverage, exponent)`, the exponent going from
-  1 for dark text to `LIGHT_TEXT_EXPONENT` (0.7) for light text, part of the way to the
-  gamma-correct 1/2.2. Dark text is unchanged. `text::glyph::coverage` is the same in Rust.
+  which draws the edges of light text too faint and of dark text too heavy. Coverage is corrected
+  for the text's colour as DirectWrite does it, by a gamma and a contrast (`text::glyph::Tone`,
+  given to the pipeline as constants), which on Windows are the system's own. `Tone::corrected` is
+  the same in Rust. The formula is Windows Terminal's (MIT, `iced_graphics/LICENSE-MICROSOFT`).
 - `src/stripes.wgsl` and `src/cache.rs` (`BY_CHANNEL`): text smoothed by an LCD's stripes, whose
   pictures sit in the colour atlas. Each channel is covered by an amount of its own, which takes
   dual-source blending: `iced_wgpu`'s compositor asks the card for it only when such text is
@@ -325,7 +347,26 @@ hardware keys reached the app.
   left out.
 - `src/platform/windows.rs` (`WindowExtWindows::set_cloaked`): keeps a shown window off the
   screen, for `iced_winit`'s `Window::show`.
+- `src/platform_impl/windows/event_loop.rs` (`WM_NCCALCSIZE`) and `window_state.rs`
+  (`adjust_rect`): a window without decorations that has a shadow (the summon window) has one line
+  above its client area, which Windows needs for the shadow, and is that much higher. Upstream
+  moved the client area down by the line but left the window as high as it, so the last line lay
+  outside. Windows then squeezed each frame into the lines that show, 460 into 459, which blurred
+  all the text. The sizes winit answers do not tell.
 - `src/platform_impl/linux/x11/window.rs` (`refresh_dpi_for_monitor`): when the desktop's scale
   setting changes, the window keeps the new scale. Upstream sent the event with it but went on
   answering `scale_factor` with the old one, so the resize that follows put the window back to
   the old scale: a larger window with everything drawn small.
+
+## tesseract and leptonica
+
+Tesseract 5.5.6 reads scanned pages, and Leptonica 1.87.0 is the picture library it stands on. Both
+are the released sources, with nothing changed but files left out: Tesseract's training tools,
+older recognizer and output formats, and every Leptonica file that the program does not link.
+Neither is built with a library for reading picture files, since pages come as pixels.
+
+`crates/ocr/build.rs` compiles them with the `cc` crate, so a build needs a C++ compiler but no
+CMake. What their own build systems would generate (`config_auto.h`, `version.h`, `endianness.h`)
+is in `crates/ocr/native`. For a new version, copy its files over these, and add one that the
+linker asks for. A pull request that touches them is built and tested with Microsoft's
+compiler too (`.github/workflows/ocr.yml`).

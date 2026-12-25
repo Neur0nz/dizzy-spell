@@ -33,6 +33,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             roots,
             settings,
             admin,
+            listed,
             done,
         } = req;
         let roots = match normalise_roots(&roots, self.w.opt.walk.roots_are_places) {
@@ -44,7 +45,9 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             }
         };
         self.w.opt.admin = admin;
+        self.w.opt.walk.progress = Some(listed);
         let changed = self.change_places(roots, settings);
+        self.w.opt.walk.progress = None;
         self.w.opt.admin = None;
         let changed = changed?;
         // Run by the writer after everything sent before it.
@@ -340,6 +343,40 @@ mod tests {
         run.flush().unwrap();
         assert!(ix.find(&a).is_none(), "it came back");
         assert!(ix.find(&b.join("sub/new")).is_some());
+    }
+
+    /// A change of places counts what it lists, for whoever waits for it, and only until it is
+    /// done: what is listed after it is no part of it.
+    #[test]
+    fn a_change_of_places_says_how_far_it_is() {
+        use crate::Place;
+        use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+        let d = testkit::TempDir::new();
+        let base = crate::path::normalise(d.path()).unwrap();
+        let (a, b) = (base.join("a"), base.join("b"));
+        for r in [&a, &b] {
+            std::fs::create_dir_all(r.join("sub")).unwrap();
+            std::fs::write(r.join("sub/x"), b"1").unwrap();
+        }
+        let watcher = Watcher::new(std::slice::from_ref(&a), &WatchOptions::default()).unwrap();
+        let ix = live(&watcher.walk());
+        let mut run = Run::new(watcher, Live(ix.0.clone()));
+        let mut settings = run.w.opt.walk.settings.clone();
+        settings.places = vec![Place::index(&a), Place::index(&b)];
+        let listed = Arc::new(AtomicU64::new(0));
+        *run.w.places.lock().unwrap() = Some(PlacesRequest {
+            roots: vec![a.clone(), b.clone()],
+            settings,
+            admin: None,
+            listed: listed.clone(),
+            done: std::sync::mpsc::channel().0,
+        });
+        run.places_tick().unwrap();
+        assert!(ix.find(&b.join("sub/x")).is_some());
+        assert_eq!(listed.load(Relaxed), 2, "b's sub and x, and nothing of a");
+        std::fs::write(b.join("sub/y"), b"1").unwrap();
+        run.relist(&b.join("sub")).unwrap();
+        assert_eq!(listed.load(Relaxed), 2);
     }
 
     /// A folder taken back together with a place in it that is not there: one walk finds what
