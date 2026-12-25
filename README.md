@@ -1,9 +1,17 @@
 # Dizzy Spell
 
-**Find any file by name the moment you type it.** Dizzy Spell is a file-name search for
-Windows 10+ and Linux, in the spirit of voidtools Everything. It needs no admin rights and no
-background service: download one file, run it, and start typing. Or, on Windows, run the
-installer, which puts `dizzy` on your PATH, starts with Windows and keeps itself up to date.
+(_This page was largely written by a human; development is agent-driven._)
+
+**How is there no actually good alternative to voidtools' "Everything", or to PowerToys Run/Wox?**
+
+That is the question I couldn't figure out. People have created Rustyfiles, Arke, Argus and others,
+and while those are great, I often found myself wanting something else: a tool that answers "I want
+to find X on my drive as fast as possible", given whatever I remember about X. Dizzy Spell is what I
+ended up building.
+
+Dizzy Spell is a file-name search for Windows 10+, Linux and Android, in the spirit of voidtools'
+Everything. It needs no admin rights and no background service: download one file, run it, and start
+typing. Or run the installer.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/search-dark.png">
@@ -14,51 +22,24 @@ installer, which puts `dizzy` on your PATH, starts with Windows and keeps itself
   microsecond to about 2 ms on a desktop CPU (Intel i7-9700K), well inside one screen frame.
 - **Always current.** The index follows changes on disk as they happen and is saved, so the
   next start is searchable straight away. A 20-million-entry index opens in about 0.3 s.
-- **Small.** You choose how much memory it may use. A 20-million-entry Windows index fits in
-  about 415 MB, and typing still paints in about 2.3 ms.
+- **Small and respectful.** You choose how much memory it may use. A 20-million-entry Windows
+  index fits in about 415 MB, and typing still paints in about 2.3 ms.
 
-## Download
+## What Dizzy Spell does
 
-Get the latest release from the [releases page](../../releases/latest):
-
-| File | What |
-|---|---|
-| `DizzySpell-win-Setup.exe` | Installs both for Windows, for you alone (no admin), and keeps them up to date |
-| `dizzy-spell-windows.exe` | The search window, for Windows |
-| `dizzy-windows.exe` | The `dizzy` command-line search, for Windows |
-| `dizzy-spell-linux` | The search window, for Linux (x86-64) |
-| `dizzy-linux` | The `dizzy` command-line search, for Linux (x86-64) |
-| `dizzy-spell-linux-x86_64.tar.gz` | Both for Linux, with `install.sh` |
-| `THIRD-PARTY-LICENSES-*.txt` | The licences of the libraries, fonts and icons inside, per system |
-
-Each program is a single executable: put it anywhere and run it.
-
-- **Windows:** the programs are not signed yet, so SmartScreen may warn about an unknown publisher
-  the first time.
-- **Linux:** `chmod +x` it first. Or unpack the tarball and run `./install.sh` (add `--dz` for the
-  [folder jump](docs/guide/command-line.md#jumping-to-folders)): it puts both programs in `~/.local/bin` and Dizzy
-  Spell in the applications menu, with no root, and `./install.sh --uninstall` takes them out again.
-- **Android:** there is an app too, which you build yourself for now: see
-  [its readme](crates/android/README.md).
-
-## What it does
-
-- **Learns what you open.** The files you use most, for the words you typed, come above the rest.
-- **Forgives accents, case and the wrong keyboard.** `resume` finds `résumé`. With
-  [two layouts](docs/guide/keyboard-layouts.md) on, `ןמהםןבק`, typed while the keyboard was still
-  on Hebrew, finds `invoice`.
+- **Learns from previous searches.** Results are weighted by what you chose before, among other
+  things, so the likeliest ones can show above the rest.
 - **Catches up without rereading the disk.** On Windows a restart reads the NTFS change journal and
   lists only the folders that changed while it was closed.
-- **Handles network shares.** Many folders are listed at once, so a slow link costs far less, and a
-  share that is offline keeps its entries.
 - **Searches inside files.** `content:budget` reads PDF, Word, Excel, PowerPoint, OpenDocument and
   plain text. Folders you choose are read ahead, so their files show as you type.
-- **Shows what fills the disk**, as a map you can search and clean up from.
-- **Does the small things.** `20% of 350` shows the answer, `>ping example.com` opens a terminal,
+- **Helps with disk cleanup.** A map shows what fills the disk, and you can search it and clean up
+  from it.
+- **Has some nice extras.** `20% of 350` shows the answer, `>ping example.com` opens a terminal,
   `ps:` lists what is running and `kill:` closes it.
 - **Works in the terminal.** `dizzy` searches as you type, with previews, and `dz proj` jumps to the
-  folder you use most.
-- **Stays out of the way.** It lives in the tray, and Alt+Space summons it from anywhere.
+  folder you use most, zoxide style.
+- **And much more.**
 
 ## Searching
 
@@ -74,7 +55,7 @@ Each program is a single executable: put it anywhere and run it.
 The [guide](docs/README.md) has the [whole syntax](docs/guide/search-syntax.md), the window and the
 command line. `dizzy --help` lists the command line's options.
 
-## How fast
+## Performance
 
 | | |
 |---|---|
@@ -89,11 +70,19 @@ command line. `dizzy --help` lists the command line's options.
 [The results](docs/perf/results.md) shows what more kinds of search cost and how to measure your own
 computer, and [the algorithms](docs/algorithms.md) explains, with pictures, why it is fast.
 
-## Privacy
+## Download
 
-Your files' names, what is in them and what you open stay on your computer. Only the copy that the
-Windows installer sets up goes online by itself: once a day it asks GitHub for a new version.
-[Where things are kept](docs/guide/files.md) lists the app's files.
+Get the latest release from the [releases page](../../releases/latest). Each program is a single
+executable. A few notes for each system:
+
+- **Windows:** the programs are not signed yet, so SmartScreen may warn about an unknown publisher
+  the first time.
+- **Linux:** `chmod +x` it first. Or unpack the tarball and run `./install.sh` (add `--dz` for the
+  [folder jump](docs/guide/command-line.md#jumping-to-folders)): it puts the app and the
+  `dizzy` command in `~/.local/bin` and Dizzy Spell in the applications menu, with no root, and
+  `./install.sh --uninstall` takes them out again.
+- **Android:** there is an app too, which you build yourself for now: see
+  [its readme](crates/android/README.md).
 
 ## Contributing
 
