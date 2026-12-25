@@ -20,7 +20,7 @@ md4 = { version = "0.10", optional = true }
 md-5 = { workspace = true, optional = true }
 hmac = "0.12"
 sha2 = "0.10"
-aes = "0.8"
+aes = "0.9"
 cmac = "0.7"
 aes-gcm.workspace = true
 ccm = { version = "0.5", default-features = false }
