@@ -1,14 +1,14 @@
 //! `dizzy z` and `dizzy init`: jump to folders from the shell, ranked by the usage history.
 //!
-//! With no keywords `z` goes home; with one that names a folder, there. Otherwise the history
-//! ranks the folders it knows; when none matches, the index's folders do, shortest path first,
-//! and when no folder matches, the folders of the index's files that do. `-l` lists the
-//! candidates, `-i` asks which one (the shell's `dzi`). The hook records each change of folder
-//! with `dizzy add`.
+//! With no keywords `z` goes home; with one that names a folder, there. Otherwise the history and
+//! the index are looked through (`appcore::jump`), by the window's process while one runs
+//! (`appcore::running`). `-l` lists the candidates, `-i` asks which one (the shell's `dzi`). The
+//! hook records each change of folder with `dizzy add`.
 
 use crate::args::{absolute, plain, write_path, Stop};
 use crate::usage::{history, home};
-use engine::{fold_keywords, Engine, Sort};
+use appcore::jump::{from_history, from_index, Found, LISTED};
+use appcore::running;
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -17,7 +17,8 @@ use std::process::ExitCode;
 const HELP: &str = "\
   dizzy z [--] <keywords...>      the best folder for the keywords, as zoxide picks it
   dizzy z -l [--] <keywords...>   the candidates, with their scores
-  dizzy z -i [--] <keywords...>   ask which one";
+  dizzy z -i [--] <keywords...>   ask which one
+While Dizzy Spell runs it is asked for the answer; otherwise the saved index is read.";
 
 const INIT_HELP: &str = "\
   dizzy init bash|zsh|fish|powershell   the shell code for the jump command and its hook
@@ -28,59 +29,12 @@ const INIT_HELP: &str = "\
 /// The jump command's name when `--cmd` names none. Not `z`, so that it lives beside zoxide's.
 pub const DEFAULT_CMD: &str = "dz";
 
-/// Paths the index holds that match the keywords, fewest components first: `folder:` for
-/// folders, `file:` for files.
-fn from_index(
-    e: &Engine,
-    kind: &str,
-    words: &[String],
-    exclude: &Path,
-) -> Result<Vec<PathBuf>, String> {
-    const BLOCK: usize = 100_000;
-    let last = words.last().map_or("", String::as_str);
-    let h = e
-        .search(&format!("{kind} {}", quoted(last)), Sort::default())
-        .map_err(|err| err.to_string())?;
-    let kw = fold_keywords(words);
-    let mut found = Vec::new();
-    for at in (0..).step_by(BLOCK) {
-        let rows = h.try_rows(at, BLOCK).map_err(|err| err.to_string())?;
-        let whole = rows.len() == BLOCK;
-        let paths = rows.into_iter().map(|r| r.path);
-        found.extend(paths.filter(|p| p != exclude && engine::jump_matches(p, &kw)));
-        if !whole {
-            break;
-        }
-    }
-    // By name within a depth, as they came.
-    found.sort_by_cached_key(|p| (p.components().count(), p.clone()));
-    Ok(found)
-}
-
-/// The folders of the files that match, each once, in the files' order.
-fn file_folders(files: Vec<PathBuf>, exclude: &Path) -> Vec<PathBuf> {
-    let mut seen = std::collections::HashSet::new();
-    files
-        .into_iter()
-        .filter_map(|f| f.parent().map(Path::to_path_buf))
-        .filter(|d| d != exclude && seen.insert(d.clone()))
-        .collect()
-}
-
-/// A word as the query language reads it literally.
-fn quoted(w: &str) -> String {
-    format!("\"{}\"", w.replace('"', ""))
-}
-
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
     Jump,
     List,
     Ask,
 }
-
-/// A folder to jump to, with the history's score where it has one.
-type Found = (Option<f64>, PathBuf);
 
 pub fn z(args: &[OsString]) -> Result<ExitCode, Stop> {
     let mut mode = Mode::Jump;
@@ -119,20 +73,20 @@ pub fn z(args: &[OsString]) -> Result<ExitCode, Stop> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// The candidates for the keywords, best first, with the history's score where it has one.
+/// The candidates for the keywords, best first: from the window's process while one runs, as its
+/// index is in memory and up to date, and otherwise from the history and the saved index.
 fn candidates(words: &[String]) -> Result<Vec<Found>, String> {
     let cwd = std::env::current_dir().unwrap_or_default();
+    if let Some(found) = running::jump(words, &cwd) {
+        return Ok(found);
+    }
     let e = history()?;
-    let jumps = e.jump_candidates(words, Some(&cwd));
-    if !jumps.is_empty() {
-        return Ok(jumps.into_iter().map(|j| (Some(j.score), j.path)).collect());
+    let found = from_history(&e, words, &cwd);
+    if !found.is_empty() {
+        return Ok(found);
     }
     crate::read_index(&e)?;
-    let mut found = from_index(&e, "folder:", words, &cwd)?;
-    if found.is_empty() {
-        found = file_folders(from_index(&e, "file:", words, &cwd)?, &cwd);
-    }
-    Ok(found.into_iter().map(|p| (None, p)).collect())
+    from_index(&e, words, &cwd)
 }
 
 /// Of the candidates `found`, those `mode` prints. `ask` puts the question for `Ask`.
@@ -142,11 +96,11 @@ fn answer(
     ask: impl FnOnce(&[Found]) -> Result<Option<usize>, String>,
 ) -> Result<Vec<Found>, String> {
     if mode == Mode::Ask && !found.is_empty() {
-        found.truncate(20);
+        found.truncate(LISTED);
         let at = ask(&found)?.ok_or("nothing picked")?;
         return Ok(vec![found.swap_remove(at)]);
     }
-    found.truncate(if mode == Mode::List { 20 } else { 1 });
+    found.truncate(if mode == Mode::List { LISTED } else { 1 });
     Ok(found)
 }
 
@@ -602,14 +556,5 @@ mod tests {
         ] {
             assert_eq!(pick(2, typed), want, "{typed:?}");
         }
-    }
-
-    #[test]
-    fn a_files_folder_counts_once_and_never_the_current_one() {
-        let files = ["/p/a.txt", "/p/b.txt", "/q/c.txt", "/here/d.txt"].map(PathBuf::from);
-        assert_eq!(
-            file_folders(files.to_vec(), Path::new("/here")),
-            ["/p", "/q"].map(PathBuf::from)
-        );
     }
 }

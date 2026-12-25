@@ -1638,6 +1638,7 @@ dependencies = [
  "engine",
  "fend-core",
  "index-names",
+ "libc",
  "lilt",
  "oskit",
  "procs",
@@ -1645,6 +1646,7 @@ dependencies = [
  "serde_json",
  "testkit",
  "unicode-segmentation",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
