@@ -1,0 +1,23 @@
+[package]
+name = "faultfs"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "A FUSE passthrough for tests: read faults per file and byte range, and a slow disk for every read. Linux only."
+
+# Not in the workspace's default-members, so a bare `cargo build` or `cargo test` never builds
+# it or fuser. On other systems the library and the binary are empty.
+[target.'cfg(target_os = "linux")'.dependencies]
+fuser = "0.19"
+oskit = { path = "../oskit" }
+libc.workspace = true
+# The simulated device, one model with the pager's (docs/perf/device-model.md).
+index-core = { path = "../index-core" }
+
+[dev-dependencies]
+# The features the workspace's tests build index-names with, so that this crate's tests reuse
+# those builds of the index (`split_builds` in scripts/check.py).
+index-names = { path = "../index-names", features = ["test-support"] }
+testkit = { path = "../testkit" }
+engine = { path = "../engine" }

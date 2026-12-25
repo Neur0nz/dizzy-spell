@@ -1,0 +1,51 @@
+[package]
+name = "cli"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "dizzy"
+path = "src/main.rs"
+
+[dependencies]
+oskit = { path = "../oskit" }
+engine = { path = "../engine" }
+# The terminal interface (src/tui): the window's logic, drawn with ratatui.
+appcore = { path = "../appcore", package = "dizzy-appcore" }
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
+# Ratatui's own, asked for again for one feature: the terminal's copy sequence, over SSH.
+crossterm = { version = "0.29", features = ["osc52"] }
+# Names that read right to left are put in reading order here (src/tui/text.rs).
+unicode-bidi = "0.3"
+unicode-segmentation.workspace = true
+unicode-width = "0.2"
+# Whether the terminal's background is light or dark.
+terminal-colorsaurus = "1"
+# On Wayland the clipboard is asked for as Wayland has it: that of X11 may not reach its programs.
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
+opener = { version = "0.8", features = ["reveal"] }
+# The preview: the text of documents and of files in any encoding, read as the window reads it.
+content = { path = "../content", package = "dizzy-content" }
+filetext = { path = "../filetext" }
+# It leaves what no trash can hold where it is, network files on Windows among them.
+trash = { version = "5", default-features = false, features = ["freedesktop"] }
+mimalloc = { workspace = true, optional = true }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+# To give the terminal back before a signal ends the program; crossterm's own version.
+signal-hook = { version = "0.3", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+# How it asks Windows for the Recycle Bin: its own default, without which it does not build there.
+trash = { version = "5", default-features = false, features = ["coinit_apartmentthreaded"] }
+
+[dev-dependencies]
+testkit = { path = "../testkit" }
+
+[features]
+# mimalloc as the global allocator in place of the system's, for an A/B (docs/perf/memory.md).
+# Off by default: glibc's allocator, tuned, holds less; not measured on Windows yet.
+mimalloc = ["dep:mimalloc"]

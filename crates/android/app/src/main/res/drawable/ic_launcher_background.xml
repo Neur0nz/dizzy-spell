@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by crates/ui/assets/icon/make_icon.py: edit that, not this. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <gradient android:angle="270" android:startColor="#1d4fb3"
+        android:endColor="#0d2560" />
+</shape>

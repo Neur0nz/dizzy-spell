@@ -1,0 +1,14 @@
+[package]
+name = "oskit"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Small helpers around the operating system that several crates need the same: whole-file writes, path rules, the person's folders, the mount table."
+
+# No dependencies: every crate but index-core may use this one. What only one crate needs
+# stays in that crate.
+[dependencies]
+
+[dev-dependencies]
+testkit = { path = "../testkit" }

@@ -1,0 +1,650 @@
+//! Listing one folder at a time for callers on many threads, each call one folder, over one
+//! connection that keeps every folder asked for in flight at once, as far as the credits
+//! granted allow. A folder is one compound request (open, list, list again), and its close
+//! follows without waiting for it: one round trip for a folder that fits the buffer, where the
+//! operating system's client takes three or four, one folder per waiting thread.
+//!
+//! A walker that lists folders on threads of its own (the app's walk, which decides how many
+//! listings are in flight) calls `Lister::list` from each; one thread per connection sends the
+//! requests and reads the answers (`serve`). One connection serves every share of its server
+//! (`Lister::list_in`), each connected to the first time a folder on it is asked for.
+//!
+//! A server that is short of resources says so with a status (`server_busy`) rather than by granting
+//! fewer credits: Windows 10 and 11 allow 64 requests that may block at once (MS-SMB2,
+//! product behavior note 243) and answer STATUS_INSUFFICIENT_RESOURCES past that, credits or
+//! not. Such a folder fails with kind `BUSY`, so that the caller backs off and asks again
+//! rather than list it some other way at once, which would add to the load the server just
+//! refused. A status that ends the session (it expired, or the server dropped it) fails the
+//! connection, as a lost socket does, so that the caller signs in again.
+
+use crate::conn::{err, Conn};
+use crate::wire::{self, Entry};
+use std::collections::{HashMap, VecDeque};
+use std::io;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, Sender, SyncSender};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// The most closes sent as one compound.
+const CLOSES_AT_ONCE: usize = 32;
+
+/// Bytes the bundle's two listings ask for: most folders fit, and each costs one credit.
+const FIRST: u32 = 65536;
+
+/// While no folder is asked for, an ECHO this often keeps the connection: the socket's read
+/// timeout (60 s) would end it, and the next walk or rescan would sign in again, its first
+/// folder listed by the system's client meanwhile.
+pub const ECHO_EVERY: Duration = Duration::from_secs(30);
+
+/// How long a share the server refused is taken as refused, before it is asked for again: a
+/// NAS that just started answers before its volumes are there, and an encrypted share is
+/// refused until someone unlocks it.
+const REFUSED_FOR: Duration = Duration::from_secs(60);
+
+/// How long a connection is kept with no folder asked for. Then it is closed: a Windows PC
+/// shares among everyone 20 sessions, which an idle one should not hold for long. The share
+/// rescans of a share in use come sooner than this.
+pub const KEEP_IDLE: Duration = Duration::from_secs(600);
+
+/// The most folders in flight on one connection: past what servers grant credits for
+/// (Windows ~670 folders, Samba 8192 credits), so that the credits decide.
+const MOST_IN_FLIGHT: usize = 4096;
+
+/// What a listing failed with that is about the folder, not the connection.
+pub const STATUS_ACCESS_DENIED: u32 = 0xC000_0022;
+pub const STATUS_OBJECT_NAME_NOT_FOUND: u32 = 0xC000_0034;
+pub const STATUS_OBJECT_PATH_NOT_FOUND: u32 = 0xC000_003A;
+pub const STATUS_NOT_A_DIRECTORY: u32 = 0xC000_0103;
+
+/// What a server answers when it is short of resources: worth asking again later, not at once
+/// and not another way.
+pub const STATUS_INSUFFICIENT_RESOURCES: u32 = 0xC000_009A;
+pub const STATUS_NETWORK_BUSY: u32 = 0xC000_00BF;
+pub const STATUS_REQUEST_NOT_ACCEPTED: u32 = 0xC000_00D0;
+pub const STATUS_TOO_MANY_OPENED_FILES: u32 = 0xC000_011F;
+pub const STATUS_INSUFF_SERVER_RESOURCES: u32 = 0xC000_0205;
+
+/// What ends the session, or the share's connection: signing in again is the way on.
+pub const STATUS_NETWORK_NAME_DELETED: u32 = 0xC000_00C9;
+pub const STATUS_USER_SESSION_DELETED: u32 = 0xC000_0203;
+pub const STATUS_NETWORK_SESSION_EXPIRED: u32 = 0xC000_035C;
+
+/// The kind of error for a folder the server was too busy to list (`server_busy`).
+pub const BUSY: io::ErrorKind = io::ErrorKind::ResourceBusy;
+
+/// Whether `status` says the server is short of resources (`BUSY`).
+pub fn server_busy(status: u32) -> bool {
+    matches!(
+        status,
+        STATUS_INSUFFICIENT_RESOURCES
+            | STATUS_NETWORK_BUSY
+            | STATUS_REQUEST_NOT_ACCEPTED
+            | STATUS_TOO_MANY_OPENED_FILES
+            | STATUS_INSUFF_SERVER_RESOURCES
+    )
+}
+
+/// Whether `status` ends the connection's session or share: every request after it fails
+/// the same way until the caller signs in again.
+pub fn ends_session(status: u32) -> bool {
+    matches!(
+        status,
+        STATUS_NETWORK_NAME_DELETED | STATUS_USER_SESSION_DELETED | STATUS_NETWORK_SESSION_EXPIRED
+    )
+}
+
+/// The error for a folder the server refused with `status`: permission denied, not found,
+/// not a folder and busy by their kinds, so that a caller tells them apart as for its own
+/// client; anything else as `Other`, naming the status.
+pub fn status_error(status: u32) -> io::Error {
+    match status {
+        STATUS_ACCESS_DENIED => io::Error::from(io::ErrorKind::PermissionDenied),
+        STATUS_OBJECT_NAME_NOT_FOUND | STATUS_OBJECT_PATH_NOT_FOUND => {
+            io::Error::from(io::ErrorKind::NotFound)
+        }
+        STATUS_NOT_A_DIRECTORY => io::Error::from(io::ErrorKind::NotADirectory),
+        s if server_busy(s) => {
+            io::Error::new(BUSY, format!("the server is busy: status {s:#010x}"))
+        }
+        s => err(format!("the server answered status {s:#010x}")),
+    }
+}
+
+/// A connection that lists folders for callers on any thread. Dropping it ends its thread
+/// once the folders in flight are answered.
+pub struct Lister {
+    req: Sender<Req>,
+    wake: Sender<io::Result<Vec<u8>>>,
+    lost: Arc<AtomicBool>,
+    asked: AtomicUsize,
+}
+
+/// How a connection is kept while no folder is asked for (`Lister::keeping`).
+#[derive(Clone, Copy, Debug)]
+struct Keep {
+    echo_every: Duration,
+    idle: Duration,
+}
+
+struct Req {
+    /// The share, or `None` for the one the connection was opened to.
+    share: Option<String>,
+    path: String,
+    reply: SyncSender<io::Result<Vec<Entry>>>,
+}
+
+/// A share as the serving thread knows it.
+enum Tree {
+    Up(u32),
+    /// Its TREE_CONNECT is in flight; the folders asked for meanwhile.
+    Connecting(Vec<Req>),
+    /// Refused, with the status, and when: every folder on it fails the same way for
+    /// `REFUSED_FOR`.
+    Refused(u32, Instant),
+}
+
+/// The kind of error for every listing once the connection is lost: a caller then lists with
+/// its own client instead.
+pub const LOST: io::ErrorKind = io::ErrorKind::ConnectionAborted;
+
+impl Lister {
+    /// Serve listings over `c`, on a thread of its own. While nothing is asked for, an ECHO
+    /// every `ECHO_EVERY` keeps the connection, for `KEEP_IDLE`; then it is closed, and
+    /// counts as lost.
+    pub fn new(c: Conn) -> io::Result<Lister> {
+        Lister::keeping(c, ECHO_EVERY, KEEP_IDLE)
+    }
+
+    /// `new`, with an ECHO every `echo_every` while idle, closed after `idle` with nothing
+    /// asked for.
+    pub fn keeping(c: Conn, echo_every: Duration, idle: Duration) -> io::Result<Lister> {
+        let keep = Keep { echo_every, idle };
+        let (req, rx) = channel();
+        let wake = c.waker();
+        let lost = Arc::new(AtomicBool::new(false));
+        let l = lost.clone();
+        std::thread::Builder::new()
+            .name("dizzy-smb".into())
+            .spawn(move || serve(c, rx, &l, keep))?;
+        Ok(Lister {
+            req,
+            wake,
+            lost,
+            asked: AtomicUsize::new(0),
+        })
+    }
+
+    /// The entries of the folder at `path` in the share the connection was opened to (`a\b`,
+    /// or "" for its top), `.` and `..` left out. A folder the server refuses fails with
+    /// `status_error`'s kinds; every listing fails with kind `LOST` once the connection has
+    /// failed.
+    pub fn list(&self, path: &str) -> io::Result<Vec<Entry>> {
+        self.ask(None, path)
+    }
+
+    /// `list`, for a folder on `share` of the same server: connected to on this connection
+    /// the first time one of its folders is asked for. A share the server refuses fails each
+    /// of its folders with `status_error`'s kinds.
+    pub fn list_in(&self, share: &str, path: &str) -> io::Result<Vec<Entry>> {
+        self.ask(Some(share), path)
+    }
+
+    fn ask(&self, share: Option<&str>, path: &str) -> io::Result<Vec<Entry>> {
+        let lost = || io::Error::new(LOST, "the connection to the share was lost");
+        if self.lost() {
+            return Err(lost());
+        }
+        let (reply, answer) = sync_channel(1);
+        self.asked.fetch_add(1, Ordering::Relaxed);
+        let got = (|| {
+            self.req
+                .send(Req {
+                    share: share.map(str::to_string),
+                    path: path.to_string(),
+                    reply,
+                })
+                .map_err(|_| lost())?;
+            // The thread may be waiting for an answer from the server: wake it to send this.
+            let _ = self.wake.send(Ok(Vec::new()));
+            answer.recv().map_err(|_| lost())?
+        })();
+        self.asked.fetch_sub(1, Ordering::Relaxed);
+        got
+    }
+
+    /// Folders asked for and not answered yet: how busy this connection is.
+    pub fn in_flight(&self) -> usize {
+        self.asked.load(Ordering::Relaxed)
+    }
+
+    /// Whether the connection failed: every listing fails from then on.
+    pub fn lost(&self) -> bool {
+        self.lost.load(Ordering::Relaxed)
+    }
+}
+
+impl Drop for Lister {
+    fn drop(&mut self) {
+        // Ends the thread's wait for requests, or its wait for answers.
+        let _ = self.wake.send(Ok(Vec::new()));
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Create,
+    /// The first listing of a bundle.
+    First,
+    /// A listing after which "no more files" ends the folder.
+    Rest,
+    Close,
+}
+
+/// A request that waits for credits.
+#[derive(Clone, Copy, Debug)]
+enum Later {
+    /// List more of an open folder (its file ID, flags).
+    Query([u8; 16], u8),
+    Close([u8; 16]),
+}
+
+struct Folder {
+    /// The tree ID of its share.
+    tree: u32,
+    reply: Option<SyncSender<io::Result<Vec<Entry>>>>,
+    entries: Vec<Entry>,
+    file_id: Option<[u8; 16]>,
+    /// The status the server refused the folder with, or a malformed answer.
+    failed: Option<io::Error>,
+    /// Opened the plain way, its listings and close each waiting for the one before: a
+    /// bundle that did not fit the credits granted. Done when its close is answered.
+    plain: bool,
+    /// Answers still awaited for its open and listings; its close waits for all of them.
+    awaited: u32,
+    ended: bool,
+    more: Option<u8>,
+}
+
+fn serve(mut c: Conn, rx: Receiver<Req>, lost: &AtomicBool, keep: Keep) {
+    let mut slots: Vec<Option<Folder>> = Vec::new();
+    let mut waiting: VecDeque<Req> = VecDeque::new();
+    if let Err(e) = serve_on(&mut c, &rx, &mut slots, &mut waiting, keep) {
+        lost.store(true, Ordering::Relaxed);
+        // Closed now: the server counts the session until then, and the lister may be kept
+        // long after.
+        drop(c);
+        let fail = |reply: SyncSender<io::Result<Vec<Entry>>>| {
+            let _ = reply.send(Err(io::Error::new(LOST, e.to_string())));
+        };
+        for f in slots.into_iter().flatten() {
+            if let Some(r) = f.reply {
+                fail(r);
+            }
+        }
+        for r in waiting {
+            fail(r.reply);
+        }
+        // Callers that sent before seeing `lost` are answered until the lister is dropped.
+        while let Ok(r) = rx.recv() {
+            fail(r.reply);
+        }
+    }
+}
+
+/// Answer the requests from `rx` until every sender is gone and nothing is in flight.
+fn serve_on(
+    c: &mut Conn,
+    rx: &Receiver<Req>,
+    slots: &mut Vec<Option<Folder>>,
+    waiting: &mut VecDeque<Req>,
+    keep: Keep,
+) -> io::Result<()> {
+    let buffer: u32 = if c.multi_credit() { 1 << 20 } else { 65536 };
+    let buffer = buffer.clamp(1, c.max_transact.clamp(1, 16 << 20));
+    let charge = (1 + (buffer - 1) / 65536) as u16;
+    let first = buffer.min(FIRST);
+    let mut free: Vec<usize> = Vec::new();
+    let mut busy = 0usize;
+    let mut pending: HashMap<u64, (usize, Kind)> = HashMap::new();
+    let mut later: VecDeque<(usize, Later)> = VecDeque::new();
+    let mut closes: Vec<(u32, [u8; 16])> = Vec::new();
+    let mut parsed = Vec::new();
+    let mut open = true;
+    // Shares by their names in lower case (servers compare them so), and the TREE_CONNECTs
+    // in flight by message ID.
+    let mut trees: HashMap<String, Tree> = HashMap::new();
+    let mut connecting: HashMap<u64, String> = HashMap::new();
+    let own_tree = c.tree_id();
+    // Since when nothing has been asked for, while nothing is.
+    let mut quiet_since: Option<Instant> = None;
+    loop {
+        // Every request sent so far, without waiting.
+        loop {
+            match rx.try_recv() {
+                Ok(r) => {
+                    quiet_since = None;
+                    waiting.push_back(r);
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    open = false;
+                    break;
+                }
+            }
+        }
+        let granted = c.credits() as usize;
+        let idle = pending.is_empty() && connecting.is_empty();
+        if (closes.len() >= CLOSES_AT_ONCE || (!closes.is_empty() && idle)) && granted >= 1 {
+            let n = closes.len().min(granted).min(CLOSES_AT_ONCE);
+            let bodies: Vec<(u32, Vec<u8>)> = closes
+                .drain(..n)
+                .map(|(tree, id)| (tree, wire::close(id)))
+                .collect();
+            let reqs: Vec<_> = bodies
+                .iter()
+                .map(|(tree, b)| (*tree, wire::CLOSE, 1, b.as_slice()))
+                .collect();
+            for id in c.send_each(&reqs, false)? {
+                pending.insert(id, (usize::MAX, Kind::Close));
+            }
+        }
+        while let Some(&(slot, l)) = later.front() {
+            let credits = c.credits();
+            let idle = pending.is_empty() && connecting.is_empty();
+            let (cost, size) = match l {
+                Later::Query(..) if credits >= u32::from(charge) => (charge, buffer),
+                // Nothing in flight will grant more credits: list with what is granted.
+                Later::Query(..) if credits >= 1 && idle => {
+                    let n = credits as u16;
+                    (n, buffer.min(u32::from(n) * 65536))
+                }
+                Later::Close(..) if credits >= 1 => (1, 0),
+                _ => break,
+            };
+            later.pop_front();
+            let tree = slots[slot].as_ref().map_or(own_tree, |f| f.tree);
+            match l {
+                Later::Query(id, flags) => {
+                    let ids = c.send_to(
+                        tree,
+                        &[(
+                            wire::QUERY_DIRECTORY,
+                            cost,
+                            wire::query_directory(id, flags, size),
+                        )],
+                        false,
+                    )?;
+                    pending.insert(ids[0], (slot, Kind::Rest));
+                }
+                Later::Close(id) => {
+                    let ids = c.send_to(tree, &[(wire::CLOSE, 1, wire::close(id))], false)?;
+                    pending.insert(ids[0], (slot, Kind::Close));
+                }
+            }
+        }
+        while later.is_empty() && busy < MOST_IN_FLIGHT {
+            let Some(r) = waiting.pop_front() else {
+                break;
+            };
+            // The folder's share: connected, refused, or to connect to first.
+            let tree = match &r.share {
+                None if own_tree != 0 => own_tree,
+                None => {
+                    let _ = r.reply.send(Err(err("no share named for the folder")));
+                    continue;
+                }
+                Some(name) => {
+                    let key = name.to_lowercase();
+                    if matches!(trees.get(&key),
+                        Some(Tree::Refused(_, at)) if at.elapsed() >= REFUSED_FOR)
+                    {
+                        trees.remove(&key);
+                    }
+                    match trees.get_mut(&key) {
+                        Some(Tree::Up(id)) => *id,
+                        Some(Tree::Refused(status, _)) => {
+                            let _ = r.reply.send(Err(status_error(*status)));
+                            continue;
+                        }
+                        Some(Tree::Connecting(asked)) => {
+                            asked.push(r);
+                            continue;
+                        }
+                        None => {
+                            if c.credits() < 1 {
+                                waiting.push_front(r);
+                                break;
+                            }
+                            let body = c.tree_connect_request(name);
+                            let ids = c.send_to(0, &[(wire::TREE_CONNECT, 1, body)], false)?;
+                            connecting.insert(ids[0], key.clone());
+                            trees.insert(key, Tree::Connecting(vec![r]));
+                            continue;
+                        }
+                    }
+                }
+            };
+            let credits = c.credits();
+            let bundle = credits >= 3;
+            // A bundle that does not fit the credits granted, with nothing in flight to grant
+            // more, is opened the plain way: one credit for the open.
+            let idle = pending.is_empty() && connecting.is_empty();
+            if !bundle && !(credits >= 1 && idle) {
+                waiting.push_front(r);
+                break;
+            }
+            let slot = free.pop().unwrap_or_else(|| {
+                slots.push(None);
+                slots.len() - 1
+            });
+            let open_req = (wire::CREATE, 1, wire::create_dir(&r.path));
+            slots[slot] = Some(Folder {
+                tree,
+                reply: Some(r.reply),
+                entries: Vec::new(),
+                file_id: None,
+                failed: None,
+                plain: !bundle,
+                awaited: if bundle { 3 } else { 1 },
+                ended: false,
+                more: None,
+            });
+            busy += 1;
+            if bundle {
+                let q = |flags| {
+                    (
+                        wire::QUERY_DIRECTORY,
+                        1,
+                        wire::query_directory(wire::RELATED_FILE, flags, first),
+                    )
+                };
+                let ids = c.send_to(tree, &[open_req, q(wire::RESTART_SCANS), q(0)], true)?;
+                pending.insert(ids[0], (slot, Kind::Create));
+                pending.insert(ids[1], (slot, Kind::First));
+                pending.insert(ids[2], (slot, Kind::Rest));
+            } else {
+                let ids = c.send_to(tree, &[open_req], false)?;
+                pending.insert(ids[0], (slot, Kind::Create));
+            }
+        }
+        if pending.is_empty() && connecting.is_empty() {
+            if !later.is_empty() || busy > 0 {
+                return Err(err(format!(
+                    "nothing in flight and {} credits granted: {busy} folders open, {} \
+                     requests waiting",
+                    c.credits(),
+                    later.len()
+                )));
+            }
+            if !waiting.is_empty() {
+                // No credits at all with nothing in flight: the server will grant none.
+                return Err(err("the server granted no credits"));
+            }
+            if !open {
+                return Ok(());
+            }
+            // Nothing to do: wait for a request (a wake-up frame comes with each), keeping the
+            // connection with an ECHO now and then for a while.
+            let since = *quiet_since.get_or_insert_with(Instant::now);
+            match rx.recv_timeout(keep.echo_every) {
+                Ok(r) => {
+                    quiet_since = None;
+                    waiting.push_back(r);
+                }
+                Err(RecvTimeoutError::Timeout) if since.elapsed() >= keep.idle => {
+                    return Err(io::Error::new(
+                        LOST,
+                        "closed after a while with nothing to list",
+                    ));
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    if c.credits() >= 1 {
+                        let ids = c.send(&[(wire::ECHO, 1, wire::echo())], false)?;
+                        // Answered like a batched close: nothing waits on it.
+                        pending.insert(ids[0], (usize::MAX, Kind::Close));
+                    }
+                }
+                Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            }
+            continue;
+        }
+        let frame = c.recv()?;
+        if frame.is_empty() {
+            continue;
+        }
+        for r in wire::responses(&frame).map_err(err)? {
+            if r.interim() {
+                continue;
+            }
+            if ends_session(r.status) {
+                return Err(io::Error::new(
+                    LOST,
+                    format!("the server ended the session: status {:#010x}", r.status),
+                ));
+            }
+            if let Some(key) = connecting.remove(&r.message_id) {
+                let (now, status) = match c.tree_connected(&r) {
+                    Ok(id) => (Tree::Up(id), wire::STATUS_SUCCESS),
+                    // A share that needs what this connection lacks (encryption) is refused as
+                    // the server would refuse it.
+                    Err(_) if r.status == wire::STATUS_SUCCESS => (
+                        Tree::Refused(STATUS_ACCESS_DENIED, Instant::now()),
+                        STATUS_ACCESS_DENIED,
+                    ),
+                    Err(_) => (Tree::Refused(r.status, Instant::now()), r.status),
+                };
+                // A share the server was too busy to connect to is asked for again with the
+                // next folder on it, not refused for good.
+                let was = if server_busy(status) {
+                    trees.remove(&key)
+                } else {
+                    trees.insert(key, now)
+                };
+                if let Some(Tree::Connecting(asked)) = was {
+                    if status == wire::STATUS_SUCCESS {
+                        // Asked first, so listed first.
+                        for a in asked.into_iter().rev() {
+                            waiting.push_front(a);
+                        }
+                    } else {
+                        for a in asked {
+                            let _ = a.reply.send(Err(status_error(status)));
+                        }
+                    }
+                }
+                continue;
+            }
+            let Some((slot, kind)) = pending.remove(&r.message_id) else {
+                continue;
+            };
+            if slot == usize::MAX {
+                continue;
+            }
+            let Some(f) = slots[slot].as_mut() else {
+                continue;
+            };
+            let mut done = kind == Kind::Close;
+            if kind != Kind::Close {
+                f.awaited -= 1;
+                match kind {
+                    Kind::Create => {
+                        let id = if r.status == wire::STATUS_SUCCESS {
+                            r.body().get(64..80).map(|s| s.try_into().unwrap())
+                        } else {
+                            None
+                        };
+                        if id.is_some() {
+                            f.file_id = id;
+                            if f.plain {
+                                f.more = Some(wire::RESTART_SCANS);
+                            }
+                        } else {
+                            if f.failed.is_none() {
+                                f.failed = Some(if r.status == wire::STATUS_SUCCESS {
+                                    err("an open answer too short to hold the file ID")
+                                } else {
+                                    status_error(r.status)
+                                });
+                            }
+                            f.ended = true;
+                        }
+                    }
+                    _ => {
+                        if f.failed.is_none() {
+                            match r.status {
+                                wire::STATUS_SUCCESS => {
+                                    parsed.clear();
+                                    let off = r.u16_at(2) as usize;
+                                    let len = r.u32_at(4) as usize;
+                                    match wire::entries(r.buffer(off, len), &mut parsed) {
+                                        Ok(()) => f.entries.append(&mut parsed),
+                                        Err(e) => f.failed = Some(err(e)),
+                                    }
+                                }
+                                wire::STATUS_NO_MORE_FILES => {}
+                                s => f.failed = Some(status_error(s)),
+                            }
+                        }
+                        if kind == Kind::Rest {
+                            if f.failed.is_some() || r.status != wire::STATUS_SUCCESS {
+                                f.ended = true;
+                            } else {
+                                f.more = Some(0);
+                            }
+                        }
+                    }
+                }
+                if f.ended {
+                    if f.awaited == 0 {
+                        // Listed to the end, or failed: answer now, close after.
+                        if let Some(reply) = f.reply.take() {
+                            let got = match f.failed.take() {
+                                Some(e) => Err(e),
+                                None => Ok(std::mem::take(&mut f.entries)),
+                            };
+                            let _ = reply.send(got);
+                        }
+                        match f.file_id {
+                            Some(id) if f.plain => later.push_back((slot, Later::Close(id))),
+                            Some(id) => {
+                                closes.push((f.tree, id));
+                                done = true;
+                            }
+                            None => done = true,
+                        }
+                    }
+                } else if let (Some(flags), Some(id)) = (f.more, f.file_id) {
+                    f.more = None;
+                    f.awaited += 1;
+                    later.push_back((slot, Later::Query(id, flags)));
+                }
+            }
+            if done {
+                slots[slot] = None;
+                busy -= 1;
+                free.push(slot);
+            }
+        }
+    }
+}

@@ -1,0 +1,33 @@
+{
+  "environment": {
+    "cpu_flags": "avx2,bmi1,popcnt,avx512f",
+    "profile": "gate",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)"
+  },
+  "scenarios": {
+    "build": {
+      "instructions": 209697229,
+      "result": "corpus 1 scenario build result 60000"
+    },
+    "changes": {
+      "instructions": 93492459,
+      "result": "corpus 1 scenario changes result 6"
+    },
+    "counts": {
+      "instructions": 17831520,
+      "result": "corpus 1 scenario counts result 115011"
+    },
+    "merge": {
+      "instructions": 20934286,
+      "result": "corpus 1 scenario merge result 62096"
+    },
+    "names": {
+      "instructions": 1999148,
+      "result": "corpus 1 scenario names result 60742"
+    },
+    "rows": {
+      "instructions": 10697964,
+      "result": "corpus 1 scenario rows result 129042"
+    }
+  }
+}

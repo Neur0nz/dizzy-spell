@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The window's surface colour in the light theme of each look (`Look::ground` in
+     crates/appcore/src/themes.rs), for what shows before the window draws. A test in
+     tokens.rs there compares them. -->
+<resources>
+    <color name="surface_dizzy">#ffffff</color>
+    <color name="surface_paper">#fbf6ec</color>
+    <color name="surface_pine">#f8fbf7</color>
+    <color name="surface_catppuccin">#eff1f5</color>
+    <color name="surface_nord">#f7f9fb</color>
+    <color name="surface_gruvbox">#fbf1c7</color>
+    <color name="surface_dizzy_black">#ffffff</color>
+    <color name="surface_paper_black">#fbf6ec</color>
+    <color name="surface_pine_black">#f8fbf7</color>
+    <color name="surface_catppuccin_black">#eff1f5</color>
+    <color name="surface_nord_black">#f7f9fb</color>
+    <color name="surface_gruvbox_black">#fbf1c7</color>
+    <color name="surface_contrast">#ffffff</color>
+</resources>

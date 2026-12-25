@@ -1,0 +1,397 @@
+{
+  "corpus": "corpus 1 entries 500000",
+  "queries": {
+    "hdd,virtual | con": {
+      "model_ms": 5.585,
+      "pages": 3,
+      "reads": 1,
+      "result": "30 Some(25199)",
+      "wasted": 0
+    },
+    "hdd,virtual | con sort=Size": {
+      "model_ms": 48.22,
+      "pages": 492,
+      "reads": 35,
+      "result": "30 Some(25199)",
+      "wasted": 0
+    },
+    "hdd,virtual | config": {
+      "model_ms": 5.585,
+      "pages": 3,
+      "reads": 1,
+      "result": "30 Some(25199)",
+      "wasted": 0
+    },
+    "hdd,virtual | dm:last30d +count": {
+      "model_ms": 48.22,
+      "pages": 492,
+      "reads": 35,
+      "result": "30 Some(37706)",
+      "wasted": 0
+    },
+    "hdd,virtual | e": {
+      "model_ms": 5.585,
+      "pages": 3,
+      "reads": 1,
+      "result": "30 Some(249658)",
+      "wasted": 0
+    },
+    "hdd,virtual | lib sort=Modified": {
+      "model_ms": 120.946,
+      "pages": 465,
+      "reads": 46,
+      "result": "30 Some(24779)",
+      "wasted": 1
+    },
+    "hdd,virtual | re tabs": {
+      "model_ms": 0.0,
+      "pages": 0,
+      "reads": 0,
+      "result": "49718 [13650, 9029]",
+      "wasted": 0
+    },
+    "hdd,virtual | report_1": {
+      "model_ms": 5.531,
+      "pages": 1,
+      "reads": 1,
+      "result": "30 Some(3741)",
+      "wasted": 0
+    },
+    "hdd,virtual | size:<1k e tabs": {
+      "model_ms": 21.953,
+      "pages": 489,
+      "reads": 32,
+      "result": "109397 [26626, 17656]",
+      "wasted": 0
+    },
+    "hdd,virtual | size:>100mb": {
+      "model_ms": 48.22,
+      "pages": 492,
+      "reads": 35,
+      "result": "30 Some(37742)",
+      "wasted": 0
+    },
+    "hdd,virtual | size:>100mb count": {
+      "model_ms": 0.0,
+      "pages": 0,
+      "reads": 0,
+      "result": "0 Some(37742)",
+      "wasted": 0
+    },
+    "hdd,virtual | size:>1mb lib +count": {
+      "model_ms": 21.953,
+      "pages": 489,
+      "reads": 32,
+      "result": "30 Some(6634)",
+      "wasted": 0
+    },
+    "hdd,virtual | size:>1mb sort=Size": {
+      "model_ms": 0.0,
+      "pages": 0,
+      "reads": 0,
+      "result": "30 Some(133417)",
+      "wasted": 0
+    },
+    "hdd,virtual | sort=Size": {
+      "model_ms": 0.0,
+      "pages": 0,
+      "reads": 0,
+      "result": "30 Some(500000)",
+      "wasted": 0
+    },
+    "hdd,virtual | tiny c date": {
+      "model_ms": 424.959,
+      "pages": 84,
+      "reads": 80,
+      "result": "30 Some(125098)",
+      "wasted": 0
+    },
+    "hdd,virtual | tiny c name": {
+      "model_ms": 175.798,
+      "pages": 51,
+      "reads": 33,
+      "result": "30 Some(125098)",
+      "wasted": 0
+    },
+    "hdd,virtual | tiny c size": {
+      "model_ms": 430.52,
+      "pages": 87,
+      "reads": 81,
+      "result": "30 Some(125098)",
+      "wasted": 0
+    },
+    "hdd,virtual | tiny c tree": {
+      "model_ms": 80.138,
+      "pages": 22,
+      "reads": 15,
+      "result": "30 Some(125098)",
+      "wasted": 0
+    },
+    "hdd,virtual | tiny con date": {
+      "model_ms": 388.069,
+      "pages": 84,
+      "reads": 74,
+      "result": "30 Some(25199)",
+      "wasted": 0
+    },
+    "hdd,virtual | tiny con name": {
+      "model_ms": 186.346,
+      "pages": 51,
+      "reads": 35,
+      "result": "30 Some(25199)",
+      "wasted": 0
+    },
+    "hdd,virtual | tiny con size": {
+      "model_ms": 403.865,
+      "pages": 84,
+      "reads": 77,
+      "result": "30 Some(25199)",
+      "wasted": 0
+    },
+    "hdd,virtual | tiny con tree": {
+      "model_ms": 58.907,
+      "pages": 16,
+      "reads": 11,
+      "result": "30 Some(25199)",
+      "wasted": 0
+    },
+    "hdd,virtual | tiny conf date": {
+      "model_ms": 388.068,
+      "pages": 84,
+      "reads": 74,
+      "result": "30 Some(25199)",
+      "wasted": 0
+    },
+    "hdd,virtual | tiny conf name": {
+      "model_ms": 186.349,
+      "pages": 51,
+      "reads": 35,
+      "result": "30 Some(25199)",
+      "wasted": 0
+    },
+    "hdd,virtual | tiny conf size": {
+      "model_ms": 403.863,
+      "pages": 84,
+      "reads": 77,
+      "result": "30 Some(25199)",
+      "wasted": 0
+    },
+    "hdd,virtual | tiny conf tree": {
+      "model_ms": 64.235,
+      "pages": 18,
+      "reads": 12,
+      "result": "30 Some(25199)",
+      "wasted": 0
+    },
+    "hdd,virtual | tiny config size:>100mb name": {
+      "model_ms": 778.636,
+      "pages": 225,
+      "reads": 154,
+      "result": "30 Some(1829)",
+      "wasted": 0
+    },
+    "hdd,virtual | zzqq": {
+      "model_ms": 0.0,
+      "pages": 0,
+      "reads": 0,
+      "result": "0 Some(0)",
+      "wasted": 0
+    },
+    "sata-ssd,virtual | con": {
+      "model_ms": 0.234,
+      "pages": 3,
+      "reads": 1,
+      "result": "30 Some(25199)",
+      "wasted": 0
+    },
+    "sata-ssd,virtual | con sort=Size": {
+      "model_ms": 5.417,
+      "pages": 492,
+      "reads": 35,
+      "result": "30 Some(25199)",
+      "wasted": 0
+    },
+    "sata-ssd,virtual | config": {
+      "model_ms": 0.234,
+      "pages": 3,
+      "reads": 1,
+      "result": "30 Some(25199)",
+      "wasted": 0
+    },
+    "sata-ssd,virtual | dm:last30d +count": {
+      "model_ms": 5.417,
+      "pages": 492,
+      "reads": 35,
+      "result": "30 Some(37706)",
+      "wasted": 0
+    },
+    "sata-ssd,virtual | e": {
+      "model_ms": 0.234,
+      "pages": 3,
+      "reads": 1,
+      "result": "30 Some(249658)",
+      "wasted": 0
+    },
+    "sata-ssd,virtual | lib sort=Modified": {
+      "model_ms": 5.678,
+      "pages": 465,
+      "reads": 46,
+      "result": "30 Some(24779)",
+      "wasted": 1
+    },
+    "sata-ssd,virtual | re tabs": {
+      "model_ms": 0.0,
+      "pages": 0,
+      "reads": 0,
+      "result": "49718 [13650, 9029]",
+      "wasted": 0
+    },
+    "sata-ssd,virtual | report_1": {
+      "model_ms": 0.215,
+      "pages": 1,
+      "reads": 1,
+      "result": "30 Some(3741)",
+      "wasted": 0
+    },
+    "sata-ssd,virtual | size:<1k e tabs": {
+      "model_ms": 4.974,
+      "pages": 489,
+      "reads": 32,
+      "result": "109397 [26626, 17656]",
+      "wasted": 0
+    },
+    "sata-ssd,virtual | size:>100mb": {
+      "model_ms": 5.417,
+      "pages": 492,
+      "reads": 35,
+      "result": "30 Some(37742)",
+      "wasted": 0
+    },
+    "sata-ssd,virtual | size:>100mb count": {
+      "model_ms": 0.0,
+      "pages": 0,
+      "reads": 0,
+      "result": "0 Some(37742)",
+      "wasted": 0
+    },
+    "sata-ssd,virtual | size:>1mb lib +count": {
+      "model_ms": 5.374,
+      "pages": 489,
+      "reads": 32,
+      "result": "30 Some(6634)",
+      "wasted": 0
+    },
+    "sata-ssd,virtual | size:>1mb sort=Size": {
+      "model_ms": 0.0,
+      "pages": 0,
+      "reads": 0,
+      "result": "30 Some(133417)",
+      "wasted": 0
+    },
+    "sata-ssd,virtual | sort=Size": {
+      "model_ms": 0.0,
+      "pages": 0,
+      "reads": 0,
+      "result": "30 Some(500000)",
+      "wasted": 0
+    },
+    "sata-ssd,virtual | tiny c date": {
+      "model_ms": 7.028,
+      "pages": 84,
+      "reads": 80,
+      "result": "30 Some(125098)",
+      "wasted": 0
+    },
+    "sata-ssd,virtual | tiny c name": {
+      "model_ms": 1.796,
+      "pages": 51,
+      "reads": 33,
+      "result": "30 Some(125098)",
+      "wasted": 0
+    },
+    "sata-ssd,virtual | tiny c size": {
+      "model_ms": 8.453,
+      "pages": 87,
+      "reads": 81,
+      "result": "30 Some(125098)",
+      "wasted": 0
+    },
+    "sata-ssd,virtual | tiny c tree": {
+      "model_ms": 1.65,
+      "pages": 22,
+      "reads": 15,
+      "result": "30 Some(125098)",
+      "wasted": 0
+    },
+    "sata-ssd,virtual | tiny con date": {
+      "model_ms": 6.214,
+      "pages": 84,
+      "reads": 74,
+      "result": "30 Some(25199)",
+      "wasted": 0
+    },
+    "sata-ssd,virtual | tiny con name": {
+      "model_ms": 1.806,
+      "pages": 51,
+      "reads": 35,
+      "result": "30 Some(25199)",
+      "wasted": 0
+    },
+    "sata-ssd,virtual | tiny con size": {
+      "model_ms": 6.239,
+      "pages": 84,
+      "reads": 77,
+      "result": "30 Some(25199)",
+      "wasted": 0
+    },
+    "sata-ssd,virtual | tiny con tree": {
+      "model_ms": 1.591,
+      "pages": 16,
+      "reads": 11,
+      "result": "30 Some(25199)",
+      "wasted": 0
+    },
+    "sata-ssd,virtual | tiny conf date": {
+      "model_ms": 6.214,
+      "pages": 84,
+      "reads": 74,
+      "result": "30 Some(25199)",
+      "wasted": 0
+    },
+    "sata-ssd,virtual | tiny conf name": {
+      "model_ms": 1.806,
+      "pages": 51,
+      "reads": 35,
+      "result": "30 Some(25199)",
+      "wasted": 0
+    },
+    "sata-ssd,virtual | tiny conf size": {
+      "model_ms": 6.239,
+      "pages": 84,
+      "reads": 77,
+      "result": "30 Some(25199)",
+      "wasted": 0
+    },
+    "sata-ssd,virtual | tiny conf tree": {
+      "model_ms": 1.611,
+      "pages": 18,
+      "reads": 12,
+      "result": "30 Some(25199)",
+      "wasted": 0
+    },
+    "sata-ssd,virtual | tiny config size:>100mb name": {
+      "model_ms": 19.889,
+      "pages": 225,
+      "reads": 154,
+      "result": "30 Some(1829)",
+      "wasted": 0
+    },
+    "sata-ssd,virtual | zzqq": {
+      "model_ms": 0.0,
+      "pages": 0,
+      "reads": 0,
+      "result": "0 Some(0)",
+      "wasted": 0
+    }
+  }
+}

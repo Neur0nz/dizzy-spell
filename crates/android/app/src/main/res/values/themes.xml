@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- windowBackground is also the start screen, which the system shows from the tap on the
+         icon until the window has drawn (MainActivity.holdUntilDrawn). -->
+    <style name="Theme.DizzySpell" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/surface_dizzy</item>
+        <!-- Before Android 15 the bars have colours of their own: let what is behind them show
+             (MainActivity.paintBars). -->
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <!-- With three buttons the system would lay a haze over a see-through bar. -->
+        <item name="android:enforceNavigationBarContrast" tools:targetApi="q">false</item>
+    </style>
+
+    <!-- The start screen in each look that Settings offers, by the look's name
+         (MainActivity.chooseTheme). -->
+    <style name="Theme.DizzySpell.dizzy">
+        <item name="android:windowBackground">@color/surface_dizzy</item>
+    </style>
+    <style name="Theme.DizzySpell.paper">
+        <item name="android:windowBackground">@color/surface_paper</item>
+    </style>
+    <style name="Theme.DizzySpell.pine">
+        <item name="android:windowBackground">@color/surface_pine</item>
+    </style>
+    <style name="Theme.DizzySpell.catppuccin">
+        <item name="android:windowBackground">@color/surface_catppuccin</item>
+    </style>
+    <style name="Theme.DizzySpell.nord">
+        <item name="android:windowBackground">@color/surface_nord</item>
+    </style>
+    <style name="Theme.DizzySpell.gruvbox">
+        <item name="android:windowBackground">@color/surface_gruvbox</item>
+    </style>
+    <style name="Theme.DizzySpell.dizzy_black">
+        <item name="android:windowBackground">@color/surface_dizzy_black</item>
+    </style>
+    <style name="Theme.DizzySpell.paper_black">
+        <item name="android:windowBackground">@color/surface_paper_black</item>
+    </style>
+    <style name="Theme.DizzySpell.pine_black">
+        <item name="android:windowBackground">@color/surface_pine_black</item>
+    </style>
+    <style name="Theme.DizzySpell.catppuccin_black">
+        <item name="android:windowBackground">@color/surface_catppuccin_black</item>
+    </style>
+    <style name="Theme.DizzySpell.nord_black">
+        <item name="android:windowBackground">@color/surface_nord_black</item>
+    </style>
+    <style name="Theme.DizzySpell.gruvbox_black">
+        <item name="android:windowBackground">@color/surface_gruvbox_black</item>
+    </style>
+    <style name="Theme.DizzySpell.contrast">
+        <item name="android:windowBackground">@color/surface_contrast</item>
+    </style>
+</resources>

@@ -1,0 +1,25 @@
+[package]
+name = "dizzy-preview"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Decoders for the preview pane: PDF pages, spreadsheet grids, document text, archive listings, hex."
+
+# Pure Rust only: every decoder runs in the window's process on files the user did not make.
+# Out of default-members, like the window: core work never compiles these trees.
+[dependencies]
+oskit = { path = "../oskit" }
+# Without the embedded Foxit fonts (0.8 MB): the standard 14 come from the system (pdf::fonts).
+hayro = { version = "0.9", default-features = false, features = ["embed-cmaps"] }
+calamine = "0.39"
+filetext = { path = "../filetext" }
+ssfmt = "0.1"
+zip.workspace = true
+quick-xml.workspace = true
+tar = { version = "0.4", default-features = false }
+flate2 = "1"
+memchr.workspace = true
+
+[dev-dependencies]
+testkit = { path = "../testkit" }

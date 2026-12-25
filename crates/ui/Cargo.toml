@@ -1,0 +1,190 @@
+[package]
+name = "dizzy-ui"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# The window is a library, so that the desktop binary and the Android app (crates/android)
+# run the same code.
+[lib]
+name = "dizzy_ui"
+
+[[bin]]
+name = "dizzy-spell"
+path = "src/bin/dizzy-spell.rs"
+
+[dependencies]
+iced = { version = "0.14", features = ["advanced", "tokio", "svg", "image-without-codecs", "markdown"] }
+# Already in the tree through iced; the patched copy (vendor/README.md) says which renderer
+# the window got (`renderer::graphics`).
+iced_winit.workspace = true
+# The patched copy (vendor/README.md) starts the graphics instance early (`prepare`).
+iced_wgpu = "0.14"
+# Code in the preview: Sublime grammars (two-face adds TOML, TypeScript and ~150 more to
+# syntect's set) on the pure-Rust regex engine.
+memchr.workspace = true
+syntect = { version = "5.3", default-features = false, features = ["default-fancy"] }
+two-face = { version = "0.5", default-features = false, features = ["syntect-default-fancy"] }
+engine = { path = "../engine" }
+oskit = { path = "../oskit" }
+# What a screen reader is told the window shows (a11y/): the tree's types only, which
+# accesskit_winit below hands to the desktop's, and crates/android to TalkBack.
+accesskit.workspace = true
+# The window's logic, shared with the Android app.
+appcore = { package = "dizzy-appcore", path = "../appcore" }
+# Decoders for the preview pane: PDF pages, sheet grids, documents, archives, hex.
+dizzy-preview = { path = "../preview" }
+filetext = { path = "../filetext" }
+chrono.workspace = true
+tokio = { version = "1", features = ["rt", "sync", "time"] }
+# How deep a Markdown file nests, before iced lays it out (preview/load.rs): the parser iced
+# reads Markdown with, already in the tree through it.
+pulldown-cmark = { version = "0.12", default-features = false }
+# Cutting names only between grapheme clusters; already in the tree through iced.
+unicode-segmentation.workspace = true
+# To name the script in the font fallback list (fonts.rs); already in the tree through
+# cosmic-text.
+unicode-script = "0.5"
+# Pictures for the preview pane, safe Rust only. JPEG goes through jpeg-decoder, which can
+# decode at 1/2, 1/4 or 1/8 scale (12 MP: 46 ms instead of 75 + 37 for decode and resize);
+# the rest through the image crate with its limits. Most formats are already in the tree
+# through resvg (png, gif, image-webp).
+image = { version = "0.25", default-features = false, features = ["png", "gif", "webp", "bmp", "ico", "tiff"] }
+jpeg-decoder = { version = "0.3", default-features = false }
+# The icon theme's PNG file icons, decoded on the icon worker, and the icon probe's output;
+# already in the tree.
+png = "0.17"
+
+# mimalloc as the global allocator, with the `mimalloc` feature (an A/B; off by default).
+mimalloc = { workspace = true, optional = true }
+
+# The tray icon: on Linux the StatusNotifierItem backend over D-Bus, which needs no GTK.
+[target.'cfg(target_os = "linux")'.dependencies]
+# To see whether a theme's SVG icon is too pale for a light window; what iced draws them with.
+resvg = "0.45"
+tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
+# To ask whether anything shows tray icons; tray-icon's backend already brings it in.
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+# Not used here: it holds back what zbus brings in. In 1.7.0 its idle threads wake twice a second
+# for as long as the app runs, where before they ended. Drop this once a release mends that.
+blocking = "=1.6.2"
+# The desktop's accent colour and whether it asks for more contrast (system.rs); iced_winit has
+# it for light and dark.
+mundy = { version = "0.2", default-features = false, features = [
+    "async-io",
+    "accent-color",
+    "contrast",
+] }
+# The hotkey on X11, waited for on the connection (global-hotkey looks every 50 ms): the X11
+# client and keysyms global-hotkey already brings in.
+x11rb = { version = "0.13.2", features = ["xkb"] }
+xkeysym = "0.2.1"
+# Reading each keyboard layout's keys from the system's XKB files (search in two layouts);
+# already in the tree through winit, and loaded at run time.
+xkbcommon-dl = "0.4.2"
+# The freedesktop thumbnail cache names each picture by the MD5 of the file's URI.
+md-5.workspace = true
+# Move to Trash from the right-click menu: the freedesktop trash spec, every desktop's bin.
+trash = { version = "5", default-features = false, features = ["freedesktop"] }
+
+# For the one running copy: on Unix, whose the socket's folder is; on Windows, an owner-only
+# pipe and a check of who owns the pipe that answers. Both are already in the tree.
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# A file on the clipboard (CF_HDROP), for the right-click menu's Copy; already in the tree
+# through iced's clipboard.
+clipboard-win = "5.4"
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Threading",
+    "Win32_Globalization",
+    "Win32_UI_Input_KeyboardAndMouse",
+    # File icons and Explorer's thumbnails from the shell (winshell.rs).
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Com",
+    # Explorer's own menu for "More options" (shellmenu.rs): the OLE clipboard its Copy uses.
+    "Win32_System_Ole",
+    "Win32_UI_HiDpi",
+    # The window's big and small icons, read from the exe's own (winicon.rs).
+    "Win32_System_LibraryLoader",
+    # Writing a native crash (a driver's access violation) to the crash log (crash/windows.rs).
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Kernel",
+    # Start with Windows: the user's Run key (autostart.rs).
+    "Win32_System_Registry",
+    # Whether battery saver is on (system.rs).
+    "Win32_System_Power",
+    # Kinds of drive: which have a Recycle Bin (recycle/windows.rs).
+    "Win32_System_WindowsProgramming",
+] }
+widestring = "1"
+# The accent colour and whether a contrast theme is on, waited for (system.rs).
+mundy = { version = "0.2", default-features = false, features = ["accent-color", "contrast"] }
+# COM interfaces, which windows-sys has not; already in the tree through mundy and trash.
+windows = { version = "0.62", features = [
+    # Which installed font draws a character, as Windows picks it (DirectWrite's system font
+    # fallback, fonts_windows.rs).
+    "Win32_Graphics_DirectWrite",
+    # The shell's thumbnails, icon lists and right-click menu (winshell.rs,
+    # fileicons/windows.rs, shellmenu.rs).
+    "Win32_Graphics_Gdi",
+    "Win32_System_Com",
+    "Win32_System_Registry",
+    "Win32_UI_Controls",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }
+# The `#[implement]` macro names this crate directly.
+windows-core = "0.62"
+# The installer's hooks and auto-updates from GitHub Releases (updates.rs), for copies
+# installed by the Velopack Setup.exe; a bare exe finds no install and checks nothing.
+velopack = { version = "=1.2.161", default-features = false }
+
+[target.'cfg(not(any(target_os = "linux", target_os = "android")))'.dependencies]
+tray-icon = "0.28"
+
+# What only a desktop has: opening and revealing files in the file manager, the global hotkey,
+# the one running copy over a local socket or pipe, and the system's folder picker for choosing
+# what to index (Explorer's on Windows, the desktop portal's on Linux, no GTK).
+[target.'cfg(not(target_os = "android"))'.dependencies]
+# UI Automation on Windows, AT-SPI on Linux (a11y/desktop.rs), over the zbus already here.
+accesskit_winit = "0.34"
+opener = { version = "0.8", features = ["reveal"] }
+global-hotkey = "0.11"
+interprocess = "2.4"
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+# Search inside files (`content:`): documents' text read in helper processes, which are this
+# executable started again (inside.rs). Its zstd is C, which the Android check cannot build
+# without the NDK, and an app there cannot start itself as a helper.
+dizzy-content = { path = "../content" }
+
+# The exe's icon in Explorer and the taskbar: assets/icon/dizzy-spell.ico as a Windows
+# resource (build.rs). Only a Windows build machine compiles it.
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[dev-dependencies]
+# Test archives and documents for the preview loaders.
+zip.workspace = true
+# Reading docs/design/tokens.json in the tokens test; already in Cargo.lock.
+serde_json.workspace = true
+# The counting allocator of tests/alloc_budget.rs.
+testkit = { path = "../testkit" }
+proptest.workspace = true
+# As `iced/debug` asks for it in the build of scripts/window_speed.py: mio's `net` reaches the
+# watcher, so without it that build compiles the ingest crate and all above it again.
+tokio = { version = "1", features = ["net"] }
+
+[features]
+# mimalloc as the global allocator in place of the system's, for an A/B (docs/perf/memory.md).
+# Off by default: glibc's allocator, tuned, holds less; not measured on Windows yet.
+mimalloc = ["dep:mimalloc"]

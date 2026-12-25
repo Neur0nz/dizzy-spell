@@ -1,0 +1,44 @@
+[package]
+name = "dizzy-android"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Dizzy Spell on Android: the window as the shared library the activity loads."
+
+# The activity loads libdizzy_android.so; the app around it is in `app/` (Gradle).
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+dizzy-ui = { path = "../ui" }
+
+[target.'cfg(target_os = "android")'.dependencies]
+# The picker's provider searches without the window (src/headless.rs).
+appcore = { package = "dizzy-appcore", path = "../appcore" }
+# Also hands freed memory back when the app leaves the screen (`Memory.trimMemory`).
+engine = { path = "../engine" }
+# MediaStore catch-up (src/media.rs) registers itself with the watcher.
+ingest = { path = "../ingest" }
+# The patched iced_winit (vendor/README.md) takes the activity from `android_main`.
+iced_winit.workspace = true
+winit = "0.30"
+log = "0.4"
+# Without its default `regex` feature: the level is set in code, no filter strings to parse.
+android_logger = { version = "0.15", default-features = false }
+# Calls into the activity (open a file, pick a folder); the version android-activity uses.
+jni = "0.22"
+# TalkBack (src/a11y.rs): the window's accessibility tree, served through an accessibility
+# delegate on the activity's view. `embedded-dex` carries that delegate's Java class inside
+# the library, so the Gradle app needs nothing of its own for it.
+accesskit.workspace = true
+accesskit_android = { version = "0.10", features = ["embedded-dex"] }
+
+[features]
+# GameActivity, whose text input carries the soft keyboard's words (Hebrew included). Its C++
+# glue builds with the NDK's compiler, so a machine without the NDK checks this crate with
+# `--no-default-features --features native` instead (NativeActivity, pure Rust).
+default = ["game"]
+game = ["winit/android-game-activity"]
+native = ["winit/android-native-activity"]

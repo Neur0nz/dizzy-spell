@@ -1,0 +1,69 @@
+[package]
+name = "dizzy-content"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Search inside files, step 0: the text of documents, read by helper processes, kept in an encrypted store."
+
+[lib]
+name = "content"
+path = "src/lib.rs"
+
+# The helper the pool starts, and the tool that measures extraction on a real folder.
+# The app starts itself as the helper instead (content::worker::serve_if_asked).
+[[bin]]
+name = "dizzy-content"
+path = "src/bin/dizzy-content.rs"
+
+# Out of default-members, like the preview decoders, but `cli` builds it for its own preview.
+# Pure Rust decoders only, as in crates/preview: they read files the user did not make.
+[dependencies]
+oskit = { path = "../oskit" }
+# Folding: the index of words compares them as the engine's search does.
+index-names = { path = "../index-names" }
+# How many files to read from a network share at once (`Flight`).
+ingest = { path = "../ingest" }
+# Without the image decoders and hayro's own fonts: only a PDF's text is read (pdf.rs).
+hayro-syntax = { version = "0.9", default-features = false, features = ["std", "unsafe"] }
+hayro-font = { version = "0.5", default-features = false }
+hayro-cmap = "0.1"
+# The decompressor hayro-syntax uses.
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+zip.workspace = true
+quick-xml.workspace = true
+memchr.workspace = true
+encoding_rs = "0.8"
+filetext = { path = "../filetext" }
+# The text store: blocks compressed with zstd (at level 3, 15-23% of the text, against 26-39%
+# for lz4 and 24% for deflate at a seventh of the speed; measured 2026-12-07), sealed with
+# AES-256-GCM. zstd is C, but it reads only text this crate wrote.
+zstd = { version = "0.13", default-features = false }
+aes-gcm.workspace = true
+getrandom = "0.4"
+
+[dev-dependencies]
+# The features the workspace's tests build index-names with, so that this crate's tests reuse
+# those builds of the index (`split_builds` in scripts/check.py).
+index-names = { path = "../index-names", features = ["test-support"] }
+# What pdf.rs is compared with, in tests/pdf_text.rs.
+hayro-interpret = { version = "0.9", default-features = false, features = ["embed-cmaps"] }
+testkit = { path = "../testkit" }
+# examples/search.rs measures a whole search, as the window runs one.
+engine = { path = "../engine" }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_JobObjects",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }
+

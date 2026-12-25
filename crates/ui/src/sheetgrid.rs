@@ -1,0 +1,586 @@
+//! A spreadsheet drawn in the preview pane: cells with their fonts, colours, fills and borders,
+//! merged cells, text that runs on into empty neighbours as it does in Excel, and column letters
+//! and row numbers that stay in view while the grid scrolls under them.
+//!
+//! The grid is one widget that draws straight to the renderer, and only the part in view: a
+//! sheet read deeper on scroll holds thousands of cells, and laying each out as a widget of its
+//! own would cost every frame. `Drawn` is the sheet laid out once (offsets of every row and
+//! column, each cell's box and look); the widget only culls and paints.
+
+use iced::advanced::layout::{self, Layout};
+use iced::advanced::renderer::{self, Quad, Renderer as _};
+use iced::advanced::text::{self, Renderer as _};
+use iced::advanced::widget::{tree, Tree, Widget};
+use iced::alignment::Vertical;
+use iced::{mouse, Border, Color, Element, Font, Length, Pixels, Point, Rectangle, Size};
+
+use crate::tokens::Tokens;
+
+/// Room for the row numbers at the left and the column letters on top.
+pub const HEAD_W: f32 = 34.0;
+pub const HEAD_H: f32 = 18.0;
+/// Inner margin of a cell's text.
+const PAD: f32 = 3.0;
+/// A sheet's points shown at this many pixels: a little under 4/3, the pane is narrow.
+pub const PX_PER_PT: f32 = 1.1;
+/// A cell's text when the sheet names no size: Excel's 11 points.
+pub const DEFAULT_PT: f32 = 11.0;
+/// The row numbers and column letters.
+const HEAD_SIZE: f32 = 10.0;
+/// Room for text that does not wrap.
+const UNBOUNDED: f32 = 4096.0;
+
+/// One side of a cell's border.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Edge {
+    /// `None` = the sheet's automatic colour (black on paper, the ink here).
+    pub color: Option<Color>,
+    pub width: f32,
+    pub double: bool,
+}
+
+/// How a cell looks. Shared: most cells of a sheet use a handful of looks.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Look {
+    pub font: Font,
+    /// Pixels.
+    pub size: f32,
+    pub ink: Option<Color>,
+    pub fill: Option<Color>,
+    /// Top, right, bottom, left.
+    pub edges: [Option<Edge>; 4],
+    pub align_y: Vertical,
+    /// Pixels before the text, on the side it is aligned to.
+    pub indent: f32,
+    pub wrap: bool,
+    pub underline: bool,
+    pub strike: bool,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Look {
+            font: crate::sans(),
+            size: DEFAULT_PT * PX_PER_PT,
+            ink: None,
+            fill: None,
+            edges: [None; 4],
+            indent: 0.0,
+            align_y: Vertical::Bottom,
+            wrap: false,
+            underline: false,
+            strike: false,
+        }
+    }
+}
+
+/// A cell placed on the grid: indexes into `Drawn::xs` and `ys`, spanning `cols` by `rows`
+/// when merged.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Placed {
+    pub row: u32,
+    pub col: u32,
+    pub rows: u32,
+    pub cols: u32,
+    pub text: String,
+    pub look: u32,
+    /// Where the text sits, with "General" resolved for the value (numbers to the right).
+    pub align_x: text::Alignment,
+    /// A colour from the number format (`[Red]`), which beats the look's.
+    pub ink: Option<Color>,
+    /// Columns past its own that its text may run into (empty neighbours), and the same to the
+    /// left for right-aligned and centred text.
+    pub spill_right: u32,
+    pub spill_left: u32,
+}
+
+/// A sheet laid out for drawing.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Drawn {
+    /// Left edge of every shown column and the right edge of the last, from 0 (the row
+    /// numbers lie before 0).
+    pub xs: Vec<f32>,
+    /// Top edge of every shown row and the bottom of the last.
+    pub ys: Vec<f32>,
+    /// "A", "B", ... for each column; "1", "2", ... for each row: the sheet's own, so a sheet
+    /// starting at C7 or with hidden columns shows where it is.
+    pub col_names: Vec<String>,
+    pub row_names: Vec<String>,
+    /// In row order, then column order.
+    pub cells: Vec<Placed>,
+    /// The indexes in `cells` of those more than one row high.
+    pub tall: Vec<u32>,
+    pub looks: Vec<Look>,
+}
+
+impl Drawn {
+    pub fn width(&self) -> f32 {
+        HEAD_W + self.xs.last().copied().unwrap_or(0.0)
+    }
+    pub fn height(&self) -> f32 {
+        HEAD_H + self.ys.last().copied().unwrap_or(0.0)
+    }
+
+    /// The cells that reach into rows `r0..r1`: merged ones that start above them, then the
+    /// rest in the order of `cells`.
+    pub fn in_rows(&self, r0: usize, r1: usize) -> impl Iterator<Item = &Placed> {
+        let at = |r: usize| self.cells.partition_point(|p| (p.row as usize) < r);
+        let (first, end) = (at(r0), at(r1).max(at(r0)));
+        let above = self.tall.partition_point(|&i| (i as usize) < first);
+        self.tall[..above]
+            .iter()
+            .map(|&i| &self.cells[i as usize])
+            .filter(move |p| (p.row + p.rows) as usize > r0)
+            .chain(&self.cells[first..end])
+    }
+}
+
+/// The shown columns `[a, b)` that overlap `[from, to)` on an axis of edges.
+fn span(edges: &[f32], from: f32, to: f32) -> (usize, usize) {
+    if edges.len() < 2 {
+        return (0, 0);
+    }
+    let a = edges.partition_point(|&e| e <= from).saturating_sub(1);
+    let b = edges.partition_point(|&e| e < to).min(edges.len() - 1);
+    (a, b.max(a))
+}
+
+pub struct Grid<'a> {
+    drawn: &'a Drawn,
+    t: Tokens,
+}
+
+pub fn grid(drawn: &Drawn, t: Tokens) -> Grid<'_> {
+    Grid { drawn, t }
+}
+
+/// Light text on a dark fill, dark on a light one.
+fn on(fill: Color) -> Color {
+    if luma(fill) > 0.5 {
+        Color::BLACK
+    } else {
+        Color::WHITE
+    }
+}
+
+fn luma(c: Color) -> f32 {
+    0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
+}
+
+impl Grid<'_> {
+    /// A cell's ink: its own, unless that would vanish into the dark theme's ground (sheets are
+    /// made on white paper: black ink there means "the ink").
+    fn ink(&self, look: &Look, own: Option<Color>) -> Color {
+        match (own.or(look.ink), look.fill) {
+            (Some(ink), Some(fill)) => {
+                if (luma(ink) - luma(fill)).abs() < 0.15 {
+                    on(fill)
+                } else {
+                    ink
+                }
+            }
+            (None, Some(fill)) => on(fill),
+            // Black (or near) ink is the paper's default: the theme's ink on a dark ground.
+            (Some(ink), None) if self.t.dark && ink.r.max(ink.g).max(ink.b) < 0.3 => self.t.ink,
+            (Some(ink), None) if !self.t.dark && luma(ink) > 0.85 => self.t.ink,
+            (Some(ink), None) => ink,
+            (None, None) => self.t.ink,
+        }
+    }
+
+    fn edge_color(&self, e: &Edge) -> Color {
+        match e.color {
+            Some(c) if !(self.t.dark && c.r.max(c.g).max(c.b) < 0.3) => c,
+            _ => self.t.ink_muted,
+        }
+    }
+}
+
+fn quad(renderer: &mut iced::Renderer, r: Rectangle, color: Color) {
+    renderer.fill_quad(
+        Quad {
+            bounds: r,
+            border: Border::default(),
+            ..Quad::default()
+        },
+        color,
+    );
+}
+
+impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Grid<'_> {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::stateless()
+    }
+
+    fn size(&self) -> Size<Length> {
+        Size::new(
+            Length::Fixed(self.drawn.width()),
+            Length::Fixed(self.drawn.height()),
+        )
+    }
+
+    fn layout(
+        &mut self,
+        _tree: &mut Tree,
+        _renderer: &iced::Renderer,
+        _limits: &layout::Limits,
+    ) -> layout::Node {
+        layout::Node::new(Size::new(self.drawn.width(), self.drawn.height()))
+    }
+
+    fn draw(
+        &self,
+        _tree: &Tree,
+        renderer: &mut iced::Renderer,
+        _theme: &iced::Theme,
+        _style: &renderer::Style,
+        layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let d = self.drawn;
+        let t = self.t;
+        let b = layout.bounds();
+        let Some(view) = b.intersection(viewport) else {
+            return;
+        };
+        // The grid's origin: cell (0, 0)'s top left.
+        let ox = b.x + HEAD_W;
+        let oy = b.y + HEAD_H;
+        // The part of the grid in view, under the sticky headers, in grid coordinates.
+        let hx = view.x.max(b.x) + HEAD_W;
+        let hy = view.y.max(b.y) + HEAD_H;
+        let cells_view = Rectangle::new(
+            Point::new(hx, hy),
+            Size::new(
+                (view.x + view.width - hx).max(0.0),
+                (view.y + view.height - hy).max(0.0),
+            ),
+        );
+        let (c0, c1) = span(&d.xs, hx - ox, view.x + view.width - ox);
+        let (r0, r1) = span(&d.ys, hy - oy, view.y + view.height - oy);
+        let cell_rect = |r: u32, c: u32, rows: u32, cols: u32| {
+            let (r, c) = (r as usize, c as usize);
+            let r2 = (r + rows as usize).min(d.ys.len() - 1);
+            let c2 = (c + cols as usize).min(d.xs.len() - 1);
+            Rectangle::new(
+                Point::new(ox + d.xs[c], oy + d.ys[r]),
+                Size::new(d.xs[c2] - d.xs[c], d.ys[r2] - d.ys[r]),
+            )
+        };
+
+        renderer.with_layer(cells_view, |renderer| {
+            quad(renderer, cells_view, t.surface);
+            // Grid lines, under fills and merged cells as in Excel.
+            let line = Color {
+                a: 0.55,
+                ..t.divider
+            };
+            for &x in &d.xs[c0..=c1] {
+                let x = ox + x;
+                quad(
+                    renderer,
+                    Rectangle::new(
+                        Point::new(x, cells_view.y),
+                        Size::new(1.0, cells_view.height),
+                    ),
+                    line,
+                );
+            }
+            for &y in &d.ys[r0..=r1] {
+                let y = oy + y;
+                quad(
+                    renderer,
+                    Rectangle::new(
+                        Point::new(cells_view.x, y),
+                        Size::new(cells_view.width, 1.0),
+                    ),
+                    line,
+                );
+            }
+            let visible = d.in_rows(r0, r1).filter(|p| {
+                (p.col + p.cols + p.spill_right) as usize > c0
+                    && (p.col.saturating_sub(p.spill_left) as usize) < c1
+            });
+            let mut texts = Vec::new();
+            for p in visible {
+                let look = &d.looks[p.look as usize];
+                let r = cell_rect(p.row, p.col, p.rows, p.cols);
+                if let Some(fill) = look.fill {
+                    quad(renderer, r, fill);
+                } else if p.rows > 1 || p.cols > 1 {
+                    // A merged cell hides the lines inside it.
+                    quad(
+                        renderer,
+                        Rectangle::new(
+                            Point::new(r.x + 1.0, r.y + 1.0),
+                            Size::new(r.width - 1.0, r.height - 1.0),
+                        ),
+                        t.surface,
+                    );
+                }
+                if !p.text.is_empty() {
+                    texts.push(p);
+                }
+            }
+            // Text over every fill, so a fill to the right does not cover text running on.
+            for p in texts {
+                let look = &d.looks[p.look as usize];
+                let r = cell_rect(p.row, p.col, p.rows, p.cols);
+                let clip = cell_rect(
+                    p.row,
+                    p.col - p.spill_left,
+                    p.rows,
+                    p.cols + p.spill_left + p.spill_right,
+                );
+                let Some(clip) = clip.intersection(&cells_view) else {
+                    continue;
+                };
+                let x = match p.align_x {
+                    text::Alignment::Center => r.center_x(),
+                    text::Alignment::Right => r.x + r.width - PAD - look.indent,
+                    _ => r.x + PAD + look.indent,
+                };
+                let y = match look.align_y {
+                    Vertical::Top => r.y + 1.0,
+                    Vertical::Center => r.center_y(),
+                    Vertical::Bottom => r.y + r.height - 1.0,
+                };
+                // Finite bounds: an infinite width lays text out a glyph per line.
+                let width = if look.wrap {
+                    (r.width - 2.0 * PAD - look.indent).max(1.0)
+                } else {
+                    UNBOUNDED
+                };
+                let ink = self.ink(look, p.ink);
+                let content = text::Text {
+                    content: p.text.clone(),
+                    bounds: Size::new(width, UNBOUNDED),
+                    size: Pixels(look.size),
+                    line_height: text::LineHeight::Relative(1.2),
+                    font: look.font,
+                    align_x: p.align_x,
+                    align_y: look.align_y,
+                    shaping: text::Shaping::Advanced,
+                    wrapping: if look.wrap {
+                        text::Wrapping::WordOrGlyph
+                    } else {
+                        text::Wrapping::None
+                    },
+                };
+                // The software renderer clips text to its layer only, not to the clip given
+                // with it: text that may reach past its cell gets a layer of its own. Few do,
+                // so the GPU keeps batching the rest.
+                let lines = 1 + p.text.matches('\n').count();
+                let reach = p.text.chars().count() as f32 * look.size * 0.62 + 2.0 * PAD;
+                let tall = look.size * 1.2 * lines as f32 > r.height;
+                if look.wrap || tall || reach > clip.width {
+                    // tiny-skia masks text only when its own clip is not within the layer's.
+                    let wider = clip.expand(1.0);
+                    renderer.with_layer(clip, |renderer| {
+                        renderer.fill_text(content, Point::new(x, y), ink, wider)
+                    });
+                } else {
+                    renderer.fill_text(content, Point::new(x, y), ink, clip);
+                }
+                if look.underline || look.strike {
+                    // The text's width is not known here without laying it out: underline the
+                    // cell's text box as far as the cell goes, as a close stand-in.
+                    let w =
+                        (p.text.chars().count() as f32 * look.size * 0.5).min(r.width - 2.0 * PAD);
+                    let x0 = match p.align_x {
+                        text::Alignment::Center => r.center_x() - w / 2.0,
+                        text::Alignment::Right => r.x + r.width - PAD - look.indent - w,
+                        _ => r.x + PAD + look.indent,
+                    };
+                    let base = match look.align_y {
+                        Vertical::Top => r.y + 1.0 + look.size * 1.1,
+                        Vertical::Center => r.center_y() + look.size * 0.5,
+                        Vertical::Bottom => r.y + r.height - 1.0 - look.size * 0.1,
+                    };
+                    let mut mark = |y: f32| {
+                        if let Some(m) =
+                            Rectangle::new(Point::new(x0, y), Size::new(w, 1.0)).intersection(&clip)
+                        {
+                            quad(renderer, m, ink);
+                        }
+                    };
+                    if look.underline {
+                        mark(base);
+                    }
+                    if look.strike {
+                        mark(base - look.size * 0.4);
+                    }
+                }
+            }
+            // Borders last: on top of the fills of both cells they part.
+            for p in d.in_rows(r0, r1).filter(|p| (p.col as usize) < c1) {
+                let look = &d.looks[p.look as usize];
+                if look.edges.iter().all(Option::is_none) {
+                    continue;
+                }
+                let r = cell_rect(p.row, p.col, p.rows, p.cols);
+                for (side, e) in look.edges.iter().enumerate() {
+                    let Some(e) = e else { continue };
+                    let w = e.width.max(1.0);
+                    let color = self.edge_color(e);
+                    let lines: &[f32] = if e.double { &[0.0, 2.0] } else { &[0.0] };
+                    for &off in lines {
+                        let bar = match side {
+                            0 => Rectangle::new(
+                                Point::new(r.x, r.y + off),
+                                Size::new(r.width + 1.0, w),
+                            ),
+                            1 => Rectangle::new(
+                                Point::new(r.x + r.width - off, r.y),
+                                Size::new(w, r.height + 1.0),
+                            ),
+                            2 => Rectangle::new(
+                                Point::new(r.x, r.y + r.height - off),
+                                Size::new(r.width + 1.0, w),
+                            ),
+                            _ => Rectangle::new(
+                                Point::new(r.x + off, r.y),
+                                Size::new(w, r.height + 1.0),
+                            ),
+                        };
+                        quad(renderer, bar, color);
+                    }
+                }
+            }
+        });
+
+        // The headers stay in view: letters along the top, numbers down the left.
+        let head = t.surface_sunken;
+        let head_ink = t.ink_muted;
+        let label = |renderer: &mut iced::Renderer, s: &str, at: Point, clip: Rectangle| {
+            renderer.fill_text(
+                text::Text {
+                    content: s.to_string(),
+                    bounds: Size::new(UNBOUNDED, UNBOUNDED),
+                    size: Pixels(HEAD_SIZE),
+                    line_height: text::LineHeight::Relative(1.2),
+                    font: crate::sans(),
+                    align_x: text::Alignment::Center,
+                    align_y: Vertical::Center,
+                    shaping: text::Shaping::Basic,
+                    wrapping: text::Wrapping::None,
+                },
+                at,
+                head_ink,
+                clip,
+            );
+        };
+        let top = Rectangle::new(
+            Point::new(hx, view.y.max(b.y)),
+            Size::new(cells_view.width, HEAD_H),
+        );
+        renderer.with_layer(top, |renderer| {
+            quad(renderer, top, head);
+            for c in c0..c1 {
+                let x0 = ox + d.xs[c];
+                let x1 = ox + d.xs[c + 1];
+                quad(
+                    renderer,
+                    Rectangle::new(Point::new(x0, top.y), Size::new(1.0, HEAD_H)),
+                    t.divider,
+                );
+                label(
+                    renderer,
+                    &d.col_names[c],
+                    Point::new((x0 + x1) / 2.0, top.center_y()),
+                    top.expand(1.0),
+                );
+            }
+            quad(
+                renderer,
+                Rectangle::new(
+                    Point::new(top.x, top.y + HEAD_H - 1.0),
+                    Size::new(top.width, 1.0),
+                ),
+                t.divider,
+            );
+        });
+        let left = Rectangle::new(
+            Point::new(view.x.max(b.x), hy),
+            Size::new(HEAD_W, cells_view.height),
+        );
+        renderer.with_layer(left, |renderer| {
+            quad(renderer, left, head);
+            for r in r0..r1 {
+                let y0 = oy + d.ys[r];
+                let y1 = oy + d.ys[r + 1];
+                quad(
+                    renderer,
+                    Rectangle::new(Point::new(left.x, y0), Size::new(HEAD_W, 1.0)),
+                    t.divider,
+                );
+                label(
+                    renderer,
+                    &d.row_names[r],
+                    Point::new(left.center_x(), (y0 + y1) / 2.0),
+                    left.expand(1.0),
+                );
+            }
+            quad(
+                renderer,
+                Rectangle::new(
+                    Point::new(left.x + HEAD_W - 1.0, left.y),
+                    Size::new(1.0, left.height),
+                ),
+                t.divider,
+            );
+        });
+        let corner = Rectangle::new(
+            Point::new(view.x.max(b.x), view.y.max(b.y)),
+            Size::new(HEAD_W, HEAD_H),
+        );
+        renderer.with_layer(corner, |renderer| quad(renderer, corner, head));
+    }
+}
+
+impl<'a, Message: 'a> From<Grid<'a>> for Element<'a, Message> {
+    fn from(g: Grid<'a>) -> Self {
+        Element::new(g)
+    }
+}
+
+/// "A".."Z", "AA".. for a zero-based column.
+pub fn col_name(mut c: u32) -> String {
+    let mut s = Vec::new();
+    loop {
+        s.push(b'A' + (c % 26) as u8);
+        if c < 26 {
+            break;
+        }
+        c = c / 26 - 1;
+    }
+    s.reverse();
+    String::from_utf8(s).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn column_names() {
+        assert_eq!(col_name(0), "A");
+        assert_eq!(col_name(25), "Z");
+        assert_eq!(col_name(26), "AA");
+        assert_eq!(col_name(51), "AZ");
+        assert_eq!(col_name(52), "BA");
+        assert_eq!(col_name(701), "ZZ");
+        assert_eq!(col_name(702), "AAA");
+    }
+
+    #[test]
+    fn spans_cover_what_is_in_view() {
+        let e = [0.0, 10.0, 20.0, 30.0];
+        assert_eq!(span(&e, 0.0, 30.0), (0, 3));
+        assert_eq!(span(&e, 15.0, 25.0), (1, 3));
+        assert_eq!(span(&e, 10.0, 20.0), (1, 2));
+        assert_eq!(span(&e, 40.0, 50.0), (3, 3));
+        assert_eq!(span(&[0.0], 0.0, 1.0), (0, 0));
+    }
+}

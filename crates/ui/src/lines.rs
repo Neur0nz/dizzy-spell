@@ -1,0 +1,868 @@
+//! The preview pane's view of a text file: it draws only the lines in view, so a file of a
+//! million lines costs what a screenful does, and its scrollbars are sized to the whole file
+//! from the first frame (`textfile` counted its lines), so nothing jumps as more is read.
+//!
+//! It scrolls on its own: the wheel (Shift for sideways), its two scrollbars (press the thumb
+//! to drag it, or the lane to jump there), and the middle button. A middle press and drag
+//! scrolls toward the pointer, faster the further it goes, until the button comes up; a
+//! middle click without a drag keeps scrolling that way until the next click, as browsers do.
+//!
+//! The lines it holds are a window of the file (`preview::Lines`). When the view nears either
+//! end of the window it asks for the window around it (`on_need`), and draws lines not read
+//! yet as blank until it comes.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::time::Instant;
+
+use iced::advanced::graphics::text::{current_version, Version};
+use iced::advanced::layout::{self, Layout};
+use iced::advanced::renderer::{self, Quad, Renderer as _};
+use iced::advanced::text::{self, Paragraph as _, Renderer as _};
+use iced::advanced::widget::{tree, Tree, Widget};
+use iced::advanced::{Clipboard, Shell};
+use iced::{
+    keyboard, mouse, window, Element, Event, Length, Pixels, Point, Rectangle, Size, Vector,
+};
+
+use crate::preview::{Lines, Run};
+use crate::tokens::{self as tk, Tokens};
+use crate::wrap::forward;
+
+type P = <iced::Renderer as text::Renderer>::Paragraph;
+
+/// Height of a line of text at `CAPTION`.
+const LINE_H: f32 = 17.0;
+
+/// Height of a line: as the text, larger on a touch screen and with the person's text size.
+pub fn line_h() -> f32 {
+    (LINE_H * tk::sizes().caption / tk::CAPTION).round()
+}
+/// Room around the text (the other previews keep it too).
+pub(crate) const PAD_X: f32 = tk::SPACE_LG;
+pub(crate) const PAD_Y: f32 = tk::SPACE_MD;
+/// A scrollbar's thickness, and the shortest a thumb gets.
+const BAR: f32 = crate::styles::THUMB;
+const THUMB_MIN: f32 = 24.0;
+/// The middle button's scroll mark: its ring's radius, and the dot's in it.
+const MARK_R: f32 = 11.0;
+const MARK_DOT: f32 = 2.5;
+/// Lines a wheel notch scrolls.
+const NOTCH: f32 = 3.0;
+/// Lines short of a window's end at which the next window is asked for.
+const MARGIN: usize = 150;
+/// The middle button's autoscroll: no motion within this many pixels of where it was
+/// pressed; beyond, `distance ^ SPEED_POW` pixels a second (as iced's scrollable does).
+const DEADZONE: f32 = 12.0;
+const SPEED_POW: f32 = 1.5;
+/// A middle press that moves less than this is a click (scrolling stays on until the next).
+const CLICK_SLOP: f32 = 6.0;
+/// Paragraphs kept laid out beyond those in view, and the characters they may have in all:
+/// each takes about 260 bytes laid out, so 600 lines as long as they are drawn took 265 MB.
+const KEEP: usize = 300;
+const KEEP_CHARS: usize = 100_000;
+
+pub struct View<'a, Message> {
+    lines: &'a Lines,
+    /// Which file: the view goes back to its top when this changes.
+    file: u64,
+    t: Tokens,
+    on_need: Box<dyn Fn(usize, usize) -> Message + 'a>,
+}
+
+/// The lines of `lines` in a view that scrolls; `on_need(first, last)` asks for the window
+/// around lines `first..=last` when the view nears the end of the one it has.
+pub fn view<'a, Message: 'a>(
+    lines: &'a Lines,
+    file: u64,
+    t: Tokens,
+    on_need: impl Fn(usize, usize) -> Message + 'a,
+) -> Element<'a, Message> {
+    Element::new(View {
+        lines,
+        file,
+        t,
+        on_need: Box::new(on_need),
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Bar {
+    Y,
+    X,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Auto {
+    origin: Point,
+    at: Point,
+    /// The button is still down (a drag); else a click left it on.
+    held: bool,
+    moved: bool,
+    last: Option<Instant>,
+}
+
+#[derive(Default)]
+struct State {
+    file: u64,
+    /// Scrolled this far down and right, in pixels.
+    y: f64,
+    x: f32,
+    /// A thumb being dragged, and where on it it was grabbed.
+    drag: Option<(Bar, f32)>,
+    auto: Option<Auto>,
+    /// Shift is down: the wheel scrolls sideways.
+    shift: bool,
+    /// The body the window last checked it covers (`Lines` by address).
+    checked: usize,
+    /// Lines laid out so far.
+    paras: RefCell<Paras>,
+    /// Width of a character of the mono face, measured once.
+    advance: Cell<f32>,
+    /// The widest line laid out so far, in pixels.
+    measured: Cell<f32>,
+}
+
+/// Lines laid out, by line number, from one body with the fonts loaded at one time.
+#[derive(Default)]
+struct Paras {
+    /// The body they are from (`Lines` by address).
+    body: usize,
+    /// The font system's version they were shaped with. A font loaded since, for characters
+    /// no loaded font had (`crate::fonts`), draws what these show as boxes.
+    fonts: Version,
+    laid: HashMap<usize, P>,
+    /// About how many characters `laid` has.
+    chars: usize,
+}
+
+impl Paras {
+    /// Forget every line unless they are from `body` and shaped with the fonts of `fonts`.
+    /// Another body may hold other text or colours under a line number (the same window
+    /// coloured once the grammar caught up, say).
+    fn keep_for(&mut self, body: usize, fonts: Version) {
+        if (self.body, self.fonts) != (body, fonts) {
+            self.body = body;
+            self.fonts = fonts;
+            self.laid.clear();
+            self.chars = 0;
+        }
+    }
+
+    /// Line `i`, laid out from `runs` unless it is already.
+    fn line(&mut self, i: usize, runs: &[Run]) -> &P {
+        self.laid.entry(i).or_insert_with(|| {
+            self.chars += chars(runs);
+            let spans: Vec<text::Span<'_, (), iced::Font>> = runs
+                .iter()
+                .map(|r| text::Span::new(r.text.as_str()).color_maybe(r.color))
+                .collect();
+            P::with_spans(text_of(spans.as_slice()))
+        })
+    }
+
+    /// Forget lines far from `first..=last`, which are in view, once there are too many: all
+    /// others when it is their length that is too much, so that the next time is a long way off.
+    fn tidy(&mut self, first: usize, last: usize, lines: &Lines) {
+        let beyond = if self.chars > KEEP_CHARS {
+            0
+        } else if self.laid.len() > 2 * KEEP {
+            KEEP
+        } else {
+            return;
+        };
+        self.laid
+            .retain(|&i, _| i + beyond >= first && i <= last + beyond);
+        self.chars = self
+            .laid
+            .keys()
+            .filter_map(|i| lines.lines.get(i.checked_sub(lines.start)?))
+            .map(|line| chars(line))
+            .sum();
+    }
+}
+
+/// Characters in a line, or a few more: counted in bytes.
+fn chars(runs: &[Run]) -> usize {
+    runs.iter().map(|r| r.text.len()).sum()
+}
+
+/// Where the parts of the view are, for a state and bounds.
+struct Geo {
+    max_y: f64,
+    max_x: f32,
+    /// Lane and thumb of each bar, when it scrolls that way.
+    y_bar: Option<(Rectangle, Rectangle)>,
+    x_bar: Option<(Rectangle, Rectangle)>,
+}
+
+impl<Message> View<'_, Message> {
+    /// Rows drawn: the lines and, for a file cut short, a note under them.
+    fn rows(&self) -> usize {
+        self.lines.total + usize::from(self.lines.capped)
+    }
+
+    fn geo(&self, s: &State, b: Rectangle) -> Geo {
+        let adv = advance(s);
+        let wide = (self.lines.widest as f32 * adv).max(s.measured.get());
+        let content = Size::new(
+            wide + 2.0 * PAD_X,
+            self.rows() as f32 * line_h() + 2.0 * PAD_Y,
+        );
+        let scroll_x = content.width > b.width;
+        let scroll_y = content.height > b.height;
+        let max_y = (f64::from(content.height) - f64::from(b.height)).max(0.0);
+        let max_x = (content.width - b.width).max(0.0);
+        let y_bar = scroll_y.then(|| {
+            let lane = Rectangle::new(
+                Point::new(b.x + b.width - BAR, b.y),
+                Size::new(BAR, b.height - if scroll_x { BAR } else { 0.0 }),
+            );
+            let len = (lane.height * b.height / content.height)
+                .max(THUMB_MIN)
+                .min(lane.height);
+            let top = ((lane.height - len) as f64 * (s.y / max_y).clamp(0.0, 1.0)) as f32;
+            (
+                lane,
+                Rectangle::new(Point::new(lane.x, lane.y + top), Size::new(BAR, len)),
+            )
+        });
+        let x_bar = scroll_x.then(|| {
+            let lane = Rectangle::new(
+                Point::new(b.x, b.y + b.height - BAR),
+                Size::new(b.width - if scroll_y { BAR } else { 0.0 }, BAR),
+            );
+            let len = (lane.width * b.width / content.width)
+                .max(THUMB_MIN)
+                .min(lane.width);
+            let left = (lane.width - len) * (s.x / max_x).clamp(0.0, 1.0);
+            (
+                lane,
+                Rectangle::new(Point::new(lane.x + left, lane.y), Size::new(len, BAR)),
+            )
+        });
+        Geo {
+            max_y,
+            max_x,
+            y_bar,
+            x_bar,
+        }
+    }
+
+    /// The first and last line in view.
+    fn in_view(&self, s: &State, b: Rectangle) -> (usize, usize) {
+        let top = (s.y - f64::from(PAD_Y)).max(0.0);
+        let first = (top / f64::from(line_h())) as usize;
+        let last = ((top + f64::from(b.height)) / f64::from(line_h())) as usize;
+        let end = self.lines.total.saturating_sub(1);
+        (first.min(end), last.min(end))
+    }
+
+    /// Ask for the window around the view when it nears the end of the one held.
+    fn check(&self, s: &State, b: Rectangle, shell: &mut Shell<'_, Message>) {
+        let l = self.lines;
+        let (first, last) = self.in_view(s, b);
+        let end = l.start + l.lines.len();
+        let short_above = l.start > 0 && first < l.start + MARGIN;
+        let short_below = end < l.total && last + MARGIN > end;
+        if short_above || short_below || l.grey {
+            shell.publish((self.on_need)(first, last));
+        }
+    }
+
+    fn set_y(&self, s: &mut State, g: &Geo, y: f64) -> bool {
+        let y = y.clamp(0.0, g.max_y);
+        let changed = y != s.y;
+        s.y = y;
+        changed
+    }
+
+    fn set_x(&self, s: &mut State, g: &Geo, x: f32) -> bool {
+        let x = x.clamp(0.0, g.max_x);
+        let changed = x != s.x;
+        s.x = x;
+        changed
+    }
+
+    /// The thumb of `bar` grabbed `grab` pixels from its start, with the pointer at `p`.
+    fn drag_to(&self, s: &mut State, g: &Geo, bar: Bar, grab: f32, p: Point) -> bool {
+        match (bar, g.y_bar, g.x_bar) {
+            (Bar::Y, Some((lane, thumb)), _) => {
+                let room = (lane.height - thumb.height).max(1.0);
+                let f = ((p.y - lane.y - grab) / room).clamp(0.0, 1.0);
+                self.set_y(s, g, f64::from(f) * g.max_y)
+            }
+            (Bar::X, _, Some((lane, thumb))) => {
+                let room = (lane.width - thumb.width).max(1.0);
+                let f = ((p.x - lane.x - grab) / room).clamp(0.0, 1.0);
+                self.set_x(s, g, f * g.max_x)
+            }
+            _ => false,
+        }
+    }
+}
+
+/// The mono face's advance at the pane's size.
+fn advance(s: &State) -> f32 {
+    if s.advance.get() == 0.0 {
+        let p = P::with_text(text_of("0000000000"));
+        s.advance.set((p.min_bounds().width / 10.0).max(1.0));
+    }
+    s.advance.get()
+}
+
+fn text_of<C>(content: C) -> text::Text<C, iced::Font> {
+    text::Text {
+        content,
+        bounds: Size::new(f32::INFINITY, line_h()),
+        size: Pixels(tk::sizes().caption),
+        line_height: text::LineHeight::Absolute(Pixels(line_h())),
+        font: crate::MONO,
+        align_x: text::Alignment::Default,
+        align_y: iced::alignment::Vertical::Top,
+        shaping: text::Shaping::Advanced,
+        wrapping: text::Wrapping::None,
+    }
+}
+
+fn grows(r: Rectangle, by: f32) -> Rectangle {
+    Rectangle::new(
+        Point::new(r.x - by, r.y - by),
+        Size::new(r.width + 2.0 * by, r.height + 2.0 * by),
+    )
+}
+
+impl<Message> Widget<Message, iced::Theme, iced::Renderer> for View<'_, Message> {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<State>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(State {
+            file: self.file,
+            ..State::default()
+        })
+    }
+
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fill, Length::Fill)
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        _renderer: &iced::Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        let s = tree.state.downcast_mut::<State>();
+        if s.file != self.file {
+            *s = State {
+                file: self.file,
+                advance: Cell::new(s.advance.get()),
+                shift: s.shift,
+                ..State::default()
+            };
+        }
+        layout::Node::new(limits.max())
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        _renderer: &iced::Renderer,
+        _clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        _viewport: &Rectangle,
+    ) {
+        let s = tree.state.downcast_mut::<State>();
+        let b = layout.bounds();
+        let g = self.geo(s, b);
+        // The body changed: keep the view where it was, in bounds, and see that it is covered.
+        let body = std::ptr::from_ref(self.lines) as usize;
+        if s.checked != body {
+            s.checked = body;
+            self.set_y(s, &g, s.y);
+            self.set_x(s, &g, s.x);
+            self.check(s, b, shell);
+        }
+
+        // While the middle button scrolls, any other press, the wheel or a key ends it.
+        if let Some(auto) = s.auto {
+            let ends = match event {
+                Event::Mouse(mouse::Event::ButtonPressed(_))
+                | Event::Mouse(mouse::Event::WheelScrolled { .. })
+                | Event::Keyboard(keyboard::Event::KeyPressed { .. }) => true,
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Middle)) => {
+                    if auto.moved {
+                        true
+                    } else {
+                        s.auto = Some(Auto {
+                            held: false,
+                            ..auto
+                        });
+                        false
+                    }
+                }
+                _ => false,
+            };
+            if ends {
+                s.auto = None;
+                shell.capture_event();
+                shell.request_redraw();
+                return;
+            }
+        }
+
+        let mut scrolled = false;
+        match event {
+            Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => s.shift = m.shift(),
+            Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
+                if !cursor.is_over(b) {
+                    return;
+                }
+                let (dx, dy) = match *delta {
+                    mouse::ScrollDelta::Lines { x, y } => {
+                        (-x * NOTCH * line_h(), -y * NOTCH * line_h())
+                    }
+                    mouse::ScrollDelta::Pixels { x, y } => (-x, -y),
+                };
+                // Shift turns the wheel sideways.
+                let (dx, dy) = if dx == 0.0 && s.shift {
+                    (dy, 0.0)
+                } else {
+                    (dx, dy)
+                };
+                let y = self.set_y(s, &g, s.y + f64::from(dy));
+                let x = self.set_x(s, &g, s.x + dx);
+                scrolled = y || x;
+                if scrolled {
+                    shell.capture_event();
+                }
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                let Some(p) = cursor.position_over(b) else {
+                    return;
+                };
+                for (bar, lane) in [(Bar::Y, g.y_bar), (Bar::X, g.x_bar)] {
+                    let Some((lane, thumb)) = lane else { continue };
+                    // A little wider than drawn: a 6 px bar is a small target.
+                    if !grows(lane, 3.0).contains(p) {
+                        continue;
+                    }
+                    let grab = if grows(thumb, 3.0).contains(p) {
+                        match bar {
+                            Bar::Y => p.y - thumb.y,
+                            Bar::X => p.x - thumb.x,
+                        }
+                    } else {
+                        // The lane: the thumb's middle jumps to the pointer.
+                        match bar {
+                            Bar::Y => thumb.height / 2.0,
+                            Bar::X => thumb.width / 2.0,
+                        }
+                    };
+                    s.drag = Some((bar, grab));
+                    scrolled = self.drag_to(s, &g, bar, grab, p);
+                    shell.capture_event();
+                    shell.request_redraw();
+                    break;
+                }
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if s.drag.is_some() => {
+                s.drag = None;
+                shell.capture_event();
+                shell.request_redraw();
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Middle)) => {
+                let Some(p) = cursor.position_over(b) else {
+                    return;
+                };
+                if g.y_bar.is_none() && g.x_bar.is_none() {
+                    return;
+                }
+                s.auto = Some(Auto {
+                    origin: p,
+                    at: p,
+                    held: true,
+                    moved: false,
+                    last: None,
+                });
+                shell.capture_event();
+                shell.request_redraw();
+            }
+            Event::Mouse(mouse::Event::CursorMoved { position }) => {
+                if let Some((bar, grab)) = s.drag {
+                    scrolled = self.drag_to(s, &g, bar, grab, *position);
+                    shell.capture_event();
+                } else if let Some(auto) = &mut s.auto {
+                    auto.at = *position;
+                    if auto.held && auto.origin.distance(*position) > CLICK_SLOP {
+                        auto.moved = true;
+                    }
+                    shell.request_redraw();
+                }
+            }
+            Event::Window(window::Event::RedrawRequested(now)) => {
+                if let Some(auto) = s.auto {
+                    let dt = auto
+                        .last
+                        .map_or(0.0, |l| now.saturating_duration_since(l).as_secs_f32())
+                        .min(0.1);
+                    let speed = |d: f32| {
+                        let over = d.abs() - DEADZONE;
+                        if over > 0.0 {
+                            d.signum() * over.powf(SPEED_POW)
+                        } else {
+                            0.0
+                        }
+                    };
+                    let d = auto.at - auto.origin;
+                    let y = self.set_y(s, &g, s.y + f64::from(speed(d.y) * dt));
+                    let x = self.set_x(s, &g, s.x + speed(d.x) * dt);
+                    scrolled = y || x;
+                    s.auto = Some(Auto {
+                        last: Some(*now),
+                        ..auto
+                    });
+                    shell.request_redraw();
+                }
+            }
+            _ => {}
+        }
+        if scrolled {
+            shell.request_redraw();
+            self.check(s, b, shell);
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        _viewport: &Rectangle,
+        _renderer: &iced::Renderer,
+    ) -> mouse::Interaction {
+        let s = tree.state.downcast_ref::<State>();
+        if s.auto.is_some() {
+            mouse::Interaction::AllScroll
+        } else if s.drag.is_some() {
+            mouse::Interaction::Grabbing
+        } else if cursor.is_over(layout.bounds()) {
+            mouse::Interaction::Text
+        } else {
+            mouse::Interaction::default()
+        }
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut iced::Renderer,
+        _theme: &iced::Theme,
+        _style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let s = tree.state.downcast_ref::<State>();
+        let t = self.t;
+        let b = layout.bounds();
+        let Some(clip) = b.intersection(viewport) else {
+            return;
+        };
+        let g = self.geo(s, b);
+        let (first, last) = self.in_view(s, b);
+        let l = self.lines;
+        let body = std::ptr::from_ref(l) as usize;
+        let mut paras = s.paras.borrow_mut();
+        paras.keep_for(body, current_version());
+        let left = b.x + PAD_X - s.x;
+        // Line `i`'s top, worked out in f64: a million lines down is 17 million pixels, where
+        // an f32 is only good to 2 px and the lines would wobble.
+        let line_y = |i: usize| b.y + PAD_Y + (i as f64 * f64::from(line_h()) - s.y) as f32;
+        let mut widest = s.measured.get();
+        renderer.with_layer(clip, |renderer| {
+            for i in first..=last {
+                if !l.has(i) {
+                    continue;
+                }
+                let runs = &l.lines[i - l.start];
+                if runs.is_empty() {
+                    continue;
+                }
+                let p = paras.line(i, runs);
+                widest = widest.max(p.min_bounds().width);
+                let y = line_y(i);
+                renderer.fill_paragraph(p, Point::new(left, y), t.ink, clip);
+            }
+            if l.capped && last + 1 >= l.total {
+                let y = line_y(l.total);
+                renderer.fill_text(
+                    text::Text {
+                        content: format!(
+                            "Only the first {} MB of this file is shown.",
+                            crate::textfile::MAX_BYTES >> 20
+                        ),
+                        font: crate::sans(),
+                        ..text_of(String::new())
+                    },
+                    Point::new(b.x + PAD_X, y),
+                    t.ink_muted,
+                    clip,
+                );
+            }
+        });
+        paras.tidy(first, last, l);
+        s.measured.set(widest);
+
+        // The scrollbars over the text, like the scrollable's around the other previews.
+        let hover = |r: Rectangle| cursor.position().is_some_and(|p| grows(r, 3.0).contains(p));
+        renderer.with_layer(clip, |renderer| {
+            for (bar, lanes) in [(Bar::Y, g.y_bar), (Bar::X, g.x_bar)] {
+                let Some((lane, thumb)) = lanes else { continue };
+                let on = s.drag.is_some_and(|(d, _)| d == bar) || hover(lane);
+                renderer.fill_quad(
+                    Quad {
+                        bounds: thumb,
+                        border: crate::styles::thumb_edge(),
+                        ..Quad::default()
+                    },
+                    if on { t.border_strong } else { t.hairline },
+                );
+            }
+            // Where the middle button was pressed: a ring with a dot, as browsers mark it.
+            if let Some(auto) = s.auto {
+                let (r, d) = (MARK_R, MARK_DOT);
+                let ((ring_edge, ring_fill), (dot_edge, dot_fill)) =
+                    crate::styles::scroll_mark(t, r, d);
+                let ring =
+                    Rectangle::new(auto.origin - Vector::new(r, r), Size::new(2.0 * r, 2.0 * r));
+                renderer.fill_quad(
+                    Quad {
+                        bounds: ring,
+                        border: ring_edge,
+                        ..Quad::default()
+                    },
+                    ring_fill,
+                );
+                renderer.fill_quad(
+                    Quad {
+                        bounds: Rectangle::new(
+                            auto.origin - Vector::new(d, d),
+                            Size::new(2.0 * d, 2.0 * d),
+                        ),
+                        border: dot_edge,
+                        ..Quad::default()
+                    },
+                    dot_fill,
+                );
+            }
+        });
+    }
+}
+
+/// Around iced's scrollable (the other previews): its middle-button scrolling stays on until
+/// the next click; this ends it when the button comes up after a drag too, as `View` does.
+pub fn release_ends<'a, Message: 'a>(
+    content: impl Into<Element<'a, Message>>,
+    file: u64,
+) -> Element<'a, Message> {
+    Element::new(ReleaseEnds {
+        content: content.into(),
+        file,
+    })
+}
+
+struct ReleaseEnds<'a, Message> {
+    content: Element<'a, Message>,
+    file: u64,
+}
+
+struct Ends {
+    file: u64,
+    pressed: Pressed,
+}
+
+#[derive(Default)]
+struct Pressed(Option<Point>, bool);
+
+impl<Message> Widget<Message, iced::Theme, iced::Renderer> for ReleaseEnds<'_, Message> {
+    crate::wrap::passes!(size, layout, operate, mouse_interaction, draw, overlay);
+
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<Ends>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(Ends {
+            file: self.file,
+            pressed: Pressed::default(),
+        })
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.content)]
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        let ends = tree.state.downcast_mut::<Ends>();
+        if ends.file != self.file {
+            ends.file = self.file;
+            tree.children = self.children();
+        } else {
+            tree.diff_children(std::slice::from_ref(&self.content));
+        }
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &iced::Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        let pressed = &mut tree.state.downcast_mut::<Ends>().pressed;
+        match event {
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Middle)) => {
+                *pressed = Pressed(cursor.position_over(layout.bounds()), false);
+            }
+            Event::Mouse(mouse::Event::CursorMoved { position }) => {
+                if let Pressed(Some(at), moved) = pressed {
+                    *moved |= at.distance(*position) > CLICK_SLOP;
+                }
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Middle)) => {
+                let Pressed(at, moved) = std::mem::take(pressed);
+                if at.is_some() && moved {
+                    // A wheel event of no distance ends the scrollable's autoscroll and moves
+                    // nothing.
+                    let stop = Event::Mouse(mouse::Event::WheelScrolled {
+                        delta: mouse::ScrollDelta::Pixels { x: 0.0, y: 0.0 },
+                    });
+                    forward!(
+                        self, tree, &stop, layout, cursor, renderer, clipboard, shell, viewport
+                    );
+                    return;
+                }
+            }
+            _ => {}
+        }
+        forward!(self, tree, event, layout, cursor, renderer, clipboard, shell, viewport);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced::advanced::text::Difference;
+
+    /// A font loaded after lines were laid out (one with characters they show as boxes) lays
+    /// them out again: the body alone does not change.
+    #[test]
+    fn a_font_loaded_since_lays_the_lines_out_again() {
+        let mut r = crate::view::testing::renderer();
+        let lines = Lines {
+            total: 3,
+            start: 0,
+            lines: ["fn main() {", "    println!(\"hi\");", "}"]
+                .map(|line| {
+                    vec![crate::preview::Run {
+                        text: line.to_string(),
+                        color: None,
+                    }]
+                })
+                .to_vec(),
+            widest: 20,
+            capped: false,
+            grey: false,
+        };
+        let mut v = View {
+            lines: &lines,
+            file: 1,
+            t: tk::LIGHT,
+            on_need: Box::new(|_, _| ()),
+        };
+        let mut tree = Tree::new(&v as &dyn Widget<(), iced::Theme, iced::Renderer>);
+        let size = Size::new(400.0, 300.0);
+        let node = v.layout(&mut tree, &r, &layout::Limits::new(Size::ZERO, size));
+        let draw = |r: &mut iced::Renderer| {
+            v.draw(
+                &tree,
+                r,
+                &iced::Theme::Light,
+                &renderer::Style::default(),
+                Layout::new(&node),
+                mouse::Cursor::Unavailable,
+                &Rectangle::new(Point::ORIGIN, size),
+            );
+        };
+        // Whether a line laid out is from before the last font load.
+        let stale = |tree: &Tree| {
+            let s = tree.state.downcast_ref::<State>();
+            let paras = s.paras.borrow();
+            paras
+                .laid
+                .values()
+                .any(|p| p.compare(text_of(())) == Difference::Shape)
+        };
+        draw(&mut r);
+        let laid = tree.state.downcast_ref::<State>().paras.borrow().laid.len();
+        assert_eq!(laid, 3, "every line laid out");
+        // A font loaded: a copy of a bundled one, so no text draws differently.
+        iced::advanced::graphics::text::font_system()
+            .write()
+            .unwrap()
+            .load_font(std::borrow::Cow::Owned(crate::fonts::FILES[4].to_vec()));
+        // Another test's font may load between a draw and the look; one draw with none
+        // between is enough.
+        assert!(
+            (0..5).any(|_| {
+                draw(&mut r);
+                !stale(&tree)
+            }),
+            "lines laid out with the fonts before stay"
+        );
+    }
+
+    /// Scrolling through long lines keeps those in view laid out, and not hundreds of others.
+    #[test]
+    fn long_lines_are_not_all_kept_laid_out() {
+        let kept = |len: usize, view: usize| {
+            let lines = Lines {
+                total: 1_000,
+                start: 0,
+                lines: vec![crate::textfile::plain_line(&"x".repeat(len)); 1_000],
+                widest: len,
+                capped: false,
+                grey: false,
+            };
+            let mut paras = Paras::default();
+            (0..400)
+                .map(|first| {
+                    let last = first + view - 1;
+                    for (i, runs) in lines.lines.iter().enumerate().skip(first).take(view) {
+                        paras.line(i, runs);
+                    }
+                    paras.tidy(first, last, &lines);
+                    assert!((first..=last).all(|i| paras.laid.contains_key(&i)));
+                    assert_eq!(paras.chars, paras.laid.len() * len);
+                    paras.laid.len()
+                })
+                .max()
+                .unwrap()
+        };
+        // Short lines: by their number, as before.
+        assert_eq!(kept(10, 40), 439);
+        assert_eq!(kept(2_000, 40), KEEP_CHARS / 2_000);
+        // A view that takes more than that keeps itself, and nothing else.
+        assert_eq!(kept(2_000, 100), 100);
+    }
+}

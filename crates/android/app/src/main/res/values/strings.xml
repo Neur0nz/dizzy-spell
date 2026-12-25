@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Dizzy Spell</string>
+    <!-- The launcher icon's shortcuts (res/xml/shortcuts.xml): short labels fit under an
+         icon on the home screen, long ones show in the icon's menu. -->
+    <string name="shortcut_search_short">Search</string>
+    <string name="shortcut_search_long">Search files</string>
+    <string name="shortcut_recent_short">This week</string>
+    <string name="shortcut_recent_long">Files changed this week</string>
+    <string name="shortcut_pdfs_short">PDFs</string>
+    <string name="shortcut_pdfs_long">PDF files</string>
+    <string name="shortcut_downloads_short">Downloads</string>
+    <string name="shortcut_downloads_long">In Downloads</string>
+    <!-- Another app's "Show in folder" named a place the app cannot find. -->
+    <string name="no_place">Dizzy Spell can’t find that place on this phone</string>
+    <!-- The Quick Settings tile. -->
+    <string name="tile_label">Search files</string>
+</resources>

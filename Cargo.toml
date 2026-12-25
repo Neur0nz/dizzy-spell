@@ -1,0 +1,88 @@
+[workspace]
+resolver = "2"
+exclude = ["fuzz", "vendor"]
+members = ["crates/index-cell", "crates/index-names", "crates/index-core", "crates/ingest", "crates/engine", "crates/cli", "crates/ui", "crates/appcore", "crates/preview", "crates/testkit", "crates/faultfs", "crates/smbwalk", "crates/content", "crates/filetext", "crates/android", "crates/oskit", "crates/mft", "crates/procs"]
+# What a bare `cargo build` / `cargo test` at the root builds. Keep heavy crates (the Iced UI)
+# out of this list so that work on the core never compiles the UI's dependency tree.
+default-members = ["crates/oskit", "crates/procs", "crates/mft", "crates/index-cell", "crates/index-names", "crates/index-core", "crates/smbwalk", "crates/ingest", "crates/engine", "crates/cli", "crates/appcore", "crates/filetext"]
+
+# What every crate says of itself, so a release changes the version here only.
+[workspace.package]
+version = "0.4.0"
+edition = "2021"
+publish = false
+license = "MIT OR Apache-2.0"
+
+# The crates from crates.io that two or more of ours use, each at one version. A crate adds the
+# features it needs beside `workspace = true`.
+[workspace.dependencies]
+accesskit = "0.25"
+# `alloc` for the text store. A feature that one crate of the core asks for and another does not
+# has the steps of scripts/check.py build the index twice, so it is asked for here.
+aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+iced_winit = "0.14"
+# `extra_traits` as faultfs's fuser and the window's crates ask for it: see aes-gcm.
+libc = { version = "0.2", features = ["extra_traits"] }
+md-5 = "0.10"
+memchr = "2"
+mimalloc = { version = "0.1.52", default-features = false }
+proptest = "1"
+quick-xml = "0.42"
+serde_json = "1"
+shuttle = "0.9"
+unicode-segmentation = "1.13"
+windows-sys = "0.61"
+zip = { version = "9.1", default-features = false, features = ["deflate"] }
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = true
+
+[profile.dev]
+# Line numbers in backtraces are all agents use; full debug info only slows linking.
+debug = "line-tables-only"
+# The property tests are most of the wait, and at opt-level 1 they run about 4x faster for a
+# slower cold build (index-core: build 10s to 27s, tests 49s to 13s).
+opt-level = 1
+# At opt-level 1 with split codegen, rustc runs a crate-local ThinLTO pass by default (what
+# `lto = false` means). Measured 2026-12-06 on 4 cores: it was 14 of the 35 s that index-core's
+# unit-test build took after an edit that moved lines, and "off" makes that rebuild 19 s and
+# the cold test build 58 s instead of 75 s, with the fast tier's tests as fast (67-72 s).
+lto = "off"
+
+# The optimized tests of `scripts/check.py gate`: release code without the link-time work.
+# Measured 2026-12-04 on 4 cores: rebuild after an index-core edit 35 s (release: 70 s), and
+# the tests run as fast. Split codegen is kept on purpose: the 1.97 miscompile needed it.
+# `lto = "off"` drops the crate-local ThinLTO pass that `false` keeps: on 2026-12-06 the test
+# build after an index-core edit took 51 s instead of 70 s (cold 54 s), and the optimized
+# tests ran in the same time (index-core's unit tests 148 s against 147 s).
+[profile.gate]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+# As in dev: an edit rebuilds the parts of a crate it touched. Measured 2026-12-23 on 4 cores:
+# index-core and its tests after an edit 4 s instead of about 100 s, for 12 s more from cold and
+# 5% slower tests. Less is inlined across a crate's modules, so bench/baseline.json counts up
+# to 24% more instructions than before, the same to 0.1% whatever was built before.
+incremental = true
+
+# The window crate's tests at the gate (scripts/check.py, step `ui`). Its dependency tree
+# (iced, wgpu, fonts) is most of the build, and at the dev profile's opt-level 1 the step's
+# cold test build took 245 s on 2026-12-06; at opt-level 0 it took 107 s, index-core and the
+# engine included, and the tests 10 s instead of 2 s. Its own directory, so neither profile
+# rebuilds the other; `cargo run -p dizzy-ui` still uses dev.
+[profile.ui-test]
+inherits = "dev"
+opt-level = 0
+
+# Copies with changes the app needs: vendor/README.md says what each is for and when to drop it,
+# and scripts/vendor_diff.py shows the changes.
+[patch.crates-io]
+cryoglyph = { path = "vendor/cryoglyph" }
+iced_graphics = { path = "vendor/iced_graphics" }
+iced_winit = { path = "vendor/iced_winit" }
+iced_tiny_skia = { path = "vendor/iced_tiny_skia" }
+iced_wgpu = { path = "vendor/iced_wgpu" }
+winit = { path = "vendor/winit" }

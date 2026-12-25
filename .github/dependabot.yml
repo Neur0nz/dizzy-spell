@@ -1,0 +1,30 @@
+# Weekly, grouped, so a quiet week costs one PR per ecosystem and not one per crate. A new version waits a week,
+# so that a bad or hijacked release is usually pulled before it is proposed.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    target-branch: integration
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      cargo-minor:
+        update-types: [minor, patch]
+    # vendor/ holds patched iced and winit copies; they move with the iced upgrade, by hand.
+    ignore:
+      - dependency-name: "iced*"
+      - dependency-name: "winit"
+      - dependency-name: "cryoglyph"
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: integration
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]

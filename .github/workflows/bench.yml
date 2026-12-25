@@ -1,0 +1,138 @@
+# The benchmark tooling on Linux and Windows: the shared helpers' tests, the examples on a
+# small index, the read-error test on a failing disk and a run on a slow one (Linux, dm-dust
+# and dm-delay through scripts/slowdisk.sh). Shared runners are too noisy for the times to
+# mean anything: this checks that the tools work and that a read error marks the index
+# damaged without a crash. The outputs are kept as artifacts. See docs/perf/benches.md.
+#
+# By hand only (Actions > bench-tooling > Run workflow, or `gh workflow run bench.yml`):
+# nothing here runs on a push or a pull request. Pick the jobs with the `jobs` input.
+# - windows runs on a GitHub-hosted runner in a public repository, where they are free. In a
+#   private one, where they cost minutes, it waits for a self-hosted runner (labels
+#   `self-hosted`, `windows`). A public repository must have no self-hosted runner: a pull
+#   request from a fork could run programs on it.
+# - linux runs on a GitHub-hosted ubuntu runner (costs minutes in a private repository),
+#   because it needs root and the dm_dust and dm_delay kernel modules, which a container or
+#   a cloud sandbox lacks. A self-hosted Linux machine (labels `self-hosted`, `linux`) with
+#   those modules and passwordless sudo can take it instead: set `linux_runner` to
+#   `self-hosted`.
+name: bench-tooling
+
+on:
+  workflow_dispatch:
+    inputs:
+      jobs:
+        description: "Which jobs: windows, linux or both"
+        type: choice
+        options: [windows, linux, both]
+        default: windows
+      linux_runner:
+        description: "Where the linux job runs: hosted (ubuntu-latest) or self-hosted"
+        type: choice
+        options: [hosted, self-hosted]
+        default: hosted
+
+# The jobs only read the repository.
+permissions:
+  contents: read
+
+env:
+  ENTRIES: "200000"
+
+jobs:
+  linux:
+    if: inputs.jobs == 'linux' || inputs.jobs == 'both'
+    runs-on: ${{ inputs.linux_runner == 'self-hosted' && fromJSON('["self-hosted", "linux"]') || 'ubuntu-latest' }}
+    timeout-minutes: 45
+    env:
+      EX: target/gate/examples
+      OUT: ${{ github.workspace }}/bench-out
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # rust-toolchain.toml pins the compiler; rustup installs it on the first cargo call.
+      - name: Helper tests
+        run: |
+          cargo test --locked -p testkit --lib bench
+          python3 scripts/bench_runs.py --self-test
+      - name: Build the examples
+        run: cargo build --locked --profile gate -p engine --example perf --example disk_faults --example paged_bench --example hdd_bench --example tiny_bench
+      - name: Device-mapper modules
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q "linux-modules-extra-$(uname -r)" || echo "no extra modules package for $(uname -r)"
+          sudo modprobe dm_dust
+          sudo modprobe dm_delay
+      - name: A frozen source
+        run: |
+          mkdir -p "$OUT"
+          "$EX/perf" freeze /usr "$RUNNER_TEMP/usr.src"
+      - name: Read errors on a failing disk
+        run: sudo -E scripts/slowdisk.sh faults "$EX" "$RUNNER_TEMP/usr.src" "$ENTRIES" 2>&1 | tee "$OUT/faults.txt"
+      - name: A slow disk (reads delayed 2 ms)
+        run: |
+          sudo scripts/slowdisk.sh up "$RUNNER_TEMP/slow" 2G 2
+          "$EX/perf" save "$RUNNER_TEMP/usr.src" "$ENTRIES" "$RUNNER_TEMP/slow" > "$OUT/save.txt"
+          python3 scripts/bench_runs.py --runs 2 --pause 1 --keep "$OUT/paged-slow" --range -- \
+            "$EX/paged_bench" "$RUNNER_TEMP/slow/store" disk 64 > "$OUT/paged-slow.txt"
+          "$EX/hdd_bench" "$RUNNER_TEMP/slow/store" hard > "$OUT/hdd-hard.txt"
+          sudo scripts/slowdisk.sh down
+          grep -P '^rss_anon\t[1-9]' "$OUT/paged-slow.txt"
+      - if: always()
+        run: sudo scripts/slowdisk.sh down || true
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bench-linux
+          path: bench-out/
+
+  windows:
+    if: inputs.jobs == 'windows' || inputs.jobs == 'both'
+    # Self-hosted only while the repository is private; see the top of this file.
+    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted", "windows"]') || 'windows-latest' }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      EX: target/gate/examples
+      OUT: ${{ github.workspace }}/bench-out
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Helper tests
+        run: |
+          cargo test --locked -p testkit --lib bench
+          python scripts/bench_runs.py --self-test
+      - name: Build the examples
+        run: cargo build --locked --profile gate -p engine --example perf --example disk_faults --example paged_bench --example hdd_bench --example tiny_bench
+      - name: A small index
+        run: |
+          mkdir -p "$OUT"
+          W="$RUNNER_TEMP/work"
+          "$EX/perf" freeze 'C:\Windows\System32' "$W.src"
+          "$EX/perf" save "$W.src" "$ENTRIES" "$W" > "$OUT/save.txt"
+          "$EX/perf" idle-save "$W.src" "$ENTRIES" "$W/idle" > "$OUT/idle-save.txt"
+      - name: Examples on the index
+        run: |
+          W="$RUNNER_TEMP/work"
+          "$EX/disk_faults" "$W/store" check clean | tee "$OUT/faults-clean.txt"
+          python scripts/bench_runs.py --runs 2 --pause 1 --keep "$OUT/paged" --range -- \
+            "$EX/paged_bench" "$W/store" disk 64 > "$OUT/paged.txt"
+          "$EX/hdd_bench" "$W/store" usual > "$OUT/hdd.txt"
+          "$EX/tiny_bench" "$W/store" config system32 zzqqxj > "$OUT/tiny.txt"
+          for c in warm trim prefault summon150; do
+            "$EX/perf" idle "$W/idle" $c > "$OUT/idle-$c.txt"
+          done
+      - name: Memory and threads are read on Windows
+        run: |
+          grep -P '^rss_anon\t[1-9]' "$OUT/paged.txt"
+          grep -P '^rss_anon_mb_total\t[1-9]' "$OUT/tiny.txt"
+          grep -P '^idle\.after_page_out\.resident\t' "$OUT/idle-trim.txt"
+          grep -P '^idle\.prefault_started\t1' "$OUT/idle-summon150.txt"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bench-windows
+          path: bench-out/

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Any file the search finds may be opened: the whole file system, through FileProvider. -->
+<paths>
+    <root-path name="root" path="." />
+</paths>

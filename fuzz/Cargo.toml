@@ -1,0 +1,117 @@
+[package]
+name = "index-core-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+index-names = { path = "../crates/index-names" }
+index-core = { path = "../crates/index-core", features = ["fuzzing"] }
+testkit = { path = "../crates/testkit" }
+engine = { path = "../crates/engine" }
+content = { package = "dizzy-content", path = "../crates/content" }
+appcore = { package = "dizzy-appcore", path = "../crates/appcore" }
+procs = { path = "../crates/procs", features = ["fuzzing"] }
+proptest = "1"
+
+# Its own workspace: built with nightly and sanitizer flags, kept out of the main build.
+[workspace]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "names"
+path = "fuzz_targets/names.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rows"
+path = "fuzz_targets/rows.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "file_changes"
+path = "fuzz_targets/file_changes.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "folder_changes"
+path = "fuzz_targets/folder_changes.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse"
+path = "fuzz_targets/parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "crafted_open"
+path = "fuzz_targets/crafted_open.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "crafted_open_attrs"
+path = "fuzz_targets/crafted_open_attrs.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "crafted_open_pages"
+path = "fuzz_targets/crafted_open_pages.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "crafted_tiny"
+path = "fuzz_targets/crafted_tiny.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "content"
+path = "fuzz_targets/content.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sums"
+path = "fuzz_targets/sums.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "processes"
+path = "fuzz_targets/processes.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "programs"
+path = "fuzz_targets/programs.rs"
+test = false
+doc = false
+bench = false

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- As values/colors.xml, in the dark theme. -->
+<resources>
+    <color name="surface_dizzy">#111317</color>
+    <color name="surface_paper">#1b1713</color>
+    <color name="surface_pine">#101a15</color>
+    <color name="surface_catppuccin">#1e1e2e</color>
+    <color name="surface_nord">#2e3440</color>
+    <color name="surface_gruvbox">#282828</color>
+    <color name="surface_dizzy_black">#000000</color>
+    <color name="surface_paper_black">#000000</color>
+    <color name="surface_pine_black">#000000</color>
+    <color name="surface_catppuccin_black">#000000</color>
+    <color name="surface_nord_black">#000000</color>
+    <color name="surface_gruvbox_black">#000000</color>
+    <color name="surface_contrast">#000000</color>
+</resources>

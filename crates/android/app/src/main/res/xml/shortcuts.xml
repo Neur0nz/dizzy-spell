@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The launcher icon's shortcuts (a long press on the icon). Each opens the window on a search:
+     the action io.github.neur0nz.dizzyspell.SEARCH with the query as the extra "query", in the
+     query line's own words; none, or an empty one, brings up the keyboard. They go through
+     AskActivity, not straight to MainActivity: the system starts a shortcut with
+     FLAG_ACTIVITY_CLEAR_TASK, which would end the running window (MainActivity.onDestroy)
+     rather than hand it the search. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="search"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_search"
+        android:shortcutShortLabel="@string/shortcut_search_short"
+        android:shortcutLongLabel="@string/shortcut_search_long">
+        <intent
+            android:action="io.github.neur0nz.dizzyspell.SEARCH"
+            android:targetPackage="io.github.neur0nz.dizzyspell"
+            android:targetClass="io.github.neur0nz.dizzyspell.AskActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="recent"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_recent"
+        android:shortcutShortLabel="@string/shortcut_recent_short"
+        android:shortcutLongLabel="@string/shortcut_recent_long">
+        <intent
+            android:action="io.github.neur0nz.dizzyspell.SEARCH"
+            android:targetPackage="io.github.neur0nz.dizzyspell"
+            android:targetClass="io.github.neur0nz.dizzyspell.AskActivity">
+            <extra android:name="query" android:value="file: dm:7d" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="pdfs"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_document"
+        android:shortcutShortLabel="@string/shortcut_pdfs_short"
+        android:shortcutLongLabel="@string/shortcut_pdfs_long">
+        <intent
+            android:action="io.github.neur0nz.dizzyspell.SEARCH"
+            android:targetPackage="io.github.neur0nz.dizzyspell"
+            android:targetClass="io.github.neur0nz.dizzyspell.AskActivity">
+            <extra android:name="query" android:value="ext:pdf" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="downloads"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_download"
+        android:shortcutShortLabel="@string/shortcut_downloads_short"
+        android:shortcutLongLabel="@string/shortcut_downloads_long">
+        <intent
+            android:action="io.github.neur0nz.dizzyspell.SEARCH"
+            android:targetPackage="io.github.neur0nz.dizzyspell"
+            android:targetClass="io.github.neur0nz.dizzyspell.AskActivity">
+            <extra android:name="query" android:value="in:Download" />
+        </intent>
+    </shortcut>
+</shortcuts>

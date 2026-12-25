@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 087129aa387b1383bbe10125b09e40054ad516f6783fe0790d9d359442d0eb42 # shrinks to chunk = 1, bytes = 1, attrs = 0, ops = [(0, 0, 2, 0), (0, 0, 50, 0), (0, 0, 50, 0)]
+cc 436f3c79888d666d8371d01a222561d26f9e9efb4b887536d90535108420580f # shrinks to chunk = 1, bytes = 1, attrs = 0, over = 0, block = 1, bucket_rows = 1, fail_after = None, ops = [(0, 0, 130, 0), (0, 0, 70, 0), (0, 0, 2, 0)]
+cc 5f898856e6cd626521ccb74b345fedae70a9dcca7ba52106322144c29e343870 # shrinks to chunk = 1, bytes = 1, attrs = 0, over = None, block = 1, bucket_rows = 1, ops = [(0, 0, 119, 0), (0, 0, 24, 0), (0, 0, 24, 0)]

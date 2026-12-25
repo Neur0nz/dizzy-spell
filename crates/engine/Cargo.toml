@@ -1,0 +1,57 @@
+[package]
+name = "engine"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "The engine interface: the one surface the window and the command line use."
+
+[dependencies]
+oskit = { path = "../oskit" }
+index-core = { path = "../index-core" }
+ingest = { path = "../ingest" }
+memchr.workspace = true
+regex-automata = { version = "0.4", default-features = false, features = ["std", "syntax", "perf", "unicode", "meta", "nfa", "dfa", "hybrid"] }
+regex-syntax = "0.8"
+
+# How much memory there is and this process holds (src/memory.rs); already in the tree
+# through ingest.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_JobObjects",
+    "Win32_System_ProcessStatus",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
+
+[features]
+# mimalloc as the global allocator of the benches (not of the library): an A/B against the
+# system allocator. Off by default; see docs/perf/memory.md.
+mimalloc = ["testkit/mimalloc"]
+# jemalloc the same way, not with mimalloc (it does not build for Windows MSVC).
+jemalloc = ["testkit/jemalloc"]
+
+[dev-dependencies]
+# The features the workspace's tests build index-names with, so that this crate's tests reuse
+# those builds of the index (`split_builds` in scripts/check.py).
+index-names = { path = "../index-names", features = ["test-support"] }
+testkit = { path = "../testkit" }
+proptest.workspace = true
+
+[target.'cfg(shuttle)'.dev-dependencies]
+# Random thread schedules (`cfg(shuttle)`, scripts/check.py step `shuttle`).
+shuttle.workspace = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(shuttle)'] }
+
+# Benches whose own tests run with the others (`cargo test --tests`, `scripts/ptest.py`):
+# what they parse and open, which a run on another machine found wrong (2026-12-05).
+[[example]]
+name = "perf"
+test = true
+
+[[example]]
+name = "tiny_bench"
+test = true

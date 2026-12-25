@@ -1,0 +1,9 @@
+# Gradle and Android Studio output, and the Rust library build.py copies in.
+.gradle/
+build/
+app/build/
+app/src/main/jniLibs/
+local.properties
+.idea/
+*.iml
+.kotlin/

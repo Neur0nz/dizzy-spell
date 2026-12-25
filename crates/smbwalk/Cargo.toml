@@ -1,0 +1,36 @@
+[package]
+name = "smbwalk"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "A listing-only SMB2/3 client: how the app lists Windows shares, one round trip per folder."
+
+[features]
+# Signing in with a password, and a walk, for the binary and tests against a lab server.
+lab = ["dep:md4", "dep:md-5"]
+
+[[bin]]
+name = "smbwalk"
+path = "src/main.rs"
+required-features = ["lab"]
+
+[dependencies]
+md4 = { version = "0.10", optional = true }
+md-5 = { workspace = true, optional = true }
+hmac = "0.12"
+sha2 = "0.10"
+aes = "0.8"
+cmac = "0.7"
+aes-gcm.workspace = true
+ccm = { version = "0.5", default-features = false }
+
+[dev-dependencies]
+# So that the tests, and lints of every target, have the lab's parts.
+smbwalk = { path = ".", features = ["lab"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security_Authentication_Identity", "Win32_Security_Credentials", "Win32_System_Threading"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }

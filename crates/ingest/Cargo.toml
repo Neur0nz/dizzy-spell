@@ -1,0 +1,61 @@
+[package]
+name = "ingest"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+oskit = { path = "../oskit" }
+index-core = { path = "../index-core" }
+# What a drive's own table of its files says (`table`, `admin`).
+mft = { path = "../mft" }
+notify = { version = "9", default-features = false }
+
+[dev-dependencies]
+testkit = { path = "../testkit" }
+# examples/smbflight: the pool and the flight controller against a lab share, from any system.
+smbwalk = { path = "../smbwalk", features = ["lab"] }
+
+# Walk etiquette (src/polite.rs): thread and I/O priority, spinning-disk and idle checks;
+# and (net) the share a mapped drive letter stands for.
+# Both are already in the tree for the UI.
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# Our own SMB client for listing shares (`smb`).
+smbwalk = { path = "../smbwalk" }
+windows-sys = { workspace = true, features = [
+    "Wdk_Foundation",
+    "Wdk_Storage_FileSystem",
+    "Wdk_System_SystemServices",
+    "Win32_Foundation",
+    "Win32_NetworkManagement_WNet",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    # Starting the helper with administrator rights, and talking to it (`admin`).
+    "Win32_Security_Authorization",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Pipes",
+    "Win32_System_Registry",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+# The examples' NT listing.
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { workspace = true, features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO"] }
+
+[target.'cfg(shuttle)'.dev-dependencies]
+# Random thread schedules (`cfg(shuttle)`, scripts/check.py step `shuttle`).
+shuttle.workspace = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(shuttle)'] }

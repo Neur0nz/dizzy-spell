@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Dizzy Spell
+GenericName=File Search
+Comment=Find any file by name the moment you type it
+Exec=dizzy-spell
+Icon=dizzy-spell
+Terminal=false
+Categories=Utility;FileTools;
+Keywords=search;find;files;locate;everything;
+StartupWMClass=dizzy-spell

@@ -1,0 +1,31 @@
+[package]
+name = "index-core"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[features]
+# Entry points for the fuzz targets in fuzz/. Off in every normal build.
+fuzzing = []
+# mimalloc as the global allocator of the examples (never of the library): an A/B against the
+# system allocator. Off by default; see docs/perf/memory.md.
+mimalloc = ["testkit/mimalloc"]
+# jemalloc the same way, not with mimalloc (it does not build for Windows MSVC).
+jemalloc = ["testkit/jemalloc"]
+
+[dependencies]
+index-cell = { path = "../index-cell" }
+index-names = { path = "../index-names" }
+
+[dev-dependencies]
+index-names = { path = "../index-names", features = ["test-support"] }
+proptest.workspace = true
+testkit = { path = "../testkit" }
+
+[target.'cfg(shuttle)'.dev-dependencies]
+# Random thread schedules (`cfg(shuttle)`, scripts/check.py step `shuttle`).
+shuttle.workspace = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(shuttle)'] }

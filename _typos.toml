@@ -1,0 +1,66 @@
+# Spell check (CI job `typos`; locally `typos`). Words here are not mistakes: short variable
+# names, file formats, and the misspelled queries the fuzzy-search tests type on purpose.
+[files]
+extend-exclude = [
+    "vendor/",
+    "fuzz/",
+    "Cargo.lock",
+    "*.tsv",
+    "*.json",
+    "*.svg",
+]
+
+[default]
+# Hex constants and base64-looking test data.
+extend-ignore-re = ["0x[0-9A-Fa-f_]+", "\\b[0-9A-Fa-f]{12,}\\b"]
+
+[default.extend-words]
+# Variable names and abbreviations.
+nd = "nd"
+pn = "pn"
+ba = "ba"
+abl = "abl"
+caf = "caf"
+dum = "dum"
+abd = "abd"
+hax = "hax"
+froms = "froms"
+entrys = "entrys"
+# File formats and system names.
+odf = "odf"
+fof = "fof"
+fo = "fo"
+ue = "ue"
+ser = "ser"
+exportfs = "exportfs"
+vertica = "vertica"
+accep = "accep"
+# PDF names (a font's loca table, FlateDecode, DecodeParms) and the split words its tests read.
+loca = "loca"
+flate = "flate"
+parms = "parms"
+hom = "hom"
+ome = "ome"
+# English variants we use.
+writeable = "writeable"
+unparseable = "unparseable"
+unaccessible = "unaccessible"
+# Misspelled queries the fuzzy and typo-tolerance tests type on purpose.
+confgi = "confgi"
+cnfig = "cnfig"
+settigns = "settigns"
+reprot = "reprot"
+uesr = "uesr"
+thnig = "thnig"
+libraary = "libraary"
+documnet = "documnet"
+anager = "anager"
+ded = "ded"
+hel = "hel"
+raedme = "raedme"
+libary = "libary"
+# A misspelled flag the command line's tests pass on purpose.
+hlep = "hlep"
+
+[default.extend-identifiers]
+TREE_CONNECTs = "TREE_CONNECTs"

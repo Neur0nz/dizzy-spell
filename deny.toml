@@ -1,0 +1,71 @@
+# cargo-deny: `cargo deny check` (CI job `supply-chain`). Every crate in Cargo.lock, for every
+# target the workspace builds (Windows, Linux, Android), must have a licence on this list,
+# no open RustSec advisory, and come from crates.io or this repository.
+
+[graph]
+all-features = true
+
+[advisories]
+# Unmaintained crates are reported for direct dependencies only; transitive ones are
+# upstream's to replace. Add an ignore with the advisory id and a reason when one has no fix.
+unmaintained = "workspace"
+ignore = [
+    # chrono is unmaintained (2026). appcore and the window use it only to format local times;
+    # ssfmt (spreadsheet number formats in the preview) depends on it too, so replacing our own
+    # three uses would add jiff without removing chrono. Revisit when ssfmt moves.
+    { id = "RUSTSEC-2026-0543", reason = "chrono: local-time formatting only; ssfmt needs it anyway" },
+    # zip 8.6 comes only through velopack, on Windows, which opens the update package that it
+    # has downloaded and checked, entry by entry (`ZipArchive::by_index`, its bundle.rs): never
+    # with `extract` or the stream reader, and without the AES and legacy features. The first
+    # velopack on zip 9 is 1.3; drop these with that upgrade (and vpk's version in
+    # .github/workflows/release.yml with it).
+    { id = "RUSTSEC-2026-0367", reason = "zip 8 through velopack: extract keeps setuid bits" },
+    { id = "RUSTSEC-2026-0368", reason = "zip 8 through velopack: extract follows symlinks out of the folder" },
+    { id = "RUSTSEC-2026-0369", reason = "zip 8 through velopack: extract sets permissions through symlinks" },
+    { id = "RUSTSEC-2026-0429", reason = "zip 8 through velopack: extract aborts on a huge declared symlink" },
+    { id = "RUSTSEC-2026-0545", reason = "zip 8 through velopack: AES entries without their check" },
+    { id = "RUSTSEC-2026-0546", reason = "zip 8 through velopack: extract writes outside through chained symlinks" },
+    { id = "RUSTSEC-2026-0547", reason = "zip 8 through velopack: the legacy decoders reserve the declared size" },
+    { id = "RUSTSEC-2026-0548", reason = "zip 8 through velopack: ZipStreamReader trusts local names" },
+    # RUSTSEC-2026-0253 (lru 0.16, LruCache::pop unsound when the key's Hash or Eq panics) is
+    # reported only by cargo audit: the vendored cryoglyph is on 0.18, and ssfmt (preview)
+    # still pins 0.16 but keys its cache by String, whose Hash and Eq never panic.
+]
+
+[licenses]
+# Permissive licences only, so a release can be shipped under MIT OR Apache-2.0 with a
+# notices file. A crate offering a choice (self_cell: Apache-2.0 OR GPL-2.0-only) passes on
+# its permissive option.
+allow = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "Unicode-3.0",
+    "Unlicense",
+    # option-ext (via dirs): file-level copyleft, fine to link unmodified.
+    "MPL-2.0",
+    # webpki-roots (Mozilla's root certificates, via velopack's ureq on Windows): a permissive
+    # data licence.
+    "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.9
+
+[bans]
+# Duplicate versions are common in the iced/wgpu tree; report them, do not fail on them.
+multiple-versions = "warn"
+wildcards = "deny"
+# Path dependencies inside the workspace carry no version.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

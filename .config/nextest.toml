@@ -1,0 +1,77 @@
+# cargo-nextest: how scripts/ptest.py runs the ordinary tests when cargo-nextest is installed
+# (`cargo install --locked cargo-nextest`). Each test runs in its own process, from one queue
+# across every test binary. Doctests are not run here: the gate's `doctest` step runs them.
+#
+#   scripts/ptest.py                      fast tier: dev build, profile `default`
+#   scripts/ptest.py --profile gate ...   the gate: cargo profile `gate`, nextest profile `gate`
+#
+# Measured 2026-12-06 on a 4-core virtual machine.
+
+[profile.default]
+# Twice the cores. Many tests wait (watchers, timers, fsync), so 4 slots left cores idle: the
+# fast tier took 60-65 s at 4 and 48 s at 8 or 12, against 47 s for 14 binaries side by side.
+# The memory of the whole run grows with the slots: 450 MB at 4, 650 MB at 8, 710 MB at 12
+# (ptest.py's binaries side by side: 1,010 MB).
+test-threads = 8
+# Per-test times for scripts/ptest.py's slowest-tests report: target/nextest/<profile>/junit.xml.
+junit.path = "junit.xml"
+# A test that runs past a period is reported as SLOW; at the fourth period it is killed. The
+# slowest fast-tier test took 31 s at 8 slots.
+slow-timeout = { period = "60s", terminate-after = 4 }
+# No retries: a test that fails once and passes once is a bug to see, not to hide. The 1.97
+# miscompile (.claude/rules/build-config.md) first looked like a flaky test.
+retries = 0
+fail-fast = false
+status-level = "fail"
+final-status-level = "slow"
+
+[profile.gate]
+# The optimized tests at the stated case counts: the store crash tests take over a minute.
+slow-timeout = { period = "120s", terminate-after = 4 }
+
+# Tests that hold 150-360 MiB each (peaks of 2026-12-06, page cache included, gate profile).
+# At most three run at once, so the run's memory stays near 1 GiB whatever lands together.
+[test-groups]
+memory-heavy = { max-threads = 3 }
+
+[[profile.default.overrides]]
+filter = '''
+binary(alloc_budget)
+| (package(index-core) & kind(lib) & (
+    test(/^store::tests::a_crash_at_any_write/) | test(/^store::tests::nothing_lost/)
+    | test(/^store::tests::a_full_disk/) | test(/^tiny::sort::tests::a_spilled_sort/)
+    | test(/^first::save::tests::a_larger_tree/)))
+| (binary(rows_oracle) & test(read_ahead_is_not_slower))
+'''
+test-group = "memory-heavy"
+
+# Start the longest tests first, so none of them starts last and becomes the run's tail. Gate
+# times, 2026-12-06: the store crash tests 62-65 s, crafted tiny files 50 s, the live-layer
+# seeds 22-25 s, then 12-22 s. Higher priority starts sooner; the default is 0.
+[[profile.default.overrides]]
+filter = 'package(index-core) & test(/^store::tests::a_crash_at_any_write/)'
+priority = 90
+
+[[profile.default.overrides]]
+filter = 'package(index-core) & test(/^store::tests::crafted_tiny_files/)'
+priority = 80
+
+[[profile.default.overrides]]
+filter = '''
+package(index-core) & (test(/^tiny::tests::the_live_layer_answers/)
+    | test(/^tiny::tests::listing_an_unchanged_tree/))
+'''
+priority = 70
+
+[[profile.default.overrides]]
+filter = '''
+(package(index-core) & (
+    test(/^rows::tests::every_switch/) | test(/^rows::tests::every_combination_of_switches/)
+    | test(/^sizes::tests::streamed_folders/) | test(/^store::tests::damaged_files/)
+    | test(/^store::tests::crafted_/) | test(/^tiny::tests::a_large_tree/)
+    | test(/^rows::tests::tab_totals/) | test(/^first::tests::.*_build_the_same_base/)))
+| (binary(rows_oracle) & test(=queries_agree_with_the_model))
+| (binary(oracle) & test(across_many_windows))
+| (binary(ingest) & test(staged_walk_hands_over))
+'''
+priority = 50

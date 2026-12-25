@@ -1,0 +1,15 @@
+[package]
+name = "index-cell"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "The cell that hands index snapshots to readers: the one lock-free structure, alone so that loom and Miri build only it."
+
+[dependencies]
+
+[target.'cfg(loom)'.dev-dependencies]
+loom = "0.7"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(loom)'] }

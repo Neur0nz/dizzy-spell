@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 0b4c017ca1c94c60e882857c42835492be510c45fd85e47b74d4c24bceeea6f5 # shrinks to short = {"--aa", "--aa-c---"}, long = {}, queries = ["a-c"], lanes = 2, lane_blocks = 1, prefilter = false, packed = true
+cc 7a19d8b1fd0f759855bb8a84da064c2f331cd43ddf3f47c165ca34064e924233 # shrinks to short = {"a"}, long = {"a-a--aaaaaa--a-a-a-a-a--aaaa-aa-aa--a----aaaa-a-aaaaaaa-ca--"}, queries = ["-"], lanes = 2, lane_blocks = 1, prefilter = false, packed = true

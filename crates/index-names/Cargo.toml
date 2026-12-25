@@ -1,0 +1,21 @@
+[package]
+name = "index-names"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "The name side of the index: folding, the dictionary, the name index and its scan kernels."
+
+[features]
+# Test helpers that index-core's own unit tests use across the crate line (the panic watch of
+# `par`). index-core turns it on as a dev-dependency, so normal builds never have it.
+test-support = []
+
+[dependencies]
+
+[dev-dependencies]
+proptest.workspace = true
+testkit = { path = "../testkit" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(loom)', 'cfg(kani)'] }

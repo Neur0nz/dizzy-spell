@@ -1,0 +1,176 @@
+# Release builds of the window and the dizzy command line for Linux and Windows: on Linux also
+# a tarball with install.sh, on Windows also the installer and its update packages. A pushed
+# version tag starts it, and so does publishing a release on GitHub with a new tag, since that
+# pushes the tag. The binaries go to the tag's GitHub release, which is made if there is none.
+# The release notes are the version's section of CHANGELOG.md (scripts/release_notes.py); a
+# release published with an empty description gets them filled in, and one with text keeps it.
+#
+# Run by hand it uploads the binaries as workflow artifacts, and on a version tag (`--ref
+# v0.4.0`) attaches them to that release too, without the installer.
+name: release-build
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+# Read-only by default; only `publish` may write, to create the release.
+permissions:
+  contents: read
+
+# Two runs of one tag would each replace the other's files in the release, and the update feed
+# could then name a package from the other run.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            exe: ""
+            target: x86_64-unknown-linux-gnu
+          - os: windows-latest
+            exe: ".exe"
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # rust-toolchain.toml pins the compiler; rustup installs it on the first cargo call.
+      - run: cargo build --release --locked -p cli -p dizzy-ui
+      - name: Collect binaries
+        shell: bash
+        run: |
+          mkdir dist
+          cp target/release/dizzy${{ matrix.exe }} target/release/dizzy-spell${{ matrix.exe }} dist/
+          py=python; command -v python >/dev/null || py=python3
+          $py scripts/third_party.py --target ${{ matrix.target }} -o dist/THIRD-PARTY-LICENSES.txt
+          ls -l dist
+      # Linux: the programs with install.sh, a menu entry and the icons, as one tarball
+      # (packaging/linux/install.sh puts them in ~/.local without root).
+      - name: Linux tarball
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          name=dizzy-spell-linux-x86_64
+          mkdir -p "pkg/$name/icons"
+          cp dist/dizzy dist/dizzy-spell packaging/linux/install.sh packaging/linux/dizzy-spell.desktop "pkg/$name/"
+          cp LICENSE-MIT LICENSE-APACHE dist/THIRD-PARTY-LICENSES.txt "pkg/$name/"
+          cp crates/ui/assets/icon/dizzy-spell.svg "pkg/$name/icons/"
+          cp crates/ui/assets/icon/png/dizzy-spell-*.png "pkg/$name/icons/"
+          chmod 755 "pkg/$name/dizzy" "pkg/$name/dizzy-spell" "pkg/$name/install.sh"
+          tar -C pkg -czf "dist/$name.tar.gz" "$name"
+          ls -l dist
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dizzy-spell-${{ runner.os }}
+          path: dist/
+      # Windows: the Velopack Setup.exe (a per-user install with updates; crates/ui/src/updates.rs)
+      # and the update packages, with deltas from the last release when there is one. vpk
+      # needs the .NET SDK, which the runner has; its version matches the velopack crate's.
+      # Only for a pushed tag, which names a version no release has yet. A run by hand would
+      # pack the version of the last release again, which `vpk pack` refuses once `vpk download`
+      # has fetched that release.
+      - name: Velopack installer and update packages
+        if: runner.os == 'Windows' && github.event_name == 'push'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          case "$ver" in
+            [0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "::error::the tag $GITHUB_REF_NAME names no version (vX.Y.Z)"; exit 1 ;;
+          esac
+          dotnet tool install -g vpk --version 1.2.161
+          export PATH="$PATH:$USERPROFILE/.dotnet/tools"
+          mkdir -p pack Releases
+          cp dist/dizzy-spell.exe dist/dizzy.exe LICENSE-MIT LICENSE-APACHE dist/THIRD-PARTY-LICENSES.txt pack/
+          vpk download github --repoUrl "https://github.com/${GITHUB_REPOSITORY}" --token "$GH_TOKEN" -o Releases \
+            || echo "No earlier release to make deltas from"
+          vpk pack -u DizzySpell -v "$ver" -p pack -e dizzy-spell.exe -o Releases \
+            --packTitle "Dizzy Spell" --packAuthors "Dizzy Spell" \
+            -i crates/ui/assets/icon/dizzy-spell.ico --shortcuts StartMenuRoot
+          # This version's files and the feed; an earlier release keeps its own packages.
+          mkdir velopack
+          for f in Releases/*; do
+            case "$(basename "$f")" in
+              DizzySpell-"$ver"-*|DizzySpell-win-*|releases.win.json|assets.win.json|RELEASES) cp "$f" velopack/ ;;
+            esac
+          done
+          ls -l velopack
+      - if: runner.os == 'Windows' && github.event_name == 'push'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: velopack-windows
+          path: velopack/
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            CHANGELOG.md
+            README.md
+            scripts/release_notes.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: artifacts
+      - name: Name each binary by platform
+        shell: bash
+        run: |
+          mkdir out
+          for d in artifacts/*; do
+            # Velopack's files keep their names: the updater looks them up by name.
+            if [ "$(basename "$d")" = velopack-windows ]; then
+              cp "$d"/* out/
+              continue
+            fi
+            os="${d##*-}"
+            for f in "$d"/*; do
+              b="$(basename "$f")"
+              case "$b" in
+                *.tar.gz) cp "$f" "out/$b" ;;
+                *.txt) cp "$f" "out/${b%.txt}-${os,,}.txt" ;;
+                *.exe) cp "$f" "out/${b%.exe}-${os,,}.exe" ;;
+                *) cp "$f" "out/$b-${os,,}"; chmod +x "out/$b-${os,,}" ;;
+              esac
+            done
+          done
+          ls -l out
+      - name: Release notes from the changelog
+        shell: bash
+        run: |
+          if python3 scripts/release_notes.py notes "${GITHUB_REF_NAME}" > notes.md; then
+            echo "NOTES=--notes-file=notes.md" >> "$GITHUB_ENV"
+          else
+            echo "::warning::CHANGELOG.md has no section for ${GITHUB_REF_NAME}; using GitHub's generated notes"
+            echo "NOTES=--generate-notes" >> "$GITHUB_ENV"
+          fi
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" out/* --repo "${GITHUB_REPOSITORY}" --clobber
+            body="$(gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --json body --jq .body)"
+            if [ -z "${body//[[:space:]]/}" ] && [ "${NOTES}" = --notes-file=notes.md ]; then
+              gh release edit "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --notes-file notes.md
+            fi
+          else
+            gh release create "${GITHUB_REF_NAME}" out/* --repo "${GITHUB_REPOSITORY}" \
+              --title "Dizzy Spell ${GITHUB_REF_NAME}" "${NOTES}"
+          fi

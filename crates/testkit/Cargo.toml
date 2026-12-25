@@ -1,0 +1,43 @@
+[package]
+name = "testkit"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Runs one stated law at every level: property test, fuzz input, corpus replay."
+
+[dependencies]
+oskit = { path = "../oskit" }
+proptest.workspace = true
+
+[target.'cfg(shuttle)'.dependencies]
+shuttle.workspace = true
+
+[features]
+# mimalloc as the global allocator of the benches that ask for it (engine's and index-core's
+# `mimalloc` features turn this on): `testkit::global_allocator`, and its numbers in
+# `testkit::bench::heap`. Off by default. See docs/perf/memory.md.
+mimalloc = ["dep:mimalloc", "dep:libmimalloc-sys"]
+# jemalloc (tikv-jemallocator; not on Windows MSVC), the same way: an A/B of the benches only,
+# one allocator feature at a time. See docs/perf/memory.md.
+jemalloc = ["dep:tikv-jemallocator", "dep:tikv-jemalloc-ctl", "dep:tikv-jemalloc-sys"]
+
+# mimalloc v3 (the default of 0.1.52), which returns freed pages to the system after a delay;
+# `extended` exposes mi_collect, mi_process_info and the statistics.
+[target.'cfg(not(miri))'.dependencies]
+mimalloc = { workspace = true, optional = true, features = ["extended"] }
+libmimalloc-sys = { version = "0.1.49", optional = true, default-features = false, features = ["extended"] }
+# jemalloc 5.3 with its statistics (`heap`) and background-thread support (`background_thread`
+# in `_RJEM_MALLOC_CONF`). Its symbols are prefixed, so the C side keeps glibc's malloc.
+tikv-jemallocator = { version = "0.7.0", optional = true, features = ["stats"] }
+tikv-jemalloc-ctl = { version = "0.7.0", optional = true, features = ["stats"] }
+tikv-jemalloc-sys = { version = "0.7.1", optional = true, features = ["stats"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(shuttle)'] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Not used: the feature the terminal interface's crossterm builds it with, so that every crate's
+# tests reuse one build of the index, whose watcher is built on it (`split_builds` in
+# scripts/check.py).
+mio = { version = "1", default-features = false, features = ["net"] }

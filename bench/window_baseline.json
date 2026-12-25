@@ -1,0 +1,68 @@
+{
+  "idle, first view": {
+    "frames": 0,
+    "other_frames": 0,
+    "messages": 0,
+    "views": 0
+  },
+  "type": {
+    "frames": 13,
+    "other_frames": 0,
+    "messages": 15,
+    "views": 15
+  },
+  "idle, results": {
+    "frames": 0,
+    "other_frames": 0,
+    "messages": 0,
+    "views": 0
+  },
+  "arrow keys": {
+    "frames": 10,
+    "other_frames": 0,
+    "messages": 10,
+    "views": 10
+  },
+  "pointer over rows": {
+    "frames": 10,
+    "other_frames": 0,
+    "messages": 0,
+    "views": 0
+  },
+  "wheel": {
+    "frames": 20,
+    "other_frames": 0,
+    "messages": 20,
+    "views": 10
+  },
+  "open settings": {
+    "frames": 1,
+    "other_frames": 0,
+    "messages": 23,
+    "views": 3
+  },
+  "close settings": {
+    "frames": 3,
+    "other_frames": 0,
+    "messages": 2,
+    "views": 1
+  },
+  "files change": {
+    "frames": 1,
+    "other_frames": 0,
+    "messages": 2,
+    "views": 1
+  },
+  "open disk space": {
+    "frames": 4,
+    "other_frames": 8,
+    "messages": 21,
+    "views": 13
+  },
+  "wheel, two windows": {
+    "frames": 20,
+    "other_frames": 0,
+    "messages": 21,
+    "views": 11
+  }
+}

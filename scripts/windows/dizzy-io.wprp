@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Disk I/O, file I/O and hard page faults with their stacks, for a trace around one
+  benchmark (docs/perf/windows-tracing.md). From an administrator prompt:
+
+    wpr -start scripts\windows\dizzy-io.wprp!DizzyIO -filemode
+    target\gate\examples\paged_bench.exe work\store disk 450
+    wpr -stop dizzy-io.etl "paged_bench disk 450"
+
+  Check that this copy of WPR reads the file first: wpr -profiledetails scripts\windows\dizzy-io.wprp!DizzyIO
+  If it does not, the built-in profiles record the same events:
+    wpr -start GeneralProfile -start DiskIO -start FileIO -filemode
+-->
+<WindowsPerformanceRecorder Version="1.0" Author="dizzy-spell" Comments="Disk, file I/O and hard faults around a benchmark">
+  <Profiles>
+    <SystemCollector Id="SystemCollector_Dizzy" Name="NT Kernel Logger">
+      <BufferSize Value="1024"/>
+      <Buffers Value="512"/>
+    </SystemCollector>
+
+    <SystemProvider Id="SystemProvider_Dizzy">
+      <Keywords>
+        <Keyword Value="ProcessThread"/>
+        <Keyword Value="Loader"/>
+        <!-- Each disk request: issue (init) and completion, with the disk service time. -->
+        <Keyword Value="DiskIO"/>
+        <Keyword Value="DiskIOInit"/>
+        <!-- Each file operation by file name and thread, with its duration. -->
+        <Keyword Value="FileIO"/>
+        <Keyword Value="FileIOInit"/>
+        <!-- Page faults that read the disk, per thread. -->
+        <Keyword Value="HardFaults"/>
+        <!-- Who waited and who ran: thread switches and the CPU samples between them. -->
+        <Keyword Value="CSwitch"/>
+        <Keyword Value="ReadyThread"/>
+        <Keyword Value="SampledProfile"/>
+      </Keywords>
+      <Stacks>
+        <Stack Value="DiskReadInit"/>
+        <Stack Value="FileRead"/>
+        <Stack Value="HardFault"/>
+        <Stack Value="CSwitch"/>
+        <Stack Value="SampledProfile"/>
+      </Stacks>
+    </SystemProvider>
+
+    <Profile Id="DizzyIO.Verbose.File" Name="DizzyIO" Description="dizzy-spell: disk, file I/O and hard faults" LoggingMode="File" DetailLevel="Verbose">
+      <Collectors>
+        <SystemCollectorId Value="SystemCollector_Dizzy">
+          <SystemProviderId Value="SystemProvider_Dizzy"/>
+        </SystemCollectorId>
+      </Collectors>
+    </Profile>
+
+    <Profile Id="DizzyIO.Verbose.Memory" Name="DizzyIO" Description="dizzy-spell: disk, file I/O and hard faults" LoggingMode="Memory" DetailLevel="Verbose" Base="DizzyIO.Verbose.File"/>
+  </Profiles>
+</WindowsPerformanceRecorder>

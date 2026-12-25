@@ -1,0 +1,393 @@
+//! Long walks, of a whole root or share, beside the watcher's thread.
+
+use super::catch_up::send_found;
+use super::handle::wake_event;
+use super::run::Run;
+use super::watches::{add_watches, Watches, PER_FOLDER};
+use super::WatchStats;
+use crate::apply::{send_walk, Closed, Sink};
+use crate::list::Rules;
+use crate::walk::{walk_normalised, Baseline, Hook, Seen, WalkOptions, Walked};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+impl<S: Sink + Send + Sync + 'static> Run<S> {
+    /// Walk each of `trees` whole and send it (`Watcher::walk_trees`).
+    pub(super) fn walk_trees(&mut self, trees: &[PathBuf]) -> Result<(), Closed> {
+        self.w.undefer(trees);
+        self.walked_whole(trees);
+        let (sink, stop, dirty) = (&self.sink, &self.stop, &mut self.marks.dirty);
+        self.w.walk_trees(trees, &mut |f| {
+            // Cut short by `stop`: what it found is not all there is.
+            if stop.load(Relaxed) {
+                return Err(Closed);
+            }
+            dirty.get_or_insert_with(Instant::now);
+            send_found(sink, &f)
+        })
+    }
+
+    /// Run `work` on a thread of its own and wake the watcher when its answer is there.
+    pub(super) fn on_the_side<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> Receiver<T> {
+        let (tx, rx) = channel();
+        let wake = self.w.wake.clone();
+        std::thread::Builder::new()
+            .name("dizzy-watch-walk".into())
+            .spawn(move || {
+                let _ = tx.send(work());
+                let _ = wake.send(wake_event());
+            })
+            .expect("spawning a thread");
+        rx
+    }
+
+    /// Walk `tree` on a thread of its own; `aside_tick` sends what it finds.
+    pub(super) fn walk_aside(&mut self, tree: PathBuf, why: Why) {
+        debug_assert!(self.aside.is_none(), "one long walk at a time");
+        self.w.stats.tree_walks.fetch_add(1, Relaxed);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let opt = WalkOptions {
+            cancel: Some(cancel.clone()),
+            ..self.w.opt.walk.clone()
+        };
+        let (rules, sink, t) = (self.w.rules.clone(), self.sink.clone(), tree.clone());
+        let (watches, stats) = (self.w.watches.clone(), self.w.stats.clone());
+        let walked = self.on_the_side(move || {
+            let skips = matches!(why, Why::Rescan { full: false, .. });
+            let index: Option<&(dyn Sink + Sync)> = if skips { Some(&sink) } else { None };
+            Arc::new(walk_watched(
+                vec![t],
+                &rules,
+                &opt,
+                &watches,
+                &stats,
+                index,
+                None,
+            ))
+        });
+        self.aside = Some(Aside {
+            tree,
+            why,
+            walked,
+            cancel,
+            gone: Vec::new(),
+        });
+    }
+
+    /// Whether `p` is in the tree of the long walk under way.
+    pub(super) fn walked_aside(&self, p: &Path) -> bool {
+        self.aside.as_ref().is_some_and(|a| p.starts_with(&a.tree))
+    }
+
+    /// Of `trees`, the ones to walk now. A root or a share is walked aside, one at a time; the
+    /// others of those wait in `self.trees`, as does what overlaps the long walk under way.
+    pub(super) fn set_aside(&mut self, trees: Vec<PathBuf>) -> Vec<PathBuf> {
+        let mut now = Vec::new();
+        for t in trees {
+            if self.w.roots.contains(&t) || self.shares.contains_key(&t) {
+                if self.aside.is_some() {
+                    self.trees.insert(t);
+                    continue;
+                }
+                let one = std::slice::from_ref(&t);
+                self.w.undefer(one);
+                self.walked_whole(one);
+                // The walk reads what these heard of before it.
+                self.lists.retain(|d| !d.starts_with(&t));
+                self.walk_aside(t, Why::Tree);
+            } else {
+                now.push(t);
+            }
+        }
+        if let Some(a) = &self.aside {
+            let overlaps = |t: &PathBuf| t.starts_with(&a.tree) || a.tree.starts_with(t);
+            let (held, free) = now.into_iter().partition(overlaps);
+            self.trees.extend::<Vec<PathBuf>>(held);
+            now = free;
+        }
+        now
+    }
+
+    /// Send what the long walk found, once it is done, and then what waited for it.
+    pub(super) fn aside_tick(&mut self) -> Result<(), Closed> {
+        let Some(walked) = self.aside.as_ref().and_then(|a| arrived(&a.walked)) else {
+            return Ok(());
+        };
+        let Some(Aside {
+            tree, why, gone, ..
+        }) = self.aside.take()
+        else {
+            return Ok(());
+        };
+        send_walk(&self.sink, &walked)?;
+        for p in &gone {
+            // The walk may have put it back: its folder is listed now, however lately it was.
+            self.lists.extend(p.parent().map(Path::to_path_buf));
+            self.touched(p, true, false);
+        }
+        // The walk put the folders above its tree too, as they were when it began.
+        let above = tree.ancestors().skip(1);
+        let above = above.take_while(|a| self.w.under_roots(a));
+        self.lists.extend(above.map(Path::to_path_buf));
+        if let Why::Rescan { full, began } = why {
+            let whole = walked.unreachable_roots().is_empty() && walked.cut_short() == 0;
+            self.rescanned(&tree, full, began, whole)?;
+        }
+        if !self.trees.is_empty() || !self.lists.is_empty() {
+            self.flush()?;
+        }
+        Ok(())
+    }
+
+    /// Wait for the threads of the watcher, and take what they found.
+    #[cfg(test)]
+    pub(super) fn settle(&mut self) -> Result<(), Closed> {
+        while self.aside.is_some() || self.probe.is_some() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            self.aside_tick()?;
+            if self.probe.is_some() {
+                self.rewatch_tick()?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The roots looked at (`Run::rewatch_tick`), each with its real name if it is there.
+pub(super) type Probed = Vec<(PathBuf, Option<PathBuf>)>;
+
+/// A long walk on a thread of its own: a root or a share, which can take minutes. The watcher
+/// goes on following everything else meanwhile, and what it hears of the walked tree waits
+/// for the walk to be sent, which would otherwise put older listings over newer ones.
+pub(super) struct Aside {
+    pub(super) tree: PathBuf,
+    why: Why,
+    walked: Receiver<Arc<Walked>>,
+    /// Ends the walk early, when the watcher stops.
+    cancel: Arc<AtomicBool>,
+    /// What went from the tree meanwhile. The walk may have watched it just after it was
+    /// forgotten, so it is taken to be gone again when the walk ends.
+    pub(super) gone: Vec<PathBuf>,
+}
+
+/// What a long walk is for.
+#[derive(Clone, Copy)]
+pub(super) enum Why {
+    /// The tree is to be walked whole (`Run::trees`).
+    Tree,
+    /// The rescan of a share, begun at a time (Unix seconds): listing every folder, or only
+    /// what changed.
+    Rescan { full: bool, began: i64 },
+}
+
+/// What a thread of `Run::on_the_side` answered, once it has.
+pub(super) fn arrived<T>(from: &Receiver<T>) -> Option<T> {
+    match from.try_recv() {
+        Ok(x) => Some(x),
+        Err(TryRecvError::Empty) => None,
+        Err(TryRecvError::Disconnected) => panic!("a thread of the watcher panicked"),
+    }
+}
+
+impl<S: Sink> Drop for Run<S> {
+    /// The watcher stops, or its writer ended: a long walk ends at its next folder, and is
+    /// waited for, so that nothing asks the index after this.
+    fn drop(&mut self) {
+        if let Some(a) = self.aside.take() {
+            a.cancel.store(true, Relaxed);
+            let _ = a.walked.recv();
+        }
+    }
+}
+
+/// Walk `paths`, watching each folder before it is listed (where folders are watched one at a
+/// time): what `Watcher` does, also on a thread that has only parts of one.
+pub(super) fn walk_watched(
+    paths: Vec<PathBuf>,
+    rules: &Rules,
+    opt: &WalkOptions,
+    watches: &Mutex<Watches>,
+    stats: &WatchStats,
+    index: Option<&(dyn Sink + Sync)>,
+    baseline: Option<&dyn Baseline>,
+) -> Walked {
+    let mut seen = Seen::new(index);
+    seen.baseline = baseline;
+    let watch = |batch: &[&Path]| add_watches(watches, batch, stats);
+    let hook: Option<Hook<'_>> = if PER_FOLDER { Some(&watch) } else { None };
+    let walked = walk_normalised(paths, rules, opt, hook, Some(&seen));
+    let skipped = seen.skipped.load(Relaxed);
+    stats.unchanged_skipped.fetch_add(skipped, Relaxed);
+    walked
+}
+
+#[cfg(test)]
+// Some tests are only for Linux.
+#[cfg_attr(not(target_os = "linux"), allow(unused_imports))]
+mod tests {
+    use super::*;
+    use crate::watch::marks::MARK_SETTLE;
+    use crate::watch::run::Run;
+    use crate::watch::testing::*;
+    use crate::watch::{WatchOptions, Watcher};
+    use std::time::Duration;
+
+    /// While a share is rescanned, which can take minutes, changes elsewhere land at once.
+    /// Those on the share wait for the rescan, which may have listed their folders before
+    /// them, and land after it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn changes_land_while_a_share_is_rescanned() {
+        let d = testkit::TempDir::new();
+        let root = crate::path::normalise(d.path()).unwrap();
+        let nas = root.join("nas");
+        for n in ["local", "nas/a", "nas/slow"] {
+            std::fs::create_dir_all(root.join(n)).unwrap();
+        }
+        std::fs::write(nas.join("a/old"), b"1").unwrap();
+        let mut watcher =
+            Watcher::new(std::slice::from_ref(&root), &WatchOptions::default()).unwrap();
+        mount_nas(&mut watcher, &nas);
+        let fake = media_of(&root);
+        with_media(&mut watcher, &fake, 5);
+        let ix = live(&watcher.walk());
+        let mut run = Run::new(watcher, Live(ix.0.clone()));
+        run.refresh_shares();
+
+        let slow = crate::net::Held::new(&nas.join("slow"));
+        run.rescan_share(&nas);
+        assert!(run.aside.is_some());
+
+        std::fs::write(root.join("top"), b"1").unwrap();
+        std::fs::create_dir(root.join("local/new")).unwrap();
+        std::fs::write(root.join("local/new/f"), b"22").unwrap();
+        std::fs::remove_file(nas.join("a/old")).unwrap();
+        std::fs::write(nas.join("a/new"), b"333").unwrap();
+        run.touched(&root.join("top"), false, true);
+        run.touched(&root.join("local/new"), false, true);
+        run.touched(&nas.join("a/old"), true, false);
+        run.touched(&nas.join("a/new"), false, true);
+        run.flush().unwrap();
+        run.aside_tick().unwrap();
+        assert!(run.aside.is_some(), "still walking");
+        assert!(ix.find(&root.join("top")).is_some());
+        assert!(ix.find(&root.join("local/new/f")).is_some());
+        assert!(ix.find(&nas.join("a/old")).is_some(), "waits");
+        assert!(!run.lists.is_empty());
+        // A journal mark taken since would claim what waits: none is sent.
+        let mark = run.w.start_mark.clone().unwrap();
+        let taken = Instant::now();
+        run.marks.dirty = Some(taken);
+        run.marks.samples.push_back((taken, mark));
+        std::thread::sleep(MARK_SETTLE);
+        run.mark_tick().unwrap();
+        assert_eq!(run.w.stats.marks.load(Relaxed), 0);
+
+        drop(slow);
+        run.settle().unwrap();
+        assert!(ix.find(&nas.join("a/old")).is_none());
+        assert_eq!(ix.find(&nas.join("a/new")).map(|f| f.size), Some(3));
+        assert!(ix.find(&root.join("local/new/f")).is_some());
+        assert!(run.lists.is_empty() && run.trees.is_empty());
+        run.mark_tick().unwrap();
+        assert_eq!(run.w.stats.marks.load(Relaxed), 1);
+        crate::net::MOUNTED.lock().unwrap().retain(|p| p != &nas);
+    }
+
+    /// The system's record of changes moves on for a deletion too, without naming it: one in
+    /// a folder a long walk has read is found when the walk is done.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_wake_during_a_long_walk_is_answered_after_it() {
+        let d = testkit::TempDir::new();
+        let root = crate::path::normalise(d.path()).unwrap();
+        for n in ["a", "slow"] {
+            std::fs::create_dir_all(root.join(n)).unwrap();
+        }
+        let old = root.join("a/old");
+        std::fs::write(&old, b"1").unwrap();
+        age(&root.join("a"), 100);
+        let opt = WatchOptions {
+            max_watches: Some(0),
+            ..WatchOptions::default()
+        };
+        let watcher = Watcher::new(std::slice::from_ref(&root), &opt).unwrap();
+        let ix = live(&watcher.walk());
+        let mut run = Run::new(watcher, Live(ix.0.clone()));
+        let flag = Arc::new(AtomicBool::new(false));
+        run.woke = Some((flag.clone(), Arc::new(|| {})));
+
+        let slow = crate::net::Held::new(&root.join("slow"));
+        run.trees.insert(root.clone());
+        run.flush().unwrap();
+        // Long enough for the walk to have read `a`; were it not, the walk would find it.
+        std::thread::sleep(Duration::from_millis(50));
+        std::fs::remove_file(&old).unwrap();
+        flag.store(true, Relaxed);
+        run.polled_tick().unwrap();
+        drop(slow);
+        run.settle().unwrap();
+        run.polled_tick().unwrap();
+        // One tick's time may end before it has looked at every folder.
+        while run.poll.cursor.is_some() {
+            run.polled_tick().unwrap();
+        }
+        assert!(ix.find(&old).is_none());
+    }
+
+    /// Whole roots are walked one after the other, and what is asked for meanwhile is not
+    /// forgotten. Stopping ends the walk under way.
+    #[test]
+    fn long_walks_take_turns_and_end_with_the_watcher() {
+        let d = testkit::TempDir::new();
+        let top = crate::path::normalise(d.path()).unwrap();
+        let roots = [top.join("a"), top.join("b")];
+        for r in &roots {
+            std::fs::create_dir_all(r.join("sub")).unwrap();
+        }
+        let watcher = Watcher::new(&roots, &WatchOptions::default()).unwrap();
+        let ix = live(&watcher.walk());
+        for r in &roots {
+            std::fs::write(r.join("sub/f"), b"1").unwrap();
+        }
+        let mut run = Run::new(watcher, Live(ix.0.clone()));
+        let slow = crate::net::Held::new(&roots[0].join("sub"));
+        run.rescan = true;
+        run.flush().unwrap();
+        assert_eq!(run.trees.iter().collect::<Vec<_>>(), [&roots[1]]);
+        // A folder in the root walked now, and that root again: both wait.
+        let sub = roots[0].join("sub");
+        run.trees.insert(sub.clone());
+        run.flush().unwrap();
+        assert!(run.trees.contains(&sub));
+        run.trees.insert(roots[0].clone());
+        run.flush().unwrap();
+        assert_eq!(
+            run.trees.iter().collect::<Vec<_>>(),
+            roots.iter().collect::<Vec<_>>()
+        );
+        drop(slow);
+        run.settle().unwrap();
+        for r in &roots {
+            assert!(ix.find(&r.join("sub/f")).is_some());
+        }
+        assert_eq!(run.w.stats.tree_walks.load(Relaxed), 3);
+
+        run.rescan = true;
+        run.flush().unwrap();
+        let cancel = run.aside.as_ref().unwrap().cancel.clone();
+        drop(run);
+        assert!(cancel.load(Relaxed));
+        assert_eq!(
+            Arc::strong_count(&ix.0),
+            1,
+            "nothing asks the index any more"
+        );
+    }
+}
