@@ -17,8 +17,10 @@ Summary:        Find any file by name the moment you type it
 License:        MIT OR Apache-2.0
 URL:            https://github.com/Neur0nz/dizzy-spell
 ExclusiveArch:  x86_64
-# Loaded while running, so rpm cannot see that the window needs it.
-Requires:       libxkbcommon-x11
+# The window loads these while running, so rpm cannot see that it needs them.
+Requires:       libX11.so.6()(64bit) libX11-xcb.so.1()(64bit) libXcursor.so.1()(64bit)
+Requires:       libXi.so.6()(64bit) libwayland-client.so.0()(64bit)
+Requires:       libxkbcommon.so.0()(64bit) libxkbcommon-x11.so.0()(64bit)
 Recommends:     vulkan-loader mesa-vulkan-drivers
 
 %description

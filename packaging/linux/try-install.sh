@@ -12,6 +12,8 @@ HOME=$(mktemp -d)
 export HOME
 unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME || true
 tmp=$(mktemp -d)
+x=
+trap '[ -z "$x" ] || kill "$x" 2>/dev/null || true' EXIT
 
 case $file in
     *.rpm)
@@ -21,7 +23,8 @@ case $file in
         ;;
     *.tar.gz)
         apt-get update -q
-        apt-get install -yq --no-install-recommends xvfb libxkbcommon-x11-0
+        apt-get install -yq --no-install-recommends xvfb \
+            libx11-xcb1 libxcursor1 libxi6 libxkbcommon-x11-0
         tar -xzf "$file" -C "$tmp"
         "$tmp"/dizzy-spell-linux-x86_64/install.sh
         PATH=$HOME/.local/bin:$PATH
@@ -39,6 +42,12 @@ mkdir -p "$HOME/Documents"
 : > "$HOME/Documents/quarterly otter report.txt"
 Xvfb :77 -screen 0 1280x800x24 -nolisten tcp &
 x=$!
+n=0
+until [ -e /tmp/.X11-unix/X77 ]; do
+    n=$((n + 1))
+    [ "$n" -lt 30 ] || { echo "no X server after 30 s" >&2; exit 1; }
+    sleep 1
+done
 DISPLAY=:77 dizzy-spell &
 window=$!
 n=0
@@ -51,7 +60,6 @@ done
 sleep 5
 kill "$window"
 wait "$window" || true
-kill "$x"
 if [ -e "$HOME/.local/share/dizzy-spell/crash.log" ]; then
     cat "$HOME/.local/share/dizzy-spell/crash.log" >&2
     exit 1

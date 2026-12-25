@@ -267,14 +267,19 @@ jobs:
           sudo chmod 666 /dev/kvm
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
           yes | "$tools/sdkmanager" emulator platform-tools "$IMAGE" > sdk.log 2>&1 || { tail sdk.log; exit 1; }
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$tools/avdmanager" create avd -n try -k "$IMAGE" -d pixel_6
           "$ANDROID_HOME/emulator/emulator" -avd try -no-window -no-audio -no-boot-anim -no-snapshot \
             -gpu swiftshader_indirect -memory 4096 > emulator.log 2>&1 &
+          sleep 5
+          kill -0 $! || { cat emulator.log; exit 1; }
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           timeout 600 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell \
             'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' || { tail emulator.log; exit 1; }
         env:
           IMAGE: system-images;android-35;google_apis;x86_64
+          # Both tools look here; left to themselves they do not agree on a folder.
+          ANDROID_AVD_HOME: /home/runner/.android/avd
       - name: Install, index, take a picture
         run: crates/android/try-install.sh dizzy-spell-android-arm64.apk shot.png
       - if: always()

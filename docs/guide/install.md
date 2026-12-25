@@ -40,6 +40,9 @@ anything newer.
   It puts the programs in `~/.local/bin` and Dizzy Spell in the applications menu, with no root. Add
   `--dz` for the [folder jump](command-line.md#jumping-to-folders). Run a newer download's
   `install.sh` to update, and `./install.sh --uninstall` to take it out.
+
+  Every desktop has the libraries the window needs. A bare Debian or Ubuntu may not:
+  `sudo apt install libx11-xcb1 libxcursor1 libxi6 libxkbcommon-x11-0`.
 - **`dizzy-spell-linux`** is the window alone and `dizzy-linux` the command line: `chmod +x` the file
   and run it.
 
