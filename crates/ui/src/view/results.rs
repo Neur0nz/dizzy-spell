@@ -338,6 +338,10 @@ fn list_results<'a>(app: &'a App, look: &Look, width: f32, row_w: f32, inner: f3
         let el = match l.slot(i) {
             list::Slot::Item(item) => {
                 let open = l.open_at() == Some(i);
+                let t = match app.is_going(&item.row.path) {
+                    true => t.faded(GOING),
+                    false => t,
+                };
                 result_row_with(t, item, i, selected, inner, look, l.row_height(i), open)
             }
             list::Slot::Header => {
@@ -628,6 +632,8 @@ fn scrollbar(app: &App) -> Option<El<'_>> {
     )
 }
 
+/// How much of its ink a row keeps whose entry is on its way to the bin.
+const GOING: f32 = 0.4;
 /// The list's thumb under the pointer or held; the lane that catches the pointer around it.
 const THUMB_WIDE: f32 = 8.0;
 const BAR_LANE: f32 = 10.0;

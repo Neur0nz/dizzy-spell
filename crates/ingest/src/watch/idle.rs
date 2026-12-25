@@ -52,6 +52,7 @@ impl Watcher {
         self.stats
             .waiting_for_idle
             .store(roots.len() as u64, Relaxed);
+        self.stats.set_waiting(&roots);
         self.deferred = Some(Deferred {
             idle: crate::polite::Idle::new(&roots),
             roots: roots.clone(),
@@ -76,6 +77,7 @@ impl Watcher {
             d.roots.retain(keep);
             let gone = (before - d.roots.len()) as u64;
             self.stats.waiting_for_idle.fetch_sub(gone, Relaxed);
+            self.stats.set_waiting(&d.roots);
             if d.roots.is_empty() {
                 self.deferred = None;
             }
@@ -172,6 +174,7 @@ mod tests {
         assert_eq!(c.walked_roots, Vec::<PathBuf>::new(), "b waits to be idle");
         assert_eq!(watcher.deferred.as_ref().unwrap().roots, vec![b.clone()]);
         assert_eq!(watcher.stats.waiting_for_idle.load(Relaxed), 1);
+        assert_eq!(watcher.stats.waiting_roots(), vec![b.clone()]);
 
         let items = Arc::new(Mutex::new(Vec::new()));
         let mut run = Run::new(watcher, Collect(items.clone()));

@@ -1,4 +1,4 @@
-//! The windows over one engine: the full window and the 720px summon window. Each window has
+//! The windows over one engine: the full window and the small summon window. Each window has
 //! its own search; the shell routes each window's events to it, and the engine's changes to
 //! both. The desktop (`desk`: the hotkey, the tray icon and later copies of the program)
 //! shows and hides them.
@@ -315,7 +315,13 @@ impl Shell {
         // The saved index is searchable at once and catches up in the background.
         let engine = match engine::default_index_dir() {
             Some(dir) if std::env::var_os("DIZZY_NO_SAVE").is_none() => {
-                Engine::open_saved_for_window(roots, dir)
+                let places = roots.is_empty();
+                let engine = Engine::open_saved_for_window(roots, dir.clone());
+                // `dz` asks about the places, not about folders named for this run.
+                if places {
+                    appcore::running::answer_from(&engine, &dir);
+                }
+                engine
             }
             _ => Engine::open(roots),
         };
@@ -1721,7 +1727,7 @@ fn recorded(event: Event, _status: event::Status, id: window::Id) -> Option<Msg>
     }
 }
 
-/// The summon window: 720px, centred, on top, without a title bar.
+/// The summon window: small, centred, on top, without a title bar.
 fn summon_settings(visible: bool) -> window::Settings {
     window::Settings {
         size: SUMMON,

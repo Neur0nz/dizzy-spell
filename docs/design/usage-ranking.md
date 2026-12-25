@@ -145,8 +145,8 @@ real abbreviation share can replace the guess.
 **Window.** The top hits sit above the results under "Top hits", then "All matches", while the
 results are in the newest order; apps, which are no rows of the list, in every order. A new query's
 first top hit takes the selection when it arrives, unless the person moved it; the arrows go
-through the top hits into the results and back. The first view lists "Suggested". The actions menu
-(Ctrl+K, right-click) adds: Always first for "text" (or Unpin), Pin to the first view (or Unpin),
+through the top hits into the results and back. The first view lists "Suggested". An entry's menu
+(a right-click, Shift+F10) adds: Always first for "text" (or Unpin), Pin to the first view (or Unpin),
 Never suggest it (or Suggest it again), Forget its history.
 
 **Command line.**

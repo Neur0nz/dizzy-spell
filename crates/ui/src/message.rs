@@ -21,7 +21,8 @@ pub enum Message {
     /// Time for the open status panel to read the engine's facts again.
     StatusRefresh,
     /// The entries beneath each place, counted for the status panel.
-    PlaceCounts(Vec<(PathBuf, u64)>),
+    /// `Err` where the count was lost; `None` in it without an index to count in.
+    PlaceCounts(Result<Option<engine::PlaceCounts>, ()>),
     QueryChanged(String),
     /// Typed while no field had focus: it goes into the field that is open (`type_ahead`).
     TypeAhead(String),
@@ -126,14 +127,20 @@ pub enum Message {
     RollAgain,
     CopyName,
     /// One of the file manager's deeds on the selected entry, from the right-click menu:
-    /// open with, copy the file, terminal, properties, Recycle Bin.
+    /// open with, copy the file, terminal, properties.
     Act(Action),
     Acted(Acted),
-    /// Delete\u{2026} in the actions menu: ask, in the menu, whether to delete the selected
-    /// file for good.
+    /// Move the selected entry to the bin.
+    ToBin,
+    /// Ask, in the entry's menu, whether to delete the selected one for good.
     AskDelete,
-    /// Yes to that: delete this file for good.
+    /// Yes to that: delete this one for good.
     Delete(Box<Row>),
+    /// How moving this entry to the bin, or deleting it, went.
+    TakenAway(Box<Row>, Taken),
+    /// Time to say that the entry at this path is on its way to the bin, or being deleted for
+    /// good, if it still is.
+    StillGoing(PathBuf, bool),
     /// An open finished, with how it went.
     OpenDone(Acted),
     OpenMenu(MenuKind),
@@ -367,7 +374,8 @@ impl Message {
             | Table(_) | TableGrab(..) | TableDrag(_) | PaneGrab | PaneDrag(_)
             | Open | OpenPath(_) | OpenOther(_) | Reveal | CopyPath | CopyName | Act(_)
             | UseLead | CopyLead | RollAgain
-            | Acted(_) | OpenDone(_) | AskDelete | Delete(_) | Remember(_) | Remembered(_)
+            | Acted(_) | OpenDone(_) | ToBin | AskDelete | Delete(_) | TakenAway(..) | StillGoing(..)
+            | Remember(_) | Remembered(_)
             // The menus and the notice.
             | OpenMenu(_) | CloseMenu | HeaderMenu(_) | MenuUsage(..) | MenuScrolled(_)
             | MenuQuery(_) | MenuRun(_) | MenuPage(_) | MenuBack | SheetGone

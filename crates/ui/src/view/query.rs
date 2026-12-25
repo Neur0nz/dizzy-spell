@@ -198,6 +198,14 @@ pub(crate) fn query_line(app: &App) -> El<'_> {
         .ghost(ghost.map(|g| (g.to_string(), Message::TakeGhost)))
         .on_input(Message::QueryChanged)
         .before((total > 0).then_some(Message::TakeBack))
+        // The results' own keys; what they are of is chosen without leaving the field. The disk
+        // space window's list has the focus itself.
+        .after(app.space.is_none().then_some(|shift| {
+            Message::Key(match shift {
+                true => appcore::keys::Press::ShiftDelete,
+                false => appcore::keys::Press::Delete,
+            })
+        }))
         // Each filter typed as text (`content:"my text"`) reads as one piece, apart from the
         // words around it, as the tokens before the field do.
         .marks(
@@ -233,7 +241,7 @@ pub(crate) fn query_line(app: &App) -> El<'_> {
     {
         r = r.push(layout_tag(t, &o.typed_tag, false));
         if app.typed_found_nothing() {
-            r = r.push(label("no results as typed", tk::CAPTION, t.ink_faint));
+            r = r.push(label("no results as typed", small(), t.ink_faint));
         }
     }
 
@@ -358,10 +366,7 @@ pub(crate) fn under_query(app: &App) -> El<'_> {
 }
 
 fn reads_index(app: &App) -> bool {
-    matches!(
-        app.status,
-        Status::Indexing { .. } | Status::CatchingUp { .. }
-    )
+    matches!(app.status, Status::Indexing(_) | Status::CatchingUp(_))
 }
 
 fn under_query_height(app: &App) -> f32 {
@@ -396,6 +401,14 @@ fn layout_tag<'a>(t: Tokens, tag: &str, on: bool) -> El<'a> {
     .into()
 }
 
+/// The text size of the small line above the query: smaller on a phone, where more suggestions fit for it.
+fn small() -> f32 {
+    match crate::system::touch() {
+        true => 12.0,
+        false => tk::CAPTION,
+    }
+}
+
 /// The small line above the query, when there is something to say there: the suggestions, that
 /// no filter is named as one being typed, or the query's reading on the other keyboard layout
 /// (which one fills the list, and how many the other found). `offered` is `App::suggestions`.
@@ -410,8 +423,8 @@ fn reading_line(app: &App, offered: Option<(Offer, usize, bool)>) -> Option<El<'
     // The names one may become are suggestions, while those are offered.
     if let Some((_, names)) = crate::filters::pending_names(&app.line.text) {
         let none = row![
-            label("Filter", tk::CAPTION, t.ink_faint),
-            label("no filter starts so", tk::CAPTION, t.ink_faint),
+            label("Filter", small(), t.ink_faint),
+            label("no filter starts so", small(), t.ink_faint),
         ]
         .spacing(tk::SPACE_MD)
         .align_y(Alignment::Center);
@@ -429,8 +442,8 @@ fn reading_line(app: &App, offered: Option<(Offer, usize, bool)>) -> Option<El<'
     };
     let line = row![
         layout_tag(t, &o.tag, app.readings.swapped),
-        label(data::shown(&o.text).into_owned(), tk::CAPTION, ink).font(MONO),
-        label(note, tk::CAPTION, t.ink_faint),
+        label(data::shown(&o.text).into_owned(), small(), ink).font(MONO),
+        label(note, small(), t.ink_faint),
     ]
     .spacing(tk::SPACE_MD)
     .align_y(Alignment::Center);
@@ -451,17 +464,16 @@ fn suggestion_line(t: Tokens, offer: Offer, at: usize, cycling: bool) -> El<'sta
         Source::Names => "Filter",
         Source::Values(name) => name,
     };
-    let mut r = row![label(head, tk::CAPTION, t.ink_faint)]
+    let mut r = row![label(head, small(), t.ink_faint)]
         .spacing(tk::SPACE_MD)
         .align_y(Alignment::Center);
     let n = offer.choices.len();
     for (i, c) in offer.choices.into_iter().enumerate() {
         let on = i == at;
         let text = data::shown(&c.label).into_owned();
-        let l =
-            container(label(text, tk::CAPTION, if on { t.spell } else { t.ink_muted }).font(MONO))
-                .padding([0.0, tk::SPACE_XS])
-                .style(styles::choice(t, on));
+        let l = container(label(text, small(), if on { t.spell } else { t.ink_muted }).font(MONO))
+            .padding([0.0, tk::SPACE_XS])
+            .style(styles::choice(t, on));
         r = r.push(
             button(l)
                 .padding(0)

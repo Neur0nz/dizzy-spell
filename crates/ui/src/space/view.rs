@@ -24,7 +24,7 @@ pub(super) const EDGE: f32 = tk::SPACE_XL;
 const BAR_W: f32 = 84.0;
 pub(super) const SIZE_W: f32 = 76.0;
 const SHARE_W: f32 = 48.0;
-const FILES_W: f32 = 76.0;
+const FILES_W: f32 = 88.0;
 /// The words beside an entry that is set aside.
 const ASIDE_W: f32 = 60.0;
 const GAP: f32 = tk::SPACE_LG;

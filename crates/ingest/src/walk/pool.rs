@@ -673,7 +673,10 @@ impl<O> Pool<'_, O> {
     fn record(&self, p: &Path, got: &io::Result<Vec<Child>>, cut_short: bool) {
         let failures = &self.walk.rules.learnt.failures;
         match got {
-            Ok(_) => failures.listed(p),
+            Ok(children) => {
+                failures.listed(p);
+                failures.keep_in(p, children);
+            }
             Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
                 failures.record(p, FailureKind::NoPermission, e, false)
             }

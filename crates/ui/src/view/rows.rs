@@ -12,7 +12,7 @@ use std::rc::Rc;
 pub(crate) const COL_GAP: f32 = tk::SPACE_MD;
 /// The size and date of such a line.
 pub(crate) const SIZE_W: f32 = Column::Size.facts().default;
-pub(crate) const DATE_W: f32 = Column::Modified.facts().default;
+const DATE_W: f32 = Column::Modified.facts().default;
 
 fn item_icon<'a>(t: Tokens, item: &Item) -> El<'a> {
     file_icon(t, &item.row.path, item.row.is_dir, &item.row.ext)
@@ -216,7 +216,12 @@ fn marked(pieces: Vec<fit::Piece>) -> Vec<fit::Piece> {
 /// Mono at 12px: 79.2px.
 const SHORT_DATE: f32 = Column::Modified.facts().min;
 
-/// `SHORT_DATE` at the caption size of `s`: wider on a touch screen.
+/// A date's column where the results' table lays out none, at the caption size of `s`.
+pub(crate) fn long_date(s: tk::Sizes) -> f32 {
+    (DATE_W * s.caption / tk::MEASURED_AT).ceil()
+}
+
+/// `SHORT_DATE` at the caption size of `s`.
 pub(crate) fn short_date(s: tk::Sizes) -> f32 {
     (SHORT_DATE * s.caption / tk::MEASURED_AT).ceil()
 }

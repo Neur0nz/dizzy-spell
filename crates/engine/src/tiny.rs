@@ -18,7 +18,7 @@
 //! why.
 
 use crate::start::Cause;
-use crate::{path_of, Engine, Profile, Row, Status};
+use crate::{path_of, Engine, Profile, Progress, Row, Status};
 use index_core::{
     AttrSet, Budget, Change, Feed, Pager, SendError, Snapshot, Tag, Tiny, TinyEntry, TinyLive,
 };
@@ -600,7 +600,7 @@ impl Engine {
             // The layer has no change yet: the catch-up's walk compares with the file, on
             // its own threads, and sends only what changed.
             *lock(&self.shared.tiny_baseline) = Some(tiny);
-            (self.begin(Status::CatchingUp { entries: 0 }), before)
+            (self.begin(Status::CatchingUp(Progress::Starting)), before)
         };
         drop(before);
         self.after_first_search(n);
@@ -929,7 +929,6 @@ impl Engine {
 
     /// Say why the changes are not being written into the tiny file, or that they are again.
     fn tiny_unsaved(&self, why: Option<String>) {
-        let why = why.map(|w| format!("changes are not being saved: {w}"));
         let changed = {
             let mut now = lock(&self.shared.tiny_unsaved);
             let changed = *now != why;

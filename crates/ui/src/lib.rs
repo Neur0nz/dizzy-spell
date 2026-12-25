@@ -1,4 +1,4 @@
-//! Dizzy Spell interface: the full window and the 720px summon window (`shell`), built to
+//! Dizzy Spell interface: the full window and the small summon window (`shell`), built to
 //! docs/design/design-system.md and its tokens. What the window works out rather than draws is
 //! in the `appcore` crate.
 //!
@@ -121,6 +121,7 @@ use iced::keyboard::{self, Key};
 use iced::widget::operation;
 use iced::{event, window, Event, Font, Size, Task};
 
+use app::removal::{Doomed, Going, Taken};
 use data::Item;
 use deeds::{act, choose, delete_entries, open_file, open_own_folder, start_app};
 use filters::{Filter, Kind};
@@ -283,8 +284,8 @@ pub struct App {
     pub walk_clock: Option<pace::Clock>,
     /// What the open status panel shows (`status`), while it is open.
     pub status_panel: Option<status::Panel>,
-    /// The entries beneath each place are being counted for the status panel.
-    pub counting: bool,
+    /// The entries of each place, for the status panel. Kept while it is closed.
+    pub counted: status::Counted,
     /// The search whose results show.
     pub run: Run,
     /// The query line: words, filter tokens, folder, past searches and Tab's cycle.
@@ -432,10 +433,12 @@ pub struct App {
     moved: bool,
     /// What the history holds about the entry the actions menu is for, read as it opens.
     pub menu_usage: Option<UsedItem>,
-    /// The file the actions menu asks about deleting for good (Delete\u{2026} was chosen):
-    /// while set, the menu holds only the yes and the no. Kept as it was when asked, so
-    /// that a list that changes under the menu cannot move the yes to another file.
-    pub deleting: Option<Row>,
+    /// The entry that its menu asks about deleting for good: while set, the menu holds only the
+    /// yes and the no. Kept as it was when asked, so that a list that changes under the menu
+    /// cannot move the yes to another file.
+    pub deleting: Option<Doomed>,
+    /// The entries on their way to the bin, or being deleted.
+    going: Vec<Going>,
     /// The file another app waits for (Android): the next file opened goes to that app, and a
     /// tap on one opens it at once (`Message::Click`).
     pub pick: Option<system::Pick>,

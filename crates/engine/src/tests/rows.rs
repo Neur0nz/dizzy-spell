@@ -48,10 +48,20 @@ fn overview_counts_places_and_says_how_the_index_is_held() {
     std::fs::write(dir.join("b").join("z.txt"), b"z").unwrap();
     let engine = Engine::new(vec![dir.to_path_buf()]);
     engine.index_now();
-    let counts = engine.place_counts(&[dir.to_path_buf(), dir.join("a"), dir.join("b")]);
-    let n: Vec<u64> = counts.iter().map(|(_, n)| *n).collect();
-    // dir holds a, deep, x, y, b, z; a holds deep, x, y; b holds z.
-    assert_eq!(n, vec![6, 3, 1]);
+    let count = |places: &[PathBuf]| {
+        let c = engine.place_counts(places).unwrap();
+        let n: Vec<u64> = c.places.iter().map(|(_, n)| *n).collect();
+        let Status::Ready { entries, .. } = engine.status() else {
+            panic!("{:?}", engine.status());
+        };
+        assert_eq!(c.total, entries, "the whole is what the status says");
+        n
+    };
+    // A place counts itself; dir, which holds the others, also what leads to it: all there is.
+    let way = components(&dir).len() as u64;
+    let all = [dir.to_path_buf(), dir.join("a"), dir.join("b")];
+    assert_eq!(count(&all), [6 + way, 4, 2]);
+    assert_eq!(count(&all[..1]), [6 + way]);
     let o = engine.overview();
     assert!(o.walk.is_none(), "{:?}", o.walk);
     assert!(!o.storage.tiny);
@@ -308,4 +318,32 @@ fn folder_rows_show_their_totals_and_sort_by_them() {
     }
     let h = engine.search("big", Sort::default()).unwrap();
     assert_eq!(h.rows(0, 1)[0].size, 6200);
+}
+
+/// However many places there are, empty ones and one that is not there among them, those that
+/// lie in no other add up to what the status says the index holds.
+#[test]
+fn the_places_add_up_to_the_whole_index() {
+    let dir = testkit::TempDir::new();
+    for (place, files) in [("a", 3), ("b", 0), ("c/deep", 5)] {
+        std::fs::create_dir_all(dir.join(place)).unwrap();
+        for i in 0..files {
+            std::fs::write(dir.join(place).join(format!("{i}.txt")), b"x").unwrap();
+        }
+    }
+    let roots: Vec<PathBuf> = ["a", "b", "c/deep"].map(|p| dir.join(p)).into();
+    let engine = Engine::new(roots.clone());
+    assert_eq!(engine.place_counts(&roots), None, "no index yet");
+    engine.index_now();
+    let gone = [roots.clone(), vec![dir.join("gone")]].concat();
+    for places in [&roots, &gone] {
+        let c = engine.place_counts(places).unwrap();
+        let sum: u64 = c.places.iter().map(|(_, n)| n).sum();
+        let Status::Ready { entries, .. } = engine.status() else {
+            panic!("{:?}", engine.status());
+        };
+        assert_eq!((sum, c.total), (entries, entries), "{c:?}");
+        assert_eq!(c.places[2].1, 6, "{c:?}");
+    }
+    engine.shutdown();
 }

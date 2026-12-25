@@ -67,17 +67,17 @@ pub use limit::{HardDriveNeed, MemoryLimit, MemorySettings, Profile};
 pub use memory::{
     private_resident_memory, process_memory, trim_allocator, IndexMemory, ProcessMemory,
 };
-pub use overview::{Overview, Storage};
+pub use overview::{Overview, PlaceCounts, Storage};
 pub use query::{
     is_separator, parse, FileType, Flags, KindFilter, NameExpr, NamePattern, Owner, ParseError,
     PatternForm, Query,
 };
-pub use rows::{act, components, path_of, ActError, Row};
+pub use rows::{act, components, path_from_bytes, path_of, ActError, Row};
 pub use search::{NotIndexed, Sort, SortBy, Unanswered};
 pub use settings_files::{memory_settings_path, settings_dir, settings_path};
 pub use similar::{SimilarRow, SIMILAR_ROWS};
 pub use space::{ExtTotal, Lens, Space, SpaceChild, SpaceFolder, SpaceItem, SpaceKind, SpaceWhat};
-pub use status::{CatchUpReport, SettingsProblem, Status};
+pub use status::{CatchUpReport, Listed, Progress, SettingsProblem, Status};
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 pub use trim::ARENA_MAX;
 pub use trim::{ask_for_trim, tune_allocator, MMAP_THRESHOLD};
@@ -283,9 +283,6 @@ struct Shared {
     low_priority: Arc<AtomicBool>,
     /// The indexing speed the person chose (`set_speed`), read by every walk as it runs.
     pace: Arc<ingest::Pace>,
-    /// About how many entries the walk in progress will find, when that can be told: for a
-    /// walk again of the whole index, what the index holds. For an ETA (`walk_expected`).
-    expected: Mutex<Option<u64>>,
     /// The optional attributes the walk in progress reads for an index of its own, when it makes
     /// one (`walk_attrs`).
     walk_attrs: Mutex<Option<AttrSet>>,
@@ -647,7 +644,6 @@ impl Engine {
                 reindexing: Mutex::new(()),
                 low_priority,
                 pace: Arc::new(ingest::Pace::new()),
-                expected: Mutex::new(None),
                 walk_attrs: Mutex::new(None),
                 save_per_entry: AtomicU64::new(ingest::BUILD_BYTES_PER_ENTRY),
                 first_saves: AtomicU64::new(0),
@@ -717,7 +713,7 @@ impl Engine {
         let mut s = lock(&self.shared.status);
         if matches!(
             *s,
-            Status::Indexing { .. } | Status::CatchingUp { .. } | Status::Ready { .. }
+            Status::Indexing(_) | Status::CatchingUp(_) | Status::Ready { .. }
         ) {
             let next = if installed {
                 Status::ReadOnly("stopped: changes are no longer followed".into())

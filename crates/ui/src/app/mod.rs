@@ -13,6 +13,7 @@ pub(crate) mod menus;
 mod open;
 mod pane;
 mod photos;
+pub(crate) mod removal;
 mod rows;
 mod search;
 mod settings_page;
@@ -114,6 +115,11 @@ impl App {
         self.id("menu-list", "summon-menu-list", "space-menu-list")
     }
 
+    /// What the status panel says, above the speeds.
+    pub fn status_scroll_id(&self) -> Id {
+        self.id("status", "summon-status", "space-status")
+    }
+
     /// The list of running programs.
     pub fn programs_id(&self) -> Id {
         self.id("programs", "summon-programs", "space-programs")
@@ -141,7 +147,7 @@ impl App {
             reading: None,
             walk_clock: None,
             status_panel: None,
-            counting: false,
+            counted: status::Counted::default(),
             engine,
             run: Run::default(),
             line: QueryLine::default(),
@@ -212,6 +218,7 @@ impl App {
             moved: false,
             menu_usage: None,
             deleting: None,
+            going: Vec::new(),
             pick: None,
             home_item: None,
             store_dir: None,
@@ -512,12 +519,20 @@ impl App {
             | Message::CopyPath
             | Message::CopyName
             | Message::Act(_) => return self.act_on_selected(message),
-            Message::AskDelete => return self.ask_delete(),
+            Message::ToBin | Message::AskDelete => {
+                if let Some(row) = self.selected_item().map(|i| i.row.clone()) {
+                    return match message {
+                        Message::ToBin => self.take_away(row, false),
+                        _ => self.ask_delete(row, None),
+                    };
+                }
+            }
             Message::Delete(row) => {
                 self.deleting = None;
-                // Off this thread: it touches the disk. The history keeps nothing of it.
-                return finishing(move || act(Action::Delete, &row), Message::Acted);
+                return self.take_away(*row, true);
             }
+            Message::StillGoing(path, for_good) => self.still_going(&path, for_good),
+            Message::TakenAway(row, taken) => return self.taken_away(*row, taken),
             Message::TopHits { seq, hits } => return self.top_hits_came(seq, hits),
             Message::Similar { seq, items } => {
                 if seq == self.seq {
@@ -581,7 +596,7 @@ impl App {
             }
             Message::Space(m) => return self.space_update(m),
             Message::Procs(m) => return self.programs_update(m),
-            Message::MenuQuery(_) if self.asks_of_program() => {}
+            Message::MenuQuery(_) if self.asks_of_program() || self.deleting.is_some() => {}
             Message::MenuQuery(q) => {
                 if let Some(m) = &mut self.menu {
                     m.query = data::without_direction_controls(&q).into_owned();
@@ -698,12 +713,7 @@ impl App {
                 }
             }
             Message::StatusRefresh => return self.refresh_status(),
-            Message::PlaceCounts(c) => {
-                self.counting = false;
-                if let Some(p) = &mut self.status_panel {
-                    p.counts = Some(c);
-                }
-            }
+            Message::PlaceCounts(c) => self.counted.came(c, Instant::now()),
             Message::SampleUsage => {
                 if self.show_usage {
                     return self.sample_usage();

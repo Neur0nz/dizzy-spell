@@ -260,6 +260,11 @@ fn places(engine: &Engine) -> Places {
     }
 }
 
+/// The places nothing is deleted from.
+pub(crate) fn kept(engine: &Engine) -> Kept {
+    places(engine).kept
+}
+
 /// The bytes and files of the folder at `path` by the index, whatever a search leaves of it.
 /// What is online only counts, as it does when the folder is measured before it goes.
 fn total(space: Option<&engine::Space>, path: &Path) -> Option<(u64, u64)> {
@@ -698,7 +703,7 @@ impl Tray {
                 // Sizes as they are now.
                 self.held.renew(plan.bin.iter().chain(&plan.gone));
                 if plan.notes.is_empty() {
-                    return self.start(*plan);
+                    return self.start(*plan, engine);
                 }
                 self.stage = Stage::Asks(plan, false);
             }
@@ -706,7 +711,7 @@ impl Tray {
                 // A second press may come before the question is off the screen.
                 if let Stage::Asks(plan, _) = &mut self.stage {
                     let plan = std::mem::take(&mut **plan);
-                    return self.start(plan);
+                    return self.start(plan, engine);
                 }
             }
             Msg::No if !going => self.stage = Stage::Idle,
@@ -756,7 +761,7 @@ impl Tray {
         Task::none()
     }
 
-    fn start(&mut self, plan: Plan) -> Task<Message> {
+    fn start(&mut self, plan: Plan, engine: &Engine) -> Task<Message> {
         let n = plan.bin.len() + plan.gone.len();
         if n == 0 {
             self.stage = Stage::Idle;
@@ -765,11 +770,13 @@ impl Tray {
         self.stage = Stage::Going(n);
         // Counted from now: stopping waits for it, even if its worker has not started.
         let batch = Batch::start();
-        let dir = self.dir.clone();
+        let (dir, engine) = (self.dir.clone(), engine.clone());
         blocking(
             move || {
                 let _batch = batch;
                 let done = carry_out(plan);
+                engine.gone(&done.binned);
+                engine.gone(&done.deleted);
                 if let Some(dir) = dir.filter(|_| !done.trouble.is_empty()) {
                     // Taken out again by the window that says it (`Msg::Done`).
                     let _ = store::add_left(&dir, &done.trouble);
@@ -1531,7 +1538,8 @@ mod tests {
                 false
             });
             std::fs::write(d.join("a"), b"changed since").unwrap();
-            app.space.as_mut().unwrap().tray.start(p)
+            let engine = app.engine.clone();
+            app.space.as_mut().unwrap().tray.start(p, &engine)
         };
         let open = || {
             let (mut app, _) = App::space(

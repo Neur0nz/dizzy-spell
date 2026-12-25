@@ -5,11 +5,17 @@ use iced::widget::column;
 
 /// The status panel's width.
 pub(crate) const STATUS_W: f32 = 480.0;
+/// The highest the panel gets in a window for the folders that could not be read: it scrolls
+/// over them, rather than cover the results from top to bottom.
+const LISTING_H: f32 = 520.0;
+/// So many folders do not make it any higher than its other parts do.
+const FEW: usize = 6;
 
 /// The status panel's body, above the speeds (`status`): while a walk runs (a share's rescan
-/// too), how it goes; then the places with their entries and freshness, and the folders that
-/// could not be read; then how the index is held and the app's own use. `inside` is its width;
-/// as a phone's `sheet` it may reach up to the query line.
+/// too), how it goes; then the places with their entries and freshness, how the index is held
+/// and the app's own use; and last, as there can be hundreds, every folder that could not be
+/// read. All of it is one scroll. `inside` is its width; as a phone's `sheet` it may reach up to
+/// the query line.
 pub(crate) fn status_panel<'a>(app: &'a App, t: Tokens, inside: f32, sheet: bool) -> El<'a> {
     use crate::status as st;
     let sz = tk::sizes();
@@ -41,26 +47,7 @@ pub(crate) fn status_panel<'a>(app: &'a App, t: Tokens, inside: f32, sheet: bool
     let mut c = column![].spacing(tk::SPACE_XS);
 
     // What the engine is doing, in a line, then the walk.
-    let head = match &app.status {
-        Status::Idle => "Not read yet".to_string(),
-        Status::Indexing { .. } | Status::CatchingUp { .. } => {
-            let verb = if matches!(app.status, Status::Indexing { .. }) {
-                "Reading"
-            } else {
-                "Catching up"
-            };
-            format!("{verb} \u{b7} {}", app.walk_line())
-        }
-        Status::Ready { entries, unsaved } => {
-            let mut s = format!("Live \u{b7} {} entries", group(*entries));
-            if let Some(why) = unsaved {
-                s.push_str(&format!(" \u{b7} changes not saved: {why}"));
-            }
-            s
-        }
-        Status::ReadOnly(m) => format!("As last saved \u{b7} {m}"),
-        Status::Failed(m) => format!("Stopped \u{b7} {m}"),
-    };
+    let head = app.status_head();
     c = c.push(
         container(
             text(data::shown(&head).into_owned())
@@ -78,7 +65,9 @@ pub(crate) fn status_panel<'a>(app: &'a App, t: Tokens, inside: f32, sheet: bool
             c = c.push(note(st::background_walk_words(w)));
         }
         c = c.push(note(st::limit_words(w)));
-        c = c.push(note(st::threads_words(w)));
+        if let Some(threads) = st::threads_words(w) {
+            c = c.push(note(threads));
+        }
     }
 
     // The places.
@@ -90,11 +79,12 @@ pub(crate) fn status_panel<'a>(app: &'a App, t: Tokens, inside: f32, sheet: bool
         home.as_deref(),
         &app.status,
         panel,
+        &app.counted,
         std::time::Instant::now(),
     );
     let touch = crate::system::touch();
     // On a phone as wide as the longest count, at the person's text size.
-    let digits = |l: &st::PlaceLine| l.count.map_or(1, |n| group(n).chars().count());
+    let digits = |l: &st::PlaceLine| l.count.words(&app.status).chars().count();
     let widest = lines.iter().map(digits).max().unwrap_or(0) as f32;
     let count_w = if touch {
         (widest * MONO_EM * sz.caption).ceil() + COL_GAP
@@ -128,8 +118,11 @@ pub(crate) fn status_panel<'a>(app: &'a App, t: Tokens, inside: f32, sheet: bool
         ]
         .spacing(tk::SPACE_SM)
         .align_y(Alignment::Center);
-        let count = l.count.map_or_else(|| "\u{2026}".to_string(), group);
-        let count = mono(count, t.ink).size(sz.caption);
+        let count = l.count.words(&app.status);
+        let count: El = match l.count {
+            st::Count::Entries(_) => mono(count, t.ink).size(sz.caption).into(),
+            st::Count::None | st::Count::Counting => label(count, sz.caption, t.ink_faint).into(),
+        };
         let fresh = text(l.fresh)
             .size(sz.caption)
             .color(t.ink_muted)
@@ -165,55 +158,6 @@ pub(crate) fn status_panel<'a>(app: &'a App, t: Tokens, inside: f32, sheet: bool
     if let Some(f) = st::full_listing_words(o) {
         c = c.push(note(format!("{f}.")));
     }
-    // The folders that could not be read: how many, then the first few with why, each path
-    // whole with the system's own words in its tooltip.
-    if let Some(head) = st::failed_words(&o.failed) {
-        c = c.push(hline(t.divider, 1.0));
-        c = c.push(
-            container(
-                text(head)
-                    .size(sz.caption)
-                    .color(t.danger)
-                    .font(sans())
-                    .wrapping(Wrapping::WordOrGlyph),
-            )
-            .padding(Padding {
-                left: tk::SPACE_MD,
-                right: tk::SPACE_MD,
-                top: tk::SPACE_SM,
-                bottom: tk::SPACE_XS,
-            })
-            .width(Length::Fill),
-        );
-        let now = std::time::Instant::now();
-        let why_w = (inside * 0.38).floor();
-        let path_w = (inside - why_w - 2.0 * tk::SPACE_MD - COL_GAP).max(60.0);
-        for f in o.failed.folders.iter().take(st::FAILED_SHOWN) {
-            let path = data::shown(&crate::places::path_words(&f.path)).into_owned();
-            let shown = data::ltr_path(&fit_text(&path, path_w, sz.caption)).into_owned();
-            let line = row![
-                tip(
-                    t,
-                    container(label(shown, sz.caption, t.ink))
-                        .width(path_w)
-                        .clip(true),
-                    format!("{path}\n{}", data::shown(&f.error)),
-                    tooltip::Position::Top,
-                ),
-                container(label(st::failure_words(f, now), sz.caption, t.ink_muted))
-                    .width(why_w)
-                    .clip(true),
-            ]
-            .spacing(COL_GAP)
-            .align_y(Alignment::Center);
-            c = c.push(container(line).padding([2.0, tk::SPACE_MD]));
-        }
-        let more = o.failed.total().saturating_sub(st::FAILED_SHOWN as u64);
-        if more > 0 {
-            c = c.push(note(format!("and {} more", group(more))));
-        }
-    }
-
     // How the index is held, and what the app uses. On a phone these are details few want,
     // folded under a line that opens them.
     c = c.push(hline(t.divider, 1.0));
@@ -271,6 +215,10 @@ pub(crate) fn status_panel<'a>(app: &'a App, t: Tokens, inside: f32, sheet: bool
             }
         }
     }
+    let failed = app.status_panel.as_ref().map(|p| &p.overview.failed);
+    if let Some(list) = failed.and_then(|f| failed_list(app, t, f, inside)) {
+        c = c.push(hline(t.divider, 1.0)).push(list);
+    }
     let mut c = c.padding(Padding {
         bottom: tk::SPACE_SM,
         ..Padding::ZERO
@@ -293,7 +241,14 @@ pub(crate) fn status_panel<'a>(app: &'a App, t: Tokens, inside: f32, sheet: bool
             0.0
         })
     .max(120.0);
+    let many = failed.is_some_and(|f| f.folders.len() > FEW);
+    let room = if many && !sheet {
+        room.min(LISTING_H)
+    } else {
+        room
+    };
     let all = scrollable(c)
+        .id(app.status_scroll_id())
         .direction(scrollable::Direction::Vertical(
             thin_bar(MENU_BAR).margin(1),
         ))
@@ -304,4 +259,87 @@ pub(crate) fn status_panel<'a>(app: &'a App, t: Tokens, inside: f32, sheet: bool
         crate::touch::pan(all)
     };
     container(all).max_height(room).into()
+}
+
+/// The folders that could not be read: how many, then each with why, its path whole and the
+/// system's own words in the tooltip. Only the lines in view are made. `None` when there are
+/// none.
+fn failed_list<'a>(
+    app: &App,
+    t: Tokens,
+    failed: &'a engine::FailedFolders,
+    inside: f32,
+) -> Option<El<'a>> {
+    use crate::status as st;
+    let sz = tk::sizes();
+    let line = |s: String, ink| {
+        text(s)
+            .size(sz.caption)
+            .color(ink)
+            .font(sans())
+            .wrapping(Wrapping::WordOrGlyph)
+    };
+    let head = line(st::failed_words(failed, &app.status)?, t.danger);
+    let pad = [0.0, tk::SPACE_MD];
+    let mut c = column![container(head)
+        .padding(Padding {
+            left: tk::SPACE_MD,
+            right: tk::SPACE_MD,
+            top: tk::SPACE_SM,
+            bottom: tk::SPACE_XS,
+        })
+        .width(Length::Fill)];
+    let folders = &failed.folders;
+    let now = std::time::Instant::now();
+    // As wide as the longest of what is said of them; the rest is the path's.
+    let retried = folders.iter().any(|f| f.next_try.is_some());
+    let longest = if retried {
+        "not reachable, retry in 12 min"
+    } else {
+        "no permission"
+    };
+    let why_w = (sans_width(longest, sz.caption) * 1.05)
+        .min(inside * 0.45)
+        .ceil();
+    let path_w = (inside - why_w - 2.0 * tk::SPACE_MD - COL_GAP).max(60.0);
+    let high = text::LineHeight::default()
+        .to_absolute(iced::Pixels(sz.caption))
+        .0
+        .ceil()
+        + tk::SPACE_XS;
+    let row = move |i: usize| -> El<'a> {
+        let f = &folders[i];
+        let path = data::shown(&crate::places::path_words(&f.path)).into_owned();
+        let shown = data::ltr_path(&fit_text(&path, path_w, sz.caption)).into_owned();
+        row![
+            tip(
+                t,
+                container(label(shown, sz.caption, t.ink))
+                    .width(path_w)
+                    .clip(true),
+                format!("{path}\n{}", data::shown(&f.error)),
+                tooltip::Position::Top,
+            ),
+            container(label(st::failure_words(f, now), sz.caption, t.ink_muted))
+                .width(why_w)
+                .clip(true),
+        ]
+        .spacing(COL_GAP)
+        .height(high)
+        .padding(pad)
+        .align_y(Alignment::Center)
+        .into()
+    };
+    let what = u64::from(high.to_bits());
+    c = c.push(crate::tall::rows(
+        what,
+        folders.len(),
+        0.0,
+        move |_| high,
+        row,
+    ));
+    if let Some(more) = st::not_named_words(failed) {
+        c = c.push(container(line(more, t.ink_muted)).padding(pad));
+    }
+    Some(c.into())
 }

@@ -840,7 +840,7 @@ fn names(engine: &Engine) -> Names {
     match engine.status() {
         Status::Ready { .. } | Status::ReadOnly(_) => Names::Whole,
         Status::Failed(_) => Names::Partly,
-        Status::CatchingUp { .. } => Names::Saved,
+        Status::CatchingUp(_) => Names::Saved,
         _ => Names::Missing,
     }
 }

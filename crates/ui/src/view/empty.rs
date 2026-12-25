@@ -191,9 +191,7 @@ pub(crate) fn empty_state(app: &App) -> El<'_> {
             let words = match &app.status {
                 Status::Ready { .. } | Status::ReadOnly(_) => "No files match",
                 Status::Failed(_) => "No files match, but indexing stopped",
-                Status::Idle | Status::Indexing { .. } | Status::CatchingUp { .. } => {
-                    "No files match yet"
-                }
+                Status::Idle | Status::Indexing(_) | Status::CatchingUp(_) => "No files match yet",
             };
             return under_lead(t, words);
         }
@@ -244,32 +242,20 @@ pub(crate) fn empty_state(app: &App) -> El<'_> {
         &app.status,
         app.line.text.trim().is_empty() && app.line.filters.is_empty() && app.line.scope.is_none(),
     ) {
-        (Status::Idle, _) | (Status::Indexing { .. }, true) => (
+        (Status::Idle, _) | (Status::Indexing(_), true) => (
             "Reading your files",
             "Results appear here as soon as the first folders are read. You can type now."
                 .to_string(),
         ),
-        (Status::Indexing { entries }, false) => (
-            "No matches yet",
-            format!(
-                "{} entries read so far, so more can still appear.",
-                group(*entries)
-            ),
-        ),
         (Status::Failed(m), _) => ("Indexing stopped", m.clone()),
-        (Status::CatchingUp { entries }, _) => (
+        (s @ (Status::Indexing(_) | Status::CatchingUp(_)), _) => (
             "No matches yet",
-            format!(
-                "Checking for changes since last time, {} entries so far, so more can still appear.",
-                group(*entries)
-            ),
+            crate::status::more_to_come_words(s).unwrap_or_default(),
         ),
         (Status::ReadOnly(m), _) => ("No matches", format!("Results as last saved: {m}")),
         // Advice that fits what narrows this search: its filters, its folder, or its words.
-        (Status::Ready { .. }, _) => match (
-            !app.line.filters.is_empty(),
-            app.line.scope.is_some(),
-        ) {
+        (Status::Ready { .. }, _) => match (!app.line.filters.is_empty(), app.line.scope.is_some())
+        {
             (true, _) => (
                 "No matches with these filters",
                 if crate::system::touch() {
@@ -354,6 +340,7 @@ pub(crate) fn empty_state(app: &App) -> El<'_> {
 mod tests {
     use super::*;
     use crate::view::testing::*;
+    use engine::Progress;
     use iced::Size;
 
     /// A touch screen has no Esc: a search that its filters leave empty has a button that takes
@@ -409,7 +396,10 @@ mod tests {
         };
         for (status, words) in [
             (ready, "No files match"),
-            (Status::Indexing { entries: 5 }, "No files match yet"),
+            (
+                Status::Indexing(Progress::listing(5, None)),
+                "No files match yet",
+            ),
             (
                 Status::Failed("why".into()),
                 "No files match, but indexing stopped",

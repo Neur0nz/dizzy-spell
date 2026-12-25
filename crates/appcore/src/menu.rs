@@ -10,8 +10,10 @@ use crate::type_name;
 /// The menus that open over the window. Each lists entries; the keyboard moves through them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuKind {
-    /// Everything that can be done with the selected entry, each with its keys (Ctrl+K, or a
-    /// right-click on a row).
+    /// What can be done with one entry, each with its keys: from a right-click or a long press on
+    /// it, Shift+F10 or the Menu key.
+    Item,
+    /// What the window itself does, whatever is selected (Ctrl+K, or the bottom bar's Actions).
     Actions,
     /// The filters, from the Filter button at the end of the query line.
     Filter,
@@ -61,9 +63,9 @@ pub struct Menu {
     /// How far the menu's entries are scrolled, when they are taller than the window allows.
     pub scroll: f32,
     /// Where the pointer was when a right-click opened the menu: it opens there, like the
-    /// system's own menus, and shows only what can be done to the entry. The table's menus have
+    /// system's own menus, without a search field. The table's menus have
     /// one however they opened, on the header's lower edge, but on a phone, which has no header.
-    /// None for menus that open from their button or keys (Ctrl+K), which keep their place and
+    /// None for menus that open from their button or keys, which keep their place and
     /// search field.
     pub anchor: Option<Anchor>,
 }
@@ -369,7 +371,7 @@ impl<M> Entry<M> {
     }
 }
 
-/// The actions menu's entries that change what the history keeps about an entry, of which it
+/// The entries of an entry's menu that change what the history keeps about it, of which it
 /// holds `used`. `words` are those typed, as the history keeps them (`engine::key_of_text`);
 /// none in the first view.
 pub fn history_entries(used: Option<&UsedItem>, words: Option<&str>) -> Vec<Entry<Remember>> {

@@ -180,10 +180,8 @@ impl Engine {
             id: n,
         };
         let began = Instant::now();
-        // A catch-up lists what changed, or walks some roots whole: how much, it cannot tell.
-        *lock(&self.shared.expected) = None;
         *lock(&self.shared.walk_attrs) = None;
-        let status = |entries| Status::CatchingUp { entries };
+        let status = Status::CatchingUp;
         let walked = self.run_walk(&walking, Some(n), status, move || {
             let found = w.catch_up_skipping(mark.as_deref(), Some(&asking));
             (w, found)

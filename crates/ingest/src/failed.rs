@@ -14,6 +14,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::hash::{Hash, Hasher};
 use std::io;
+use std::ops::Bound;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::Mutex;
@@ -296,6 +297,41 @@ impl Failures {
         }
     }
 
+    /// `p` was listed, with `children`: forget the failures below it that lie in none of them.
+    /// Their folders were deleted, renamed or left out since, and nothing would list them again
+    /// to say so.
+    pub(crate) fn keep_in(&self, p: &Path, children: &[crate::list::Child]) {
+        if self.kept.load(Relaxed) == 0 {
+            return;
+        }
+        let gone: Vec<PathBuf> = {
+            let g = self.inner.lock().unwrap();
+            let below = g
+                .folders
+                .range::<Path, _>((Bound::Excluded(p), Bound::Unbounded));
+            let mut tops: Vec<PathBuf> = below
+                .map(|(k, _)| k)
+                .take_while(|k| k.starts_with(p))
+                .filter_map(|k| Some(p.join(k.strip_prefix(p).ok()?.components().next()?)))
+                .collect();
+            tops.dedup();
+            tops
+        };
+        if gone.is_empty() {
+            return;
+        }
+        let there: HashSet<&std::ffi::OsStr> = children
+            .iter()
+            .filter(|c| c.meta.is_dir)
+            .map(|c| c.name.as_os_str())
+            .collect();
+        for top in gone {
+            if !top.file_name().is_some_and(|n| there.contains(n)) {
+                self.forget_under(&top);
+            }
+        }
+    }
+
     /// `p` was listed again alone (the watcher's `relist`), which does not go into its
     /// folders: if it is in the log, what is inside them is still missing (its listing failed
     /// before they were walked). It stays, due now, so that the watcher walks it whole at its
@@ -428,7 +464,7 @@ impl Failures {
         rest.is_empty().then_some(g)
     }
 
-    /// Forget the failures at or below `p`: it left the index (a place removed).
+    /// Forget the failures at or below `p`: it left the index (a place removed, a folder gone).
     pub(crate) fn forget_under(&self, p: &Path) {
         let mut g = self.inner.lock().unwrap();
         g.folders.retain(|k, _| !k.starts_with(p));

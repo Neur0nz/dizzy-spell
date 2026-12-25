@@ -7,6 +7,8 @@ mod header;
 mod home;
 mod kit;
 mod menu;
+#[cfg(test)]
+mod numbers;
 mod pane;
 mod preview;
 mod query;
@@ -70,8 +72,8 @@ use rows::result_row;
 #[cfg(test)]
 use rows::SELECTED_MARK;
 use rows::{
-    big_icon, edge, result_row_with, row_button, short_date, spoken, with_edge, with_mark, Look,
-    DATE_W, SIZE_W,
+    big_icon, edge, long_date, result_row_with, row_button, short_date, spoken, with_edge,
+    with_mark, Look, SIZE_W,
 };
 pub(crate) use rows::{natural_width, short_row, COL_GAP, SHORT_BELOW};
 use status::{status_panel, STATUS_W};

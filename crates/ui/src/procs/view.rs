@@ -29,7 +29,7 @@ const ARROW: f32 = 12.0;
 /// Less room than this for what tells a program from others says nothing.
 const ABOUT_LEAST: f32 = 72.0;
 /// From this width the bar has room for how busy the computer is.
-const TOTALS_FROM: f32 = 560.0;
+const TOTALS_FROM: f32 = 660.0;
 
 pub fn view<'a>(app: &'a App, w: &'a Window) -> El<'a> {
     let (t, s) = (app.tokens, tk::sizes());
@@ -292,12 +292,16 @@ pub fn footer<'a>(app: &'a App, w: &'a Window) -> El<'a> {
         let r = r.extend(keys).spacing(tk::SPACE_SM);
         bar::button(t, r.align_y(Alignment::Center), false, msg)
     };
-    let actions = |keys| act("Actions", keys, Message::OpenMenu(MenuKind::Actions));
     let mut end = Vec::new();
-    if w.closes() {
-        end.extend([act("Close", "Enter", say(Msg::Enter)), bar::rule(app)]);
+    let enter = match w.closes() {
+        true => Some("Close"),
+        // Of the program selected.
+        false => w.list.selected().map(|_| "Options"),
+    };
+    if let Some(words) = enter {
+        end.extend([act(words, "Enter", say(Msg::Enter)), bar::rule(app)]);
     }
-    let enter = w.list.selected().is_some() && !w.closes();
-    end.push(actions(if enter { "Enter" } else { "Ctrl K" }));
+    let actions = Message::OpenMenu(MenuKind::Actions);
+    end.push(act("Actions", "Ctrl K", actions));
     bar::bar(app, lead, note, end)
 }

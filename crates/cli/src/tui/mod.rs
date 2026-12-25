@@ -30,7 +30,7 @@ use appcore::home::HOME_OPENED;
 use appcore::search::{self, Order};
 use appcore::store;
 use crossterm::event::{self, Event};
-use engine::{Count, Engine, Handle, SettingsProblem, Status, UsedItem};
+use engine::{Count, Engine, Handle, Progress, SettingsProblem, Status, UsedItem};
 use look::{Depth, Look};
 use preview::{Documents, Previewer};
 use screen::Screen;
@@ -507,7 +507,7 @@ impl Running {
     /// Read the folders again, into memory: the save is the window's to write.
     fn walk(&mut self) {
         if let Some(e) = &self.opening {
-            self.walk_next = !matches!(e.status(), Status::Indexing { .. });
+            self.walk_next = !matches!(e.status(), Status::Indexing(_));
             return;
         }
         let engine = Engine::new(self.engine.roots());
@@ -523,11 +523,12 @@ impl Running {
     fn watch(&mut self) -> bool {
         if let Some(e) = &self.opening {
             // A save being read again answers all the while.
-            if let Status::Indexing { entries } = e.status() {
-                let now = Index::Reading(entries);
-                return std::mem::replace(&mut self.app.index, now.clone()) != now;
-            }
-            return false;
+            let now = match e.status() {
+                Status::Indexing(Progress::Listing(l)) => Index::Reading(l.entries()),
+                Status::Indexing(_) => Index::Opening,
+                _ => return false,
+            };
+            return std::mem::replace(&mut self.app.index, now.clone()) != now;
         }
         let Some(save) = self.save.as_deref() else {
             return false;

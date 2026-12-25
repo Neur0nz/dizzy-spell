@@ -24,7 +24,7 @@ pub fn sizes() -> Sizes {
 /// drawn as much wider as the captions are larger.
 pub const MEASURED_AT: f32 = 12.0;
 
-/// How many pixels one of the results table's is: its widths are made for a mouse's text
+/// How many pixels one of the results table's is: its widths were measured at `MEASURED_AT`
 /// (`appcore::columns::Layout::scaled`).
 pub fn table_unit() -> f32 {
     sizes().caption / MEASURED_AT

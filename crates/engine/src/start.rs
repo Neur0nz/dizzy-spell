@@ -9,7 +9,8 @@ use crate::limit::BuildLimit;
 use crate::rows::with_folder_sizes;
 use crate::trim::warm;
 use crate::{
-    limit, room, tiny, AttrSet, Engine, Feed, Index, IndexSettings, Profile, Speed, Status,
+    limit, room, tiny, AttrSet, Engine, Feed, Index, IndexSettings, Profile, Progress, Speed,
+    Status,
 };
 use index_core::{
     spawn, spawn_saved, Base, BuildOptions, OpenError, Publisher, Snapshot, Store, ThreadOptions,
@@ -118,6 +119,10 @@ impl Next {
 pub(crate) struct Walking {
     pub(crate) progress: Arc<AtomicU64>,
     pub(crate) cancel: Arc<AtomicBool>,
+    /// Set once every folder is listed, for work that goes on after its walk.
+    pub(crate) all_listed: Arc<AtomicBool>,
+    /// About how many entries it will find, where that can be told (`Listed::of`).
+    pub(crate) expected: Option<u64>,
 }
 
 impl Walking {
@@ -126,10 +131,21 @@ impl Walking {
         let w = Walking {
             progress: Arc::default(),
             cancel: Arc::default(),
+            all_listed: Arc::default(),
+            expected: None,
         };
         opt.walk.progress = Some(w.progress.clone());
         opt.walk.cancel = Some(w.cancel.clone());
         w
+    }
+
+    /// How far it is.
+    fn now(&self) -> Progress {
+        let entries = self.progress.load(Ordering::Relaxed);
+        match self.all_listed.load(Ordering::Relaxed) {
+            true if entries > 0 => Progress::Finishing,
+            _ => Progress::listing(entries, self.expected),
+        }
     }
 }
 
@@ -306,7 +322,7 @@ impl Engine {
                 *lock(&self.shared.pager) = Some(store.pager().clone());
                 // The identity names the set, so the save keeps exactly `attrs`.
                 debug_assert_eq!(snap.attrs(), attrs);
-                let catching_up = Status::CatchingUp { entries: 0 };
+                let catching_up = Status::CatchingUp(Progress::Starting);
                 // Where the change journal stood when this state was saved (Windows).
                 let mark = snap.mark().map(<[u8]>::to_vec);
                 let opened = snap.clone();
@@ -378,7 +394,7 @@ impl Engine {
                 {
                     tiny::retire_tiny(dir);
                     *lock(&self.shared.pager) = Some(store.pager().clone());
-                    let catching_up = Status::CatchingUp { entries: 0 };
+                    let catching_up = Status::CatchingUp(Progress::Starting);
                     if let Some(n) = self.install_owned(snap, Some(store), catching_up, None) {
                         // The attributes differ, so this rebuilds from a whole walk; a mark
                         // taken under other settings could not be used anyway.
@@ -572,14 +588,15 @@ impl Engine {
         self.report(None, Status::ReadOnly(why));
     }
 
-    /// Run `walk` on a thread of its own and give what it returns, setting the status from its
-    /// progress counter meanwhile. Once the index path `id` must stop, the walk is cancelled
-    /// and the answer is `None`: what a walk cut short found is not to be used.
+    /// Run `walk` on a thread of its own and give what it returns, setting the status from how
+    /// far it is meanwhile: `Finishing` once it is over, for what the caller does with it. Once
+    /// the index path `id` must stop, the walk is cancelled and the answer is `None`: what a walk
+    /// cut short found is not to be used.
     pub(crate) fn run_walk<T: Send + 'static>(
         &self,
         walking: &Walking,
         id: Option<u64>,
-        status: impl Fn(u64) -> Status,
+        status: impl Fn(Progress) -> Status,
         walk: impl FnOnce() -> T + Send + 'static,
     ) -> Option<std::thread::Result<T>> {
         // Dropped as the walk ends, however it does.
@@ -588,18 +605,23 @@ impl Engine {
             let _running = running;
             walk()
         });
-        let mut last = (0, None);
+        let mut last = (Progress::Starting, None);
         while let Err(RecvTimeoutError::Timeout) = ended.recv_timeout(Duration::from_millis(100)) {
             if self.must_stop(id) {
                 walking.cancel.store(true, Ordering::Relaxed);
             }
-            let entries = walking.progress.load(Ordering::Relaxed);
+            let now = walking.now();
             // What a drive's table gives counts once its folders are gone through.
             let reading = ingest::admin::reading();
-            if (entries, reading) != last {
-                last = (entries, reading);
-                self.report(id, status(entries));
+            if (now, reading) != last {
+                last = (now, reading);
+                self.report(id, status(now));
             }
+        }
+        walking.all_listed.store(true, Ordering::Relaxed);
+        // One that listed nothing (its record of changes named none) has nothing to finish.
+        if walking.now() != last.0 && walking.now() == Progress::Finishing {
+            self.report(id, status(Progress::Finishing));
         }
         // The speed chosen for this walk ends with it (`set_speed`), here rather than in the
         // window that chose it: that one may be hidden or closed by now, or see the next walk
@@ -624,8 +646,7 @@ impl Engine {
         save: Option<&Path>,
         cause: Cause,
     ) -> Option<(Found, Option<Watch>)> {
-        *lock(&self.shared.expected) = None;
-        self.report(None, Status::Indexing { entries: 0 });
+        self.report(None, Status::Indexing(Progress::Starting));
         let (mut opt, gen) = self.watch_options();
         opt.admin = self.admin_reads(cause);
         let mut to = self.first_options();
@@ -680,7 +701,8 @@ impl Engine {
         to.build = build_options(attrs, self.packed());
         let roots = self.shared.roots();
         let engine = self.clone();
-        let status = |entries| Status::Indexing { entries };
+        let status = Status::Indexing;
+        to.all_listed = Some(walking.all_listed.clone());
         let walked = self.run_walk(
             &walking,
             None,

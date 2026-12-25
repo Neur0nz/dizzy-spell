@@ -3,6 +3,7 @@
 use crate::{AttrSet, Engine, Index, WalkReport};
 use index_core::Snapshot;
 use oskit::lock;
+use std::num::NonZeroU64;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -13,13 +14,12 @@ use std::time::{Duration, Instant};
 pub enum Status {
     /// Nothing indexed yet and nothing started.
     Idle,
-    /// The first walk is running; this many entries seen so far. Search answers from what was
-    /// indexed before, which may be nothing.
-    Indexing { entries: u64 },
-    /// A saved index is searchable and is being brought up to date with the disk; this many
-    /// entries walked so far.
-    CatchingUp { entries: u64 },
-    /// Searchable and following changes. `unsaved` says why changes are not being saved,
+    /// The first walk is running. Search answers from what was indexed before, which may be
+    /// nothing.
+    Indexing(Progress),
+    /// A saved index is searchable and is being brought up to date with the disk.
+    CatchingUp(Progress),
+    /// Searchable and following changes. `unsaved` is the reason why changes are not being saved,
     /// while that lasts: the save folder cannot be written, or another process owns it. Always
     /// `None` for an engine made without a save folder.
     Ready {
@@ -31,6 +31,64 @@ pub enum Status {
     ReadOnly(String),
     /// Indexing failed; search answers from what was indexed before.
     Failed(String),
+}
+
+/// How far what a status tells of has come. A number is only there where it says something: a
+/// client cannot show "0 found" for a catch-up that has nothing to list, nor a count that
+/// stopped growing for one still going.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Progress {
+    /// Nothing is listed yet, and maybe nothing has to be: the index opens, the system's record
+    /// of changes is read, files are moved.
+    #[default]
+    Starting,
+    /// Folders are being listed.
+    Listing(Listed),
+    /// Every folder is listed. What was found is put into the index, and saved.
+    Finishing,
+}
+
+/// The entries listed so far: at least one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Listed {
+    entries: NonZeroU64,
+    of: Option<NonZeroU64>,
+}
+
+impl Progress {
+    /// `entries` listed so far, of about `of` where that can be told.
+    pub fn listing(entries: u64, of: Option<u64>) -> Progress {
+        match NonZeroU64::new(entries) {
+            Some(entries) => Progress::Listing(Listed {
+                entries,
+                of: of.and_then(NonZeroU64::new),
+            }),
+            None => Progress::Starting,
+        }
+    }
+}
+
+impl Listed {
+    pub fn entries(self) -> u64 {
+        self.entries.get()
+    }
+
+    /// About how many there will be when the walk ends: for a walk of the whole index again,
+    /// what the index holds. `None` for a first index and a catch-up, which cannot tell. An
+    /// estimate: entries may have come or gone since, so there may be more already.
+    pub fn of(self) -> Option<u64> {
+        self.of.map(NonZeroU64::get)
+    }
+}
+
+impl Status {
+    /// How far the walk is that it tells of, if it does.
+    pub fn progress(&self) -> Option<Progress> {
+        match self {
+            Status::Indexing(p) | Status::CatchingUp(p) => Some(*p),
+            _ => None,
+        }
+    }
 }
 
 /// How a saved index was brought up to date at start.
@@ -202,14 +260,6 @@ impl Engine {
         drop(before);
     }
 
-    /// About how many entries the walk in progress (`Status::Indexing` or
-    /// `Status::CatchingUp`) will have found when it ends, when that can be told: for a walk
-    /// of the whole index again, the entries it holds. `None` for a first index and a
-    /// catch-up. An estimate: entries may have come or gone since.
-    pub fn walk_expected(&self) -> Option<u64> {
-        *lock(&self.shared.expected)
-    }
-
     /// The optional attributes the index will keep once the walk in progress ends, when that
     /// makes an index anew: a first one, or one for settings set. Settings set while it ran are
     /// not in it; their own walk follows. `None` for a catch-up, which keeps those there are.
@@ -244,8 +294,7 @@ impl Engine {
                 return Some(why.clone());
             }
         }
-        let error = r.feed.as_ref()?.status().saving?.error?;
-        Some(format!("changes are not being saved: {error}"))
+        r.feed.as_ref()?.status().saving?.error
     }
 
     /// For tests: say `s`, whatever the engine is doing.

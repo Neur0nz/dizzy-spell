@@ -110,7 +110,8 @@ to seek there takes up to about a second.
 - **Changes** (`watch/`). An event never says what a folder holds now, only that something
   happened. So each one becomes "list this folder again", and a listing is applied as "this folder
   holds exactly this". Events may come late, twice or merged, and a lost one is repaired by listing
-  more.
+  more. What the program itself deleted does not wait for that: the watcher is told
+  (`Engine::gone`), sees that it is off the disk, and takes it out.
 - **Restarts** (`journal.rs`). On NTFS the change journal names the folders that changed while the
   app was closed, and only those are listed. Elsewhere the folders are walked again, behind an
   index that already answers.
@@ -127,6 +128,18 @@ to seek there takes up to about a second.
 naming a toolkit: the desktop window (`ui`, Iced), the Android app and the terminal interface
 (`cli/src/tui`) share it. Files are only ever decoded, for `content:` or a preview, by bounded
 readers, and for `content:` in helper processes that may crash without harm.
+
+**What the index is doing** is said in several places: the bottom bars, the status panel, Settings,
+the empty list, the terminal. The engine tells it as `Status`, whose `Progress` has a count of
+entries only while folders are listed and never a 0, and `appcore::status` and `appcore::pace` make
+all the words. The rule there is that a number is shown only when it says something. What is not
+known, not begun or does not apply is said in words or left out. A test in the window
+(`crates/ui/src/view/numbers.rs`) draws every state on every one of its surfaces and fails on a 0,
+a dash or a gap where a number should be; a new state or surface goes in its lists.
+
+While the window's process runs, the shell's `dz` takes its answer from there rather than from the
+saved index (`appcore/src/running.rs`). It asks over the socket or pipe by which a second start of
+the window reaches the first, which only the same user can open.
 
 ## Settled questions
 

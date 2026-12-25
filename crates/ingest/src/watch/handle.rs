@@ -19,6 +19,7 @@ pub struct WatchHandle {
     pub(super) stats: Arc<WatchStats>,
     pub(super) rescan_every: Arc<AtomicU64>,
     pub(super) used: Arc<Mutex<Vec<PathBuf>>>,
+    pub(super) gone: Arc<Mutex<Vec<PathBuf>>>,
     pub(super) places: Arc<Mutex<Option<PlacesRequest>>>,
     /// Wakes the watcher thread (`wake_event`).
     pub(super) wake: Mutex<Sender<notify::Result<Event>>>,
@@ -74,6 +75,8 @@ pub(super) struct PlacesRequest {
     pub(super) roots: Vec<PathBuf>,
     pub(super) settings: IndexSettings,
     pub(super) admin: Option<u64>,
+    /// Counts the entries it lists (`WalkOptions::progress`).
+    pub(super) listed: Arc<AtomicU64>,
     pub(super) done: Sender<Result<PlacesChanged, String>>,
 }
 
@@ -145,6 +148,16 @@ impl WatchHandle {
         }
     }
 
+    /// This program just deleted, or moved away, what was at each of `paths`: the watcher takes
+    /// the entries out of the index now. Its event for them would do so by listing their folder
+    /// again, which can wait seconds where the folder is large or changes often
+    /// (`WatchOptions`, `Paces`), and on a share until it is looked at next. What is still there
+    /// stays.
+    pub fn gone(&self, paths: &[PathBuf]) {
+        self.gone.lock().unwrap().extend_from_slice(paths);
+        self.wake();
+    }
+
     /// Change the places (`IndexSettings::places`) the watcher follows, and the index with
     /// them, while it runs: `roots` are the folders to walk now (`places::walk_roots`) and
     /// `settings` the settings to walk with, which must differ from the ones in use only in
@@ -155,12 +168,13 @@ impl WatchHandle {
     /// places would. The answer comes once the writer has applied every change, or `Err`
     /// when the roots could not be read and nothing changed; the channel closes without one
     /// when the watcher stops first. `admin`: as `WatchOptions::admin`, for whole drives that
-    /// are newly indexed.
+    /// are newly indexed. `listed` counts the entries it lists, for how far it is.
     pub fn change_places(
         &self,
         roots: &[PathBuf],
         settings: &IndexSettings,
         admin: Option<u64>,
+        listed: Arc<AtomicU64>,
     ) -> Option<Receiver<Result<PlacesChanged, String>>> {
         let mut now = self.settings.lock().unwrap();
         if !now.same_walk_but_places(settings) {
@@ -171,6 +185,7 @@ impl WatchHandle {
             roots: roots.to_vec(),
             settings: settings.clone(),
             admin,
+            listed,
             done,
         });
         *now = settings.clone();
