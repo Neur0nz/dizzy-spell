@@ -76,10 +76,14 @@ mod tests {
         let set: Vec<&str> = text.lines().filter(|l| !l.starts_with('#')).collect();
         assert_eq!(set, ["fs.inotify.max_user_watches = 524288"]);
 
-        // It cannot be kept: then it is not set either.
+        // It cannot be kept: then it is not set either, and mkdir says why, in words that differ
+        // between systems (Ubuntu 26.04's names no path).
         fs::write(d.join("file"), "").unwrap();
-        let no = run(yes(), 1 << 20, &d.join("file/x.conf"), &now);
-        assert!(matches!(no, Err(NotDone::Failed(why)) if why.contains("file")));
+        let no = run(yes(), 1 << 20, &d.join("file/x.conf"), &now).unwrap_err();
+        assert!(
+            matches!(&no, NotDone::Failed(why) if why.starts_with("mkdir")),
+            "{no:?}"
+        );
         assert_eq!(fs::read_to_string(&now).unwrap(), "524288\n");
         // Nor kept where the kernel does not take it.
         let no = run(yes(), 1 << 20, &kept, d.path());
