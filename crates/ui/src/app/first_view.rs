@@ -478,6 +478,11 @@ mod tests {
         run(&mut app, task);
         assert_eq!(shown(&app), Some(opened[1].path.clone()));
         assert!(app.shown.is_some() && !app.pane_waits());
+        // And to the first result.
+        let _ = app.update(Message::QueryChanged("o".into()));
+        assert!(!app.home() && app.selected_item().is_none());
+        assert_eq!(shown(&app), Some(opened[1].path.clone()));
+        assert!(app.shown.is_some());
     }
 
     /// A suggested or pinned entry of the first view previews and has a result's actions, by

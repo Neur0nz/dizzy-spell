@@ -735,7 +735,7 @@ impl App {
             }
             Message::Counts { seq, counts } => return self.counts_came(seq, counts),
             Message::Preview(seq, p) => return self.preview_came(seq, p),
-            Message::PaneWaited(hold) => self.pane_waited(hold),
+            Message::PaneWaited(hold) => return self.pane_waited(hold),
             Message::PreviewLines(first, last) => return self.preview_lines(first, last),
             Message::PreviewMore => return self.preview_more(),
             Message::PreviewSheet(i) => return self.preview_sheet(i),

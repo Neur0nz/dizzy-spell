@@ -271,6 +271,9 @@ impl App {
         if self.shown.is_none() {
             return self.load_preview();
         }
+        if !self.pane_held() {
+            self.stand();
+        }
         self.sharpen_preview()
     }
 }
