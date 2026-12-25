@@ -122,12 +122,26 @@ fn first_match(body: &Body, find: &Find) -> Option<At> {
 /// is much the faster, with what no word holds between them.
 fn first_text<'a>(texts: impl Iterator<Item = &'a str>, find: &Find) -> Option<usize> {
     let mut all = String::new();
+    // Where each ends. Counting what is between them would not do: a cell may hold that too.
+    let mut ends = Vec::new();
     for text in texts {
         all.push_str(text);
         all.push('\0');
+        ends.push(all.len());
     }
     let at = find.first(&all)?;
-    Some(memchr::memchr_iter(0, &all.as_bytes()[..at]).count())
+    Some(ends.partition_point(|&end| end <= at))
+}
+
+#[cfg(test)]
+#[test]
+fn the_first_text_with_a_match_is_told_whatever_the_texts_hold() {
+    let texts = ["AB\0\0", "", "an annual", "budget", "Annual  Budget"];
+    let first = |words: &str| first_text(texts.into_iter(), &Find::new(&[words.into()]));
+    assert_eq!(first("ab"), Some(0));
+    assert_eq!(first("annual"), Some(2));
+    assert_eq!(first("annual budget"), Some(4), "not over two of them");
+    assert_eq!(first("absent"), None);
 }
 
 /// A text file's window could not be shown.

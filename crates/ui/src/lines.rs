@@ -127,9 +127,10 @@ struct State {
     shift: bool,
     /// The body the window last checked it covers (`Lines` by address).
     checked: usize,
-    /// The last goal scrolled to, and the last whose lines were asked for.
+    /// The last goal scrolled to, and the last whose lines were asked for, with
+    /// the body that lacked them.
     reached: Option<u64>,
-    sought: Option<u64>,
+    sought: Option<(u64, usize)>,
     /// Lines laid out so far.
     paras: RefCell<Paras>,
     /// Width of a character of the mono face, measured once.
@@ -331,8 +332,9 @@ impl<Message> View<'_, Message> {
             return false;
         };
         if !self.lines.has(line) {
-            if s.sought != Some(self.goal) {
-                s.sought = Some(self.goal);
+            let now = Some((self.goal, std::ptr::from_ref(self.lines) as usize));
+            if s.sought != now {
+                s.sought = now;
                 shell.publish((self.on_need)(line, line));
             }
             return true;
@@ -973,7 +975,7 @@ mod tests {
             capped: false,
             grey: false,
         };
-        let (top, there) = (held(0), held(6_976));
+        let (top, other, there) = (held(0), held(64), held(6_976));
         let find = Find::new(&["text".into()]);
         let view = |lines| View {
             lines,
@@ -1008,6 +1010,8 @@ mod tests {
         };
         assert_eq!(frame(&top), (vec![(7_500, 7_500)], 0.0));
         assert_eq!(frame(&top), (vec![], 0.0));
+        // Others came instead: once more.
+        assert_eq!(frame(&other).0, [(7_500, 7_500)]);
         let (asked, y) = frame(&there);
         assert_eq!(asked, []);
         let line = 7_500.0 * f64::from(line_h());
