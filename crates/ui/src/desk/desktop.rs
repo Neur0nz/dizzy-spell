@@ -851,6 +851,29 @@ mod tests {
         }
     }
 
+    /// What `dz` does, over the listener the copies share.
+    #[test]
+    fn a_question_about_the_index_is_answered_until_the_copy_stops() {
+        let dir = testkit::TempDir::new();
+        let plum = dir.join("files").join("plum");
+        std::fs::create_dir_all(&plum).unwrap();
+        let engine = engine::Engine::new(vec![dir.join("files")]);
+        engine.attach_history(dir.join("usage.tsv"));
+        engine.record_use(&plum, engine::Use::Jump, "");
+        running::answer_from(&engine, &dir);
+        let place = test_place();
+        let stop = flag();
+        claim_at(&place, Cmd::Show, stop, STOP_WAIT);
+        let ask = || running::jump_at(place.place.clone(), &dir, &["plum".into()], &dir);
+        let found = ask().expect("an answer");
+        assert!(
+            matches!(&found[..], [(Some(_), p)] if *p == plum),
+            "{found:?}"
+        );
+        stop.store(true, Ordering::SeqCst);
+        assert_eq!(ask(), None);
+    }
+
     #[test]
     fn a_caller_that_never_writes_holds_up_no_other() {
         let place = test_place();

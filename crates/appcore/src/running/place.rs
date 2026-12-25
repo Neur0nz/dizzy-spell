@@ -26,9 +26,12 @@ impl Place {
         Place::this_users(make_private_dir)
     }
 
-    /// The same for whoever only asks the running copy: nothing is made.
+    /// The same for whoever only asks the running copy: nothing is made, and the runtime folder
+    /// is checked too. A shell opened with `su` still names the other user's.
     pub fn find() -> io::Result<Place> {
-        Place::this_users(private_dir)
+        let place = Place::this_users(private_dir)?;
+        private_dir(&place.dir)?;
+        Ok(place)
     }
 
     fn this_users(fallback: fn(&std::path::Path) -> io::Result<()>) -> io::Result<Place> {

@@ -71,7 +71,8 @@ pub fn jump(words: &[String], cwd: &Path) -> Option<Vec<Found>> {
     jump_at(Place::find().ok()?, &index, words, cwd)
 }
 
-fn jump_at(place: Place, index: &Path, words: &[String], cwd: &Path) -> Option<Vec<Found>> {
+/// `jump` of the copy at `place`, about the index saved in `index`.
+pub fn jump_at(place: Place, index: &Path, words: &[String], cwd: &Path) -> Option<Vec<Found>> {
     let bytes = |p: &'_ Path| p.as_os_str().as_encoded_bytes().to_vec();
     let mut asked = vec![bytes(index), bytes(cwd)];
     asked.extend(words.iter().map(|w| w.clone().into_bytes()));
@@ -192,19 +193,24 @@ fn find((engine, index): &Source, asked: &[Vec<u8>]) -> Option<Vec<Found>> {
     let cwd = path_from_bytes(cwd);
     let e = engine.upgrade()?;
     // Not before the history is read, nor when it cannot be: then the command says why.
-    if e.history_path().is_none() || e.history_error().is_some() {
+    e.history_path()?;
+    let found = jump::from_history(&e, &words, &cwd);
+    if e.history_error().is_some() {
         return None;
     }
-    let found = jump::from_history(&e, &words, &cwd);
     if !found.is_empty() {
         return Some(found);
     }
-    match e.status() {
-        // While folders are walked, one not seen yet may be the better match.
-        Status::Idle | Status::Indexing { .. } | Status::Failed(_) => None,
-        Status::CatchingUp { .. } | Status::Ready { .. } | Status::ReadOnly(_) => {
-            jump::from_index(&e, &words, &cwd).ok()
-        }
+    // Asked before the search, which may end after the last folder came in.
+    let status = e.status();
+    let found = || jump::from_index(&e, &words, &cwd).ok();
+    match status {
+        Status::Ready { .. } => found(),
+        // What is missing may be in a place that was just added and is still being walked.
+        Status::CatchingUp { .. } => found().filter(|f| !f.is_empty()),
+        // Nothing whole yet, or another process's index as it was when this copy started: the
+        // save is newer.
+        Status::Idle | Status::Indexing { .. } | Status::Failed(_) | Status::ReadOnly(_) => None,
     }
 }
 
@@ -303,7 +309,12 @@ mod socket_tests {
         });
         // Nothing is indexed yet.
         assert_eq!(copy.ask("index", "plum"), None);
-        copy.engine.index_once();
+        copy.engine.index_now();
+        let since = Instant::now();
+        while !matches!(copy.engine.status(), Status::Ready { .. }) {
+            assert!(since.elapsed() < Duration::from_secs(30));
+            std::thread::sleep(Duration::from_millis(5));
+        }
         let plum = copy.at("files/plum");
         assert_eq!(copy.ask("index", "plum"), Some(vec![(None, plum.clone())]));
         assert_eq!(copy.ask("index", "fig"), Some(Vec::new()));
