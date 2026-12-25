@@ -22,12 +22,12 @@ const FEW: f64 = 2.4;
 const OPENED: f64 = 24.0;
 const NARROW: f64 = 4.0;
 /// The size from which a folder has its name over it, in logical pixels, and how tall that is.
-const TITLED: (f64, f64) = (46.0, 34.0);
-pub const TITLE: f32 = 16.0;
+const TITLED: (f64, f64) = (58.0, 38.0);
+pub const TITLE: f32 = 20.0;
 /// The size from which a folder without a name has a line around it, in logical pixels.
 const LINED: f64 = 10.0;
 /// The size from which a file's box has its name in it, in logical pixels.
-const NAMED: (f64, f64) = (56.0, 30.0);
+const NAMED: (f64, f64) = (62.0, 30.0);
 /// Folders within folders are followed this far down.
 const DEEPEST: u32 = 200;
 
@@ -705,6 +705,15 @@ mod tests {
             scale: 1.0,
         };
         assert!(names(&map(&t, small)).is_empty());
+    }
+
+    #[test]
+    fn a_name_fits_where_it_is_given() {
+        let line = f64::from(crate::tokens::line(crate::tokens::CAPTION));
+        assert!(f64::from(TITLE) >= line);
+        // The title, its folder's lines, and some of what the folder holds.
+        assert!(TITLED.1 >= f64::from(TITLE) + 2.0 + LINED);
+        assert!(NAMED.1 >= line);
     }
 
     #[test]

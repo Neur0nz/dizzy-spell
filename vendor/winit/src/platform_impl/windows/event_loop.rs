@@ -81,7 +81,7 @@ use crate::platform_impl::platform::keyboard_layout::LAYOUT_CACHE;
 use crate::platform_impl::platform::monitor::{self, MonitorHandle};
 use crate::platform_impl::platform::window::InitData;
 use crate::platform_impl::platform::window_state::{
-    CursorFlags, ImeState, WindowFlags, WindowState,
+    CursorFlags, ImeState, WindowFlags, WindowState, UNDECORATED_SHADOW_TOP,
 };
 use crate::platform_impl::platform::{
     raw_input, util, wrap_device_id, Fullscreen, WindowId, DEVICE_ID,
@@ -1191,8 +1191,12 @@ unsafe fn public_window_callback_inner(
                 // Unfortunately this results in janky resize behavior, where the compositor is
                 // ahead of the window surface. Currently, there seems no option to achieve this
                 // with the Windows API.
-                params.rgrc[0].top += 1;
-                params.rgrc[0].bottom += 1;
+                //
+                // Upstream moved the bottom down by as much, so that the client area kept the
+                // window's height with its last line outside the window. DXGI then squeezed what
+                // was drawn into the lines that show, one fewer, and blurred all of it
+                // (dizzy-spell patch; `adjust_rect` makes the window a line higher instead).
+                params.rgrc[0].top += UNDECORATED_SHADOW_TOP;
             }
 
             result = ProcResult::Value(0);

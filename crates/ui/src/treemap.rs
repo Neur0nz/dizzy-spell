@@ -25,8 +25,9 @@ use crate::{data, SANS_SEMIBOLD};
 
 /// How long the pointer rests on a box before the window says what it is.
 const REST: Duration = Duration::from_millis(80);
-/// The names' text size, and the margin before them.
-const TEXT: f32 = 11.0;
+/// The names' text size, and the margin before them. The window is not offered on a touch
+/// screen, so the desktop's captions.
+const TEXT: f32 = tk::CAPTION;
 const PAD: f32 = 5.0;
 /// A frame is at least this wide and tall, around a box however small.
 const FRAMED: f32 = 6.0;
