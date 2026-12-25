@@ -12,6 +12,8 @@ mod numbers;
 mod pane;
 mod preview;
 mod query;
+#[cfg(test)]
+mod resizing;
 mod results;
 mod rows;
 mod status;
@@ -60,6 +62,7 @@ pub(crate) use menu::{menu_entry_span, menu_list_room, sheet, sheet_title};
 pub(crate) use pane::float_width;
 pub(crate) use pane::FLOAT_LIST_MIN;
 use pane::{open_word, pane, pane_edge, shares, SHARE, SHOW_IN_FOLDER};
+pub(crate) use preview::first_in_markdown;
 use preview::preview_box;
 use query::query_height;
 pub(crate) use query::{query_line, results_top, under_query, SUMMON_EDGE};

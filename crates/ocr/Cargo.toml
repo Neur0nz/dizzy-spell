@@ -1,0 +1,21 @@
+[package]
+name = "dizzy-ocr"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Reads scanned pages of PDFs, with Tesseract (vendor/tesseract) built from source and linked in."
+
+# Out of default-members: its C++ takes a minute to build. Only the window has it, and only its
+# helper processes run it.
+[dependencies]
+# What finds the pages to read, and runs the helper processes.
+content = { package = "dizzy-content", path = "../content" }
+# What draws them.
+dizzy-preview = { path = "../preview" }
+
+[build-dependencies]
+cc = { version = "1", features = ["parallel"] }
+
+[dev-dependencies]
+testkit = { path = "../testkit" }

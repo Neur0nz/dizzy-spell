@@ -76,7 +76,7 @@ impl App {
             return None;
         }
         let sliding = self.motion.pane.moving(self.now);
-        let on = (self.preview_on() || sliding) && (self.selected_item().is_some() || !self.home());
+        let on = (self.preview_on() || sliding) && (self.pane_item().is_some() || !self.home());
         on.then(|| match sliding {
             true => (self.pane_width() * self.motion.pane.at(self.now)).round(),
             false => self.pane_width(),
@@ -85,7 +85,7 @@ impl App {
 
     /// Whether the pane lies over the list, or is a page in its place.
     pub fn pane_over(&self) -> bool {
-        self.narrow() && self.preview_on() && self.selected_item().is_some()
+        self.narrow() && self.preview_on() && self.pane_item().is_some()
     }
 
     /// Whether the bottom bar has the actions of the entry the preview shows: on a phone, whose
@@ -109,7 +109,10 @@ impl App {
     /// The top hits that show over the list: as many as leave it room for a few rows
     /// (`LIST_LEAST`), but one at least. Rows made high for photos would else fill a low window
     /// with them. Apps, which are in no list below, show as far as the window has room. The soft
-    /// keyboard takes none away: the list would move as it comes and goes.
+    /// keyboard takes none away: the list would move as it comes and goes. Nor does the window
+    /// as it is made lower or higher with a mouse, a row at a time, until the next search
+    /// (`top_window`): each would move the list up or down. They scroll with it, so none of it
+    /// is out of reach. Only a higher window shows more, of the apps that were cut off.
     pub(crate) fn top_hits(&self) -> &[TopItem] {
         let row = if system::touch() {
             self.touch_row()
@@ -120,15 +123,18 @@ impl App {
         let window = if self.summon {
             shell::SUMMON.height
         } else {
-            self.window_height
+            // A phone turned on its side has another window at once.
+            let first = self.top_window.filter(|_| !system::touch());
+            first.unwrap_or(self.window_height)
         };
         let over = view::results_top(self) + view::lead_height(self);
         let around = over + bar::height(self) + 2.0 * tokens::LIST_PAD;
         // Large text has taller headings.
         let headings = TOP_HEADINGS.max(2.0 * view::heading_height());
-        let rows = ((window - around - headings) / row).max(0.0) as usize;
+        let rows = |window: f32| ((window - around - headings) / row).max(0.0) as usize;
         let apps = self.top.iter().take_while(|t| t.app).count();
-        let most = rows.saturating_sub(LIST_LEAST).max(apps.min(rows)).max(1);
+        let apps = apps.min(rows(window.max(self.window_height)));
+        let most = rows(window).saturating_sub(LIST_LEAST).max(apps).max(1);
         &self.top[..self.top.len().min(most)]
     }
 
@@ -270,6 +276,9 @@ impl App {
         // Wide enough now for a pane that was not shown.
         if self.shown.is_none() {
             return self.load_preview();
+        }
+        if !self.pane_held() {
+            self.stand();
         }
         self.sharpen_preview()
     }

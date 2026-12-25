@@ -23,6 +23,7 @@ mod field;
 mod fileicons;
 mod focus;
 mod fonts;
+mod found;
 mod glide;
 mod icons;
 mod inside;
@@ -56,6 +57,7 @@ mod smoothing;
 pub mod softkeys;
 mod space;
 mod startup;
+mod steady;
 mod styles;
 mod switch;
 pub mod system;
@@ -319,6 +321,10 @@ pub struct App {
     asking: Option<preview::Ask>,
     /// Lines a text preview showed while a window was being read: read around them next.
     preview_need: Option<(usize, usize)>,
+    /// Where the words that found the shown file are first in it: its preview starts there.
+    preview_at: Option<found::At>,
+    /// The entry the preview pane shows, and whether it still does for one that is being read.
+    standing: app::pane::Standing,
     /// The preview pane's width, as the person dragged it.
     pub pane_width: Option<f32>,
     /// While the pane's edge is dragged: how wide the pane was at the press, and `pane_width` then.
@@ -429,6 +435,9 @@ pub struct App {
     /// Set by a new query until its top hits come: they take the selection unless the person
     /// moved it first.
     top_fresh: bool,
+    /// The window's height as this query's first top hits came, which says how many show
+    /// (`top_hits`). None before that.
+    top_window: Option<f32>,
     /// Whether the selection was moved since the query last changed.
     moved: bool,
     /// What the history holds about the entry the actions menu is for, read as it opens.

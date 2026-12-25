@@ -23,6 +23,8 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::LazyLock;
 
+pub use pdf::PdfData;
+
 mod file;
 pub mod index;
 pub mod office;
@@ -65,7 +67,7 @@ impl Kind {
     /// it refused: then the index reads those files again.
     pub fn version(self) -> u8 {
         match self {
-            Kind::Pdf => 1,
+            Kind::Pdf => 2,
             Kind::Slides | Kind::OpenDocument => 1,
             Kind::Word | Kind::Sheet => 2,
             Kind::Markup => 2,
@@ -214,6 +216,8 @@ pub struct Text {
     pub text: String,
     /// Stopped at [`Limits::max_text`] or at an Office part's inflate cap.
     pub cut: bool,
+    /// It lacks the text of some pages, which are pictures (`pdf`).
+    pub scans: bool,
 }
 
 /// Why a file gave no text.
@@ -276,15 +280,21 @@ impl From<std::io::Error> for Refusal {
 /// for: a decoder that loops or exhausts memory takes its process with it.
 pub fn extract(path: &Path, limits: &Limits) -> Result<Text, Refusal> {
     let kind = Kind::of(path).ok_or(Refusal::Unsupported)?;
-    extract_open(kind, open(path)?, limits, &|| ())
+    extract_open(kind, open(path)?, limits, &|| (), None)
 }
 
-/// `piece` is told of each piece of the file read but the last.
+/// What reads the pages of a PDF that are pictures: given the file, it reads one page after another
+/// by their numbers. `None` for a page that it does not read.
+pub type Scans<'a> = &'a (dyn Fn(PdfData) -> Box<dyn FnMut(usize) -> Option<String>> + Sync);
+
+/// `piece` is told of each piece of the file read but the last, and before each page that `scans`
+/// reads.
 fn extract_open(
     kind: Kind,
     open: Open,
     limits: &Limits,
     piece: file::Pieces,
+    scans: Option<Scans>,
 ) -> Result<Text, Refusal> {
     let len = open.meta.len();
     if kind.is_office() {
@@ -295,6 +305,19 @@ fn extract_open(
     }
     if len > limits.max_file {
         return Err(Refusal::TooBig(len));
+    }
+    if let Some(scans) = scans.filter(|_| kind == Kind::Pdf) {
+        let bytes = PdfData::from(file::read(&open.file, len as usize, piece)?);
+        let mut read = scans(bytes.clone());
+        let mut out = Sink::new(limits.max_text);
+        guarded(|| {
+            let mut page = |i: usize| {
+                piece();
+                read(i)
+            };
+            pdf::text(bytes, &mut page, &mut out)
+        })?;
+        return Ok(out.finish());
     }
     let bytes = if kind == Kind::Pdf {
         pdf::read_without_images(&open.file, len as usize, file::STEP, piece)?
@@ -398,7 +421,7 @@ pub fn extract_bytes(kind: Kind, bytes: Vec<u8>, limits: &Limits) -> Result<Text
         Kind::Word | Kind::Slides | Kind::Sheet | Kind::OpenDocument => {
             office::text(kind, std::io::Cursor::new(&bytes), limits, &mut out)
         }
-        Kind::Pdf => pdf::text(bytes, &mut out),
+        Kind::Pdf => pdf::text(bytes, &mut |_| None, &mut out),
     })?;
     Ok(out.finish())
 }
@@ -423,6 +446,7 @@ pub struct Sink {
     text: String,
     max: usize,
     cut: bool,
+    scans: bool,
 }
 
 impl Sink {
@@ -431,6 +455,7 @@ impl Sink {
             text: String::new(),
             max,
             cut: false,
+            scans: false,
         }
     }
 
@@ -499,6 +524,7 @@ impl Sink {
         Text {
             text: self.text,
             cut: self.cut,
+            scans: self.scans,
         }
     }
 }

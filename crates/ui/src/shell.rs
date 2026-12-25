@@ -1038,6 +1038,7 @@ impl Shell {
                 | Message::HomeItem(..)
                 | Message::LayoutsRead(_)
                 | Message::Preview(..)
+                | Message::PaneWaited(_)
                 | Message::EngineChanged
                 | Message::Resized(_)
                 | Message::ListSize(_)
@@ -1510,6 +1511,16 @@ impl Shell {
             // A summon window being made.
             None if self.theming.dark => Theme::Dark,
             None => Theme::Light,
+        }
+    }
+
+    /// What shows of a window where nothing is drawn: under its content, and on Windows in the
+    /// strip a larger size uncovers until the next frame. The content's own surface, so that the
+    /// strip cannot be told from it.
+    pub fn style(&self, theme: &Theme) -> iced::theme::Style {
+        iced::theme::Style {
+            background_color: crate::tokens::color(self.theming.tokens().surface),
+            ..iced::theme::Base::base(theme)
         }
     }
 

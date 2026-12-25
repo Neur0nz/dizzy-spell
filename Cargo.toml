@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 exclude = ["fuzz", "vendor"]
-members = ["crates/index-cell", "crates/index-names", "crates/index-core", "crates/ingest", "crates/engine", "crates/cli", "crates/ui", "crates/appcore", "crates/preview", "crates/testkit", "crates/faultfs", "crates/smbwalk", "crates/content", "crates/filetext", "crates/android", "crates/oskit", "crates/mft", "crates/procs"]
+members = ["crates/index-cell", "crates/index-names", "crates/index-core", "crates/ingest", "crates/engine", "crates/cli", "crates/ui", "crates/appcore", "crates/preview", "crates/testkit", "crates/faultfs", "crates/smbwalk", "crates/content", "crates/filetext", "crates/android", "crates/oskit", "crates/mft", "crates/procs", "crates/ocr"]
 # What a bare `cargo build` / `cargo test` at the root builds. Keep heavy crates (the Iced UI)
 # out of this list so that work on the core never compiles the UI's dependency tree.
 default-members = ["crates/oskit", "crates/procs", "crates/mft", "crates/index-cell", "crates/index-names", "crates/index-core", "crates/smbwalk", "crates/ingest", "crates/engine", "crates/cli", "crates/appcore", "crates/filetext"]

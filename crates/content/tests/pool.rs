@@ -51,6 +51,7 @@ fn text(s: &str) -> Outcome {
     Ok(Text {
         text: s.into(),
         cut: false,
+        scans: false,
     })
 }
 
@@ -574,6 +575,26 @@ fn a_helper_behind_the_others_gets_longer_for_a_file() {
     assert_eq!(Pool::new(behind.clone()).extract(&f), Err(Unread::TimedOut));
     behind.setup.background = true;
     assert_eq!(Pool::new(behind).extract(&f), text("x"));
+}
+
+/// Where no other file waits for it, one on a share does too, once it is open.
+#[test]
+fn a_file_on_a_share_gets_longer_once_open_when_none_waits_behind_it() {
+    let d = testkit::TempDir::new();
+    let f = file(&d, "a.txt", "x");
+    let skips = Mutex::new(SkipList::in_memory());
+    let took = |mode, alone| {
+        let mut c = fake(mode, Duration::from_millis(300)).config().clone();
+        c.setup.background = true;
+        c.alone = alone;
+        let start = Instant::now();
+        let (read, _) = Pool::new(c).read(&f, on(&flight(1), 1), &skips, &|| false);
+        assert_eq!(read, Err(Unread::TimedOut));
+        start.elapsed() >= Duration::from_millis(2400)
+    };
+    assert!(took("hang", true));
+    assert!(!took("hang", false));
+    assert!(!took("stuck", true), "never open: its server may be gone");
 }
 
 /// Off a VPN, say, each open fails at once, and there is no timeout to tell by.

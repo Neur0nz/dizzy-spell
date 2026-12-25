@@ -11,7 +11,7 @@ mod layout;
 pub(crate) mod lead;
 pub(crate) mod menus;
 mod open;
-mod pane;
+pub(crate) mod pane;
 mod photos;
 pub(crate) mod removal;
 mod rows;
@@ -165,6 +165,8 @@ impl App {
             photos: thumbs::Photos::default(),
             asking: None,
             preview_need: None,
+            preview_at: None,
+            standing: pane::Standing::default(),
             pane_width: None,
             pane_drag: None,
             show_usage: false,
@@ -215,6 +217,7 @@ impl App {
             top: Vec::new(),
             top_at: None,
             top_fresh: false,
+            top_window: None,
             moved: false,
             menu_usage: None,
             deleting: None,
@@ -734,6 +737,7 @@ impl App {
             }
             Message::Counts { seq, counts } => return self.counts_came(seq, counts),
             Message::Preview(seq, p) => return self.preview_came(seq, p),
+            Message::PaneWaited(hold) => return self.pane_waited(hold),
             Message::PreviewLines(first, last) => return self.preview_lines(first, last),
             Message::PreviewMore => return self.preview_more(),
             Message::PreviewSheet(i) => return self.preview_sheet(i),

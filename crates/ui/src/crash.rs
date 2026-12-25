@@ -313,13 +313,15 @@ fn starts_graphics(name: Option<&str>) -> bool {
 }
 
 /// Whether a native crash in the module named `name` (a DLL's file name) is the graphics
-/// stack's: Direct3D, DXGI, WARP, Vulkan, OpenGL, or an NVIDIA, AMD or Intel driver.
+/// stack's: Direct3D, DXGI, DirectComposition, WARP, Vulkan, OpenGL, or an NVIDIA, AMD or
+/// Intel driver.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn graphics_module(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     [
         "d3d",
         "dxgi",
+        "dcomp",
         "dxcore",
         "dxil",
         "dxcompiler",
@@ -398,6 +400,7 @@ mod tests {
             "amdxc64.dll",
             "vulkan-1.dll",
             "DXGI.dll",
+            "dcomp.dll",
         ] {
             assert!(graphics_module(m), "{m}");
         }

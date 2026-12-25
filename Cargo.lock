@@ -1676,6 +1676,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "dizzy-ocr"
+version = "0.5.1"
+dependencies = [
+ "cc",
+ "dizzy-content",
+ "dizzy-preview",
+ "testkit",
+]
+
+[[package]]
 name = "dizzy-preview"
 version = "0.6.0"
 dependencies = [
@@ -1703,6 +1713,7 @@ dependencies = [
  "clipboard-win",
  "dizzy-appcore",
  "dizzy-content",
+ "dizzy-ocr",
  "dizzy-preview",
  "engine",
  "filetext",
@@ -1726,6 +1737,7 @@ dependencies = [
  "resvg",
  "rfd",
  "serde_json",
+ "sha2 0.10.9",
  "syntect",
  "testkit",
  "tokio",
@@ -3102,6 +3114,7 @@ dependencies = [
  "rustc-hash 2.1.5",
  "thiserror 2.0.21",
  "wgpu",
+ "windows 0.58.0",
 ]
 
 [[package]]

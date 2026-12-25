@@ -505,10 +505,15 @@ pub fn sunken(t: Tokens) -> impl Fn(&Theme) -> container::Style {
 /// A PDF page in the preview: a divider line around it.
 pub fn page_frame(t: Tokens) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
+        background: bg(Color::WHITE),
         border: border(t.divider, 1.0, 0.0),
         ..Default::default()
     }
 }
+
+/// Over a match on a page of a PDF, which is paper in either theme: a marker pen's yellow, with
+/// the letters seen through it.
+pub const PAGE_MARK: Color = Color::from_rgba(1.0, 0.80, 0.0, 0.38);
 
 /// Code in a Markdown preview: a block a step below the page, with a hairline around it.
 pub fn code_block(t: Tokens) -> impl Fn(&Theme) -> container::Style {

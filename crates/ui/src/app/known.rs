@@ -467,6 +467,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::found::Find;
     use crate::testing::{messages, run};
     use engine::{Recall, Recalled, TextSource, Unread};
 
@@ -583,6 +584,7 @@ mod tests {
         assert_eq!(app.files_inside(), Some(3));
         assert_eq!(app.look_inside.as_ref().unwrap().known, 15);
         assert_eq!(app.selected_item().unwrap().row.name, "budget.md");
+        assert!(app.found_by().is_empty(), "found by its name");
         assert!(app.group.listing.is_some(), "for the next letter");
         // Only the lines that show were read.
         assert!(quote(&app, 2).starts_with("The budget for "));
@@ -614,6 +616,7 @@ mod tests {
         search(&mut app, "budget");
         assert_eq!(app.list.row_count(), 1 + list::INSIDE_ALONE + 1);
         assert_eq!(app.list.selected, 1);
+        assert_eq!(app.found_by(), Find::new(&["budget".into()]));
         assert!(app
             .selected_item()
             .unwrap()

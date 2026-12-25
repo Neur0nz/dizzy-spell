@@ -18,11 +18,15 @@
 //! - **Chinese, Japanese and Korean** fonts often come without a Unicode map. When their glyph
 //!   numbers are those of one of Adobe's collections, the collection's map gives the text.
 //!
+//! - **Scanned pages** are pictures, with little or no text: they are told apart here, and read by
+//!   whoever is given to do so (`crates/ocr`).
+//!
 //! Measured 2026-12-23 with one helper: 0.4 ms a file on 1,500 office PDFs, 0.8 ms on the 881
 //! pdf.js test files. Of the words that pdftotext finds, it found all in the office PDFs and
 //! 0.959 in the others, leaving out one file of rotated words, which pdftotext cuts up.
 
-use hayro_syntax::{LoadPdfError, Pdf, PdfData};
+pub use hayro_syntax::PdfData;
+use hayro_syntax::{LoadPdfError, Pdf};
 
 use crate::{Refusal, Sink};
 
@@ -39,13 +43,18 @@ use walk::Run;
 pub use images::read_without as read_without_images;
 
 /// Adds the text of the PDF whose bytes are `file` to `out`. Those of its images are not looked
-/// at, and may be missing ([`read_without_images`]).
-pub fn text(file: impl Into<PdfData>, out: &mut Sink) -> Result<(), Refusal> {
+/// at, and may be missing ([`read_without_images`]). `scan` gives the text of a page that is a
+/// picture, by its number, or `None` where it does not read it.
+pub fn text(
+    file: impl Into<PdfData>,
+    scan: &mut dyn FnMut(usize) -> Option<String>,
+    out: &mut Sink,
+) -> Result<(), Refusal> {
     let pdf = Pdf::new(file).map_err(|e| match e {
         LoadPdfError::Decryption(_) => Refusal::Encrypted,
         LoadPdfError::Invalid => Refusal::Broken("not a PDF, or damaged".into()),
     })?;
-    walk::pages(&pdf, &mut Lines::new(out));
+    walk::pages(&pdf, scan, &mut Lines::new(out));
     Ok(())
 }
 
@@ -188,6 +197,17 @@ impl<'o> Lines<'o> {
         self.baseline = None;
     }
 
+    /// The text of a page that is a picture, if it was read.
+    fn scanned(&mut self, text: Option<String>) {
+        match text {
+            Some(text) => {
+                self.out.push_str(&text);
+                self.out.line();
+            }
+            None => self.out.scans = true,
+        }
+    }
+
     /// Ends a line, turning a right-to-left line from visual to reading order.
     fn flush(&mut self) {
         self.end = f64::INFINITY;
@@ -247,11 +267,12 @@ fn reading_order(line: &mut [char]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{extract_bytes, Kind, Limits};
 
     /// A one-page PDF: the given content stream, with Helvetica (not embedded) as /F1 and as
     /// /F2 with a Unicode map that sends codes 1 to 4 to the Hebrew letters ם ו ל ש, 5 to 8 to
     /// Arabic as fonts have it (م and س in their shapes, لا as one shape and as its two letters),
-    /// and the font of dictionary `f3` as /F3.
+    /// and the font of dictionary `f3` as /F3. Its image is /I.
     fn pdf(content: &str, f3: &str) -> Vec<u8> {
         let cmap = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n\
                     /CMapName /Test def /CMapType 2 def\n\
@@ -263,7 +284,7 @@ mod tests {
             "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << \
-             /F1 4 0 R /F2 6 0 R /F3 8 0 R >> >> /Contents 5 0 R >>"
+             /F1 4 0 R /F2 6 0 R /F3 8 0 R >> /XObject << /I 9 0 R >> >> /Contents 5 0 R >>"
                 .to_string(),
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
                 .to_string(),
@@ -277,6 +298,9 @@ mod tests {
                 cmap.len() + 1
             ),
             format!("<< /Type /Font {f3} >>"),
+            "<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray \
+             /BitsPerComponent 8 /Length 1 >>\nstream\n0\nendstream"
+                .to_string(),
         ];
         let mut out = b"%PDF-1.4\n".to_vec();
         let mut offsets = Vec::new();
@@ -305,7 +329,7 @@ mod tests {
 
     fn read_with(content: &str, f3: &str) -> String {
         let mut out = Sink::new(1 << 20);
-        text(pdf(content, f3), &mut out).unwrap();
+        text(pdf(content, f3), &mut |_| None, &mut out).unwrap();
         out.finish().text
     }
 
@@ -470,16 +494,42 @@ mod tests {
     fn reading_stops_at_the_limit() {
         let mut out = Sink::new(12);
         let content = "BT /F1 12 Tf 14 TL 72 700 Td (first) Tj T* (second) Tj T* (third) Tj ET";
-        text(pdf(content, ""), &mut out).unwrap();
+        text(pdf(content, ""), &mut |_| None, &mut out).unwrap();
         let t = out.finish();
         assert_eq!((t.text.as_str(), t.cut), ("first\nsecond", true));
+    }
+
+    #[test]
+    fn a_page_that_is_a_picture_is_a_scan() {
+        let of = |content: &str| {
+            let mut out = Sink::new(1 << 20);
+            let mut scan = |page: usize| Some(format!("read {page}"));
+            text(pdf(content, ""), &mut scan, &mut out).unwrap();
+            assert!(!out.scans);
+            let unread = extract_bytes(Kind::Pdf, pdf(content, ""), &Limits::default());
+            (out.finish().text, unread.unwrap().scans)
+        };
+        let words = |n: usize| {
+            let line = "(Scanned with a phone.) Tj T* ".repeat(n);
+            format!("BT /F1 12 Tf 14 TL 72 700 Td {line} ET")
+        };
+        // Whole, and in two strips lying on their side, with what the scanner put on it.
+        let whole = format!("q 612 0 0 792 0 0 cm /I Do Q {}", words(1));
+        let strips = "q 0 792 200 0 0 0 cm /I Do 1 0 0 1 0 1 cm /I Do Q";
+        assert_eq!(of(&whole), ("Scanned with a phone.\nread 0\n".into(), true));
+        assert_eq!(of(strips), ("read 0\n".into(), true));
+        // A page of text on a picture, a small picture, and nothing.
+        let text = format!("q 612 0 0 792 0 0 cm /I Do Q {}", words(9));
+        for other in [&*text, "q 300 0 0 300 0 0 cm /I Do Q", ""] {
+            assert!(!of(other).1, "{other}");
+        }
     }
 
     #[test]
     fn not_a_pdf_is_broken() {
         let mut out = Sink::new(100);
         assert!(matches!(
-            text(b"%PDF-1.4 nothing here".to_vec(), &mut out),
+            text(b"%PDF-1.4 nothing here".to_vec(), &mut |_| None, &mut out),
             Err(Refusal::Broken(_))
         ));
     }

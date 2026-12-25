@@ -202,7 +202,58 @@ read (`inside::Slow`), or, where that is the home folder or a drive, to choose f
 holds until the app closes. A folder's right-click menu turns it on and off. A folder that was not
 in the list yet is kept with every type.
 
+### Scanned pages
+
+Tesseract 5 (`crates/ocr`, sources in `vendor/`) reads PDF pages that are pictures, when Settings
+turns it on. It is the one open engine that reads Hebrew, runs on a processor in about a
+second a page, and builds into the program: it adds no file to install.
+
+- **Which pages.** Pictures cover at least half the page, and it holds fewer than 100 letters
+  (`pdf::walk`). A scanner that wrote its own text layer is left as it is. The index marks a
+  document that has such pages as it reads its text, so turning this on needs no second pass over
+  the others.
+- **Where the words go.** The words of the whole document, pages and text together, are kept under a
+  second id (`Id::scanned`), made of the file's and of what read it (engine, languages, model
+  files). Other languages are therefore read afresh, and until then the text's words still count.
+  A document that only its scanned pages match is listed without being opened (`Told::Scanned`), with
+  "On a scanned page" for its line: the text of the pages is not kept.
+- **Helpers of their own** (`--scan-worker`), one at a time, in the background class, with eight times
+  the usual time. They draw a page at 300 dpi in shades of grey, at most 300 pages a file. A file
+  that ends one is not read again until it changes (`scan-skips`).
+- **When.** After every other file, newest first, a minute at a time between looks for changed files.
+  None is begun on battery saver or while a search inside files runs; one that was begun is read
+  to its end. After five failures in a row the rest wait.
+- **Models** (`inside::models`) are downloaded with the system's `curl` to `ocr-models`, beside the index
+  of words, and checked against the SHA-256 in `appcore::inside::LANGUAGES`. A file put there by hand under
+  the same name, such as `eng.traineddata`, is used as it is. They are Tesseract's "fast" ones: the
+  "best" get 1 to 2% more of the words, in more than twice the time. Hebrew's is `heb_rivok`, which read 97.6% of
+  the words of made-up pages where Tesseract's own read 90.2%, and reads English beside it. Its
+  versions 2.0 and 2.1 may not be used commercially; 2.2 is CC BY-SA 4.0, which asks for the credit in Settings.
+- **Left out.** Chinese, Japanese and Thai, whose words the index does not keep (no spaces between
+  them); photos and pictures; pages lying on their side; Android.
+
 What a whole search costs, and how to measure it: [`docs/perf/content.md`](../perf/content.md).
+
+## The words in the preview
+
+A file found by its text is previewed from the first match, with every match marked
+(`crates/ui/src/found.rs`). What was found is part of what the preview is asked for, so its loader
+goes to the match before anything shows, and the first frame has it in view.
+
+- What counts as a match is told by the search's own matcher (`engine::TextWords`), so accents and
+  a phrase that goes on over a line's end are found as the search found them. It looks at the text
+  as the pane shows it: in Markdown that is without the marks around bold words and links, so a
+  phrase the file writes as `**annual** budget` is marked and one that is only in a link's address
+  is not. A phrase that goes from one paragraph, cell or line of a Markdown code block to the next
+  is found by the search but not marked.
+- A long text file is read to the match, which its index of lines makes the start of the window
+  shown. A document, a table and Markdown are read further from the start until the match comes, or
+  the most the pane shows of one. A PDF's pages and a workbook's sheets are looked through for up to
+  1.5 s; after that the preview starts at its top.
+- A PDF is shown as pictures, so where its words are is asked of the page: it is run through the
+  renderer's interpreter once more, with a device that takes down the characters and their boxes
+  (`crates/preview/src/pdf/text.rs`). The text of a scanned page is found if the scan has a layer
+  of it. The pane holds the pages around the view, 24 at most, and leaves room for all.
 
 ## Files on network shares
 

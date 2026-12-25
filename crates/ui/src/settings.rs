@@ -546,13 +546,14 @@ pub fn view(app: &App) -> El<'_> {
         }
     });
     let page = crate::quiet::quiet(page, |m| !matches!(m, Message::Noop));
-    let page = crate::touch::pan(page);
-    // The section list, in a window wide enough to spare it the room.
-    let middle: El = if app.narrow() {
-        page
-    } else {
-        row![nav(app), page].into()
+    let page = crate::touch::pan(crate::steady::steady(app.width, page));
+    // The section list, in a window wide enough to spare it the room. The page has the same place
+    // beside it or alone, so that it stays scrolled as the window is resized past that width.
+    let list: El = match app.narrow() {
+        true => Space::new().into(),
+        false => nav(app),
     };
+    let middle = row![list, page];
 
     // The scope of Tab's steps (`step`).
     container(
@@ -2619,7 +2620,8 @@ mod tests {
 
     /// Folders kept ready in every state that adds to their row.
     fn stressed_inside(long: &str) -> crate::inside::Page {
-        use crate::inside::{Chosen, Doing, Folder, Found, Group, Page, Report};
+        use crate::inside::{Chosen, Doing, Folder, Found, Group, Model, Page, Report};
+        use crate::inside::{Scans, LANGUAGES};
         let path = |n: usize| PathBuf::from(format!("/data/{long}/{long}/{n}"));
         let folder = |n: usize| Folder {
             on: n != 1,
@@ -2633,6 +2635,8 @@ mod tests {
             files: 1_234_567,
             bytes: 123_456_789_000,
             ready: 1_034_567,
+            scans: 123_456,
+            scanned: 12_345,
             online: 100_000,
             unread: 12_345,
             unread_first: vec![path(n).join(long).join(format!("{long}{long}{long}.pdf"))],
@@ -2641,11 +2645,22 @@ mod tests {
         Page {
             chosen: Chosen {
                 folders: (0..4).map(folder).collect(),
+                scans: Scans {
+                    on: true,
+                    languages: LANGUAGES.iter().collect(),
+                },
             },
             report: Report {
                 folders: (0..4).map(found).collect(),
                 bytes: 1_234_567_890,
                 doing: Doing::Reading(Some(std::time::Duration::from_secs(100_000))),
+                models: vec![
+                    (&LANGUAGES[0], Model::Coming(1_234_567)),
+                    (
+                        &LANGUAGES[1],
+                        Model::Failed(format!("curl: {long}{long}{long}")),
+                    ),
+                ],
                 problem: Some(format!(
                     "They cannot be kept: /home/ada/{long}/{long} is full."
                 )),

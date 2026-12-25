@@ -180,7 +180,7 @@ pub fn fuzzy_hits(name: &str, words: &[String]) -> Vec<(usize, usize)> {
 }
 
 /// `out` widened to whole grapheme clusters of `name`, sorted and merged.
-fn widened(name: &str, mut out: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
+pub fn widened(name: &str, mut out: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
     if !name.is_ascii() && !out.is_empty() {
         let mut starts: Vec<usize> = name.grapheme_indices(true).map(|(i, _)| i).collect();
         starts.push(name.len());

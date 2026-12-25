@@ -48,6 +48,9 @@ pub struct Config {
     pub timeout: Duration,
     /// How long helpers with nothing to read are kept.
     pub keep: Duration,
+    /// Nobody waits for its turn behind a file: once open, one on a share gets the longer time of
+    /// a background pool too.
+    pub alone: bool,
 }
 
 /// The most files on network shares read at once. With 32, a server 2 ms away gave 7,400
@@ -94,6 +97,7 @@ impl Config {
             timeout: Duration::from_secs(15),
             // Longer than a person takes to change the words of a search.
             keep: Duration::from_secs(60),
+            alone: false,
         }
     }
 }
@@ -573,11 +577,16 @@ impl Pool {
     ) -> (Waited, Option<Opened>) {
         // Behind everything else, a sound file gets little of a busy processor. Not on a share,
         // where the others and searches wait for its turn: there a timeout is not for good.
-        let timeout = match share {
-            None if self.cfg.setup.background => self.cfg.timeout * BEHIND,
-            _ => self.cfg.timeout,
+        let timeout = |open: bool| {
+            let long = share.is_none() || (self.cfg.alone && open);
+            let times = if long && self.cfg.setup.background {
+                BEHIND
+            } else {
+                1
+            };
+            self.cfg.timeout * times
         };
-        let mut end = Instant::now() + timeout;
+        let mut end = Instant::now() + timeout(false);
         let mut stopped = None;
         let mut opened = None;
         // The clock may go on while the computer sleeps (Windows), and the helper sleeps too.
@@ -606,7 +615,7 @@ impl Pool {
             if gap > ASLEEP {
                 woke = Some(now);
             }
-            end = woke.map_or(heard, |w| heard.max(w)) + timeout;
+            end = woke.map_or(heard, |w| heard.max(w)) + timeout(opened.is_some());
             let gone = opened.is_none() && share.is_some_and(|flight| flight.is_down());
             if gone || now >= end {
                 return (Waited::Left(Unread::TimedOut), opened);

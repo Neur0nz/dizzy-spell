@@ -138,7 +138,7 @@ def built_from(meta, *names):
                 todo.append((d['name'], False))
     return [f'{folder[n]}/*' for n in names] + [
         f'{folder[n]}/{part}' for n in sorted(under - set(names))
-        for part in ('src/*', 'Cargo.toml', 'build.rs', 'assets/*', 'fonts/*')
+        for part in ('src/*', 'Cargo.toml', 'build.rs', 'assets/*', 'fonts/*', 'native/*')
         if os.path.exists(f'{folder[n]}/{part}'.removesuffix('/*'))]
 
 
@@ -181,7 +181,7 @@ SETTLE = 5.0
 EST = {'ui': 340, 'test-debug': 235, 'test-release': 230, 'miri': 200, 'windows-ui': 130,
        'shuttle': 130, 'window': 90, 'content': 80, 'android-ui': 60, 'fuzz-check': 35,
        'loom-small': 30, 'faultfs': 25, 'windows': 20, 'clippy': 20, 'android': 15,
-       'content-lint': 15, 'bench': 12, 'disk': 4, 'memory': 4}
+       'content-lint': 15, 'ocr': 110, 'bench': 12, 'disk': 4, 'memory': 4}
 
 
 # What each step checks, for `check.py list`: the one place that says so.
@@ -214,6 +214,7 @@ ABOUT = {
     'android': "the window's logic compiles for Android",
     'android-ui': 'clippy for Android on the window and the activity library',
     'content-lint': 'clippy on the search inside files',
+    'ocr': 'clippy and tests of the reader of scanned pages, with Tesseract built from source',
     'deny': 'advisories, licences and sources of every dependency',
     'fuzz-check': 'the fuzz targets compile',
     'bench': 'instruction counts of fixed work against bench/baseline.json',
@@ -462,7 +463,7 @@ def steps():
             ['rustup', 'target', 'list', '--installed'], capture_output=True,
             text=True).stdout.split() else f'needs `rustup target add {win}`'
     core_win = [*members, 'testkit']
-    app_win = ['dizzy-ui', 'dizzy-preview', 'dizzy-content']
+    app_win = ['dizzy-ui', 'dizzy-preview', 'dizzy-content', 'dizzy-ocr']
 
     def clippy_win(names, mem):
         # Build scripts and proc macros build for the host, in target/debug.
@@ -473,14 +474,14 @@ def steps():
     s.append(Step('gate', 'windows', [clippy_win(core_win, 1000)],
                   wakes=built_from(meta, *core_win), skip=win_skip))
     # Then the app: the window, its preview decoders and the search inside files. That one's
-    # zstd is C, so this needs a MinGW C compiler too. Added 2026-12-22: Windows is the app's
+    # zstd is C, and Tesseract C++, so this needs MinGW's compilers too. Added 2026-12-22: Windows is the app's
     # main platform, and until then a type error in the window's 2,000 lines of Windows code
     # passed every tier and stopped the release build, after the tag.
     s.append(Step('gate', 'windows-ui', [clippy_win(app_win, 1800)],
                   wakes=built_from(meta, *app_win) + ['vendor/*'] + tokens,
-                  skip=win_skip or (None if shutil.which('x86_64-w64-mingw32-gcc') else
-                                    'needs a MinGW C compiler (`apt install '
-                                    'gcc-mingw-w64-x86-64`)')))
+                  skip=win_skip or (None if shutil.which('x86_64-w64-mingw32-g++') else
+                                    'needs a MinGW C++ compiler (`apt install '
+                                    'g++-mingw-w64-x86-64`)')))
     # appcore is the Android app's core too, so it must keep building for Android: no toolkit
     # or desktop-only crate may creep into it. A check, not a build: no NDK needed. On
     # 2026-12-07 a cold check of appcore and the engine for aarch64 took 10 s.
@@ -504,6 +505,13 @@ def steps():
                                              env(), [debug, os.path.join(target, android, 'debug')],
                                              1500)],
                   wakes=built_from(meta, 'dizzy-android') + ['vendor/*'], skip=android_skip))
+    # The reader of scanned pages: Tesseract and Leptonica, built from source (vendor/), which
+    # takes 100 s of 4 cores cold and nothing after. Microsoft's compiler is tried by ocr.yml.
+    s.append(Step('gate', 'ocr', [
+        Cmd(['cargo', 'clippy', '-q', '-p', 'dizzy-ocr', '--all-targets', '--', '-D',
+             'warnings'], env(), [debug], 1500),
+        Cmd(['cargo', 'test', '-q', '-p', 'dizzy-ocr'], env(), [debug], 1500)],
+        wakes=built_from(meta, 'dizzy-ocr') + ['vendor/tesseract/*', 'vendor/leptonica/*']))
     s.append(Step('gate', 'content-lint', [Cmd(['cargo', 'clippy', '-q', '-p', 'dizzy-content',
                                                 '--all-targets', '--', '-D', 'warnings'],
                                                env(), [debug], 800)],

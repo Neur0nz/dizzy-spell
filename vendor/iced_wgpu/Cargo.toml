@@ -116,6 +116,15 @@ features = [
 ]
 default-features = false
 
+# dizzy-spell patch (src/window/surface.rs): the version wgpu brings in.
+[target.'cfg(target_os = "windows")'.dependencies.windows]
+version = "0.58"
+features = [
+    "Foundation_Numerics",
+    "Win32_Foundation",
+    "Win32_Graphics_DirectComposition",
+]
+
 [lints.clippy]
 default_trait_access = "deny"
 filter_map_next = "deny"
