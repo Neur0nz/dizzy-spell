@@ -198,6 +198,10 @@ It also allows `deprecated`: upstream calls `try_next`, which newer `futures` de
   far side too (`atlas/allocator.rs`): upstream's had none, and blended with what the texture
   held there. `image::tests` draws pictures of every shape and reads them back, where there is a
   graphics driver.
+- `src/image/cache.rs` and `src/image/atlas.rs` (`upload_alone`): a picture of 2 MB or more is
+  uploaded with the first frame that has it. Upstream gave it to its worker thread and drew
+  nothing in its place until a later frame, so the preview flashed at every photo and page it
+  went to, or back to. `image::tests` reads back that first frame.
 - `src/window/compositor.rs`, `window::prepare` (new): the app starts making the wgpu instance on
   a thread of its own once it knows it will open a window, and the compositor takes it when it
   is made for the backends it asks for. Making the instance loads the system's graphics
