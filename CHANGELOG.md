@@ -36,7 +36,7 @@ Shift+F10 or the Menu key; Ctrl+K has what the window itself can do.
   file's menu has been open for a moment. It took 0.6 to 1 second (#21).
 - **Larger, sharper text on the desktop.** File names are 16 px, up from 13, and as many rows fit as
   before. Small letters are drawn as Windows draws them, with its own contrast, or the one you chose
-  in its ClearType tuner (#23).
+  in its ClearType tuner (#23). The names on the disk space map are larger too, 14 px (#28).
 - **`dz` asks Dizzy Spell while it runs,** in the tray too, so it finds a folder made a moment ago
   (#20).
 - **A click on a suggestion selects it** and shows its preview; a double-click or Enter opens it, as
@@ -53,6 +53,7 @@ Shift+F10 or the Menu key; Ctrl+K has what the window itself can do.
 - Where the Recycle Bin cannot take a file (a USB stick, a network share, a file too large), the
   window says why and asks before it deletes anything. A question from Windows could open behind the
   window (#21).
+- On Windows, text in the small window that Alt+Space summons was blurry (#28).
 
 ## [0.5.1] - 2026-12-25
 
