@@ -11,6 +11,10 @@
 //! of a change: a file that changed has another id, which the index does not have, and is read as
 //! if there were no index. What the index has under the old id is dropped when it is next tidied.
 //!
+//! A document with pages that are pictures (`crate::pdf`) is marked. Once those are read, which takes
+//! long and is asked for by the person, its words are kept as another file's, whose id is made of
+//! the document's and of what read them ([`Id::scanned`]).
+//!
 //! It is a folder of files (`segment`), each with the words of some of the files, and the key they
 //! are sealed under (`key`). New files' words gather in memory, up to [`BATCH`] bytes and for
 //! [`BATCH_FOR`], and are then written as a segment of their own. Small segments are merged
@@ -61,6 +65,12 @@ impl Id {
         let rest = rest.into_iter().flatten().chain([version]);
         Id(oskit::fnv1a(path.chain(rest).chain(page)))
     }
+
+    /// The same file with its pages that are pictures read, by what `by` stands for.
+    pub fn scanned(self, by: u64) -> Id {
+        let both = [self.0.to_le_bytes(), by.to_le_bytes()];
+        Id(oskit::fnv1a(both.into_iter().flatten()))
+    }
 }
 
 /// What the index has of a file.
@@ -75,12 +85,20 @@ enum Kind {
     Read,
     /// It has no text that can be read.
     Unread,
+    /// [`Kind::Words`], and [`Kind::Unspaced`], of a document with pages that are pictures.
+    Scans,
+    UnspacedScans,
 }
 
 impl Kind {
     fn from_byte(b: u8) -> Option<Kind> {
         use Kind::*;
-        [Words, Unspaced, Read, Unread].get(usize::from(b)).copied()
+        let all = [Words, Unspaced, Read, Unread, Scans, UnspacedScans];
+        all.get(usize::from(b)).copied()
+    }
+
+    fn scans(self) -> bool {
+        matches!(self, Kind::Scans | Kind::UnspacedScans)
     }
 }
 
@@ -93,6 +111,9 @@ pub enum Told {
     Lacks,
     /// Every word is.
     Holds,
+    /// Every word is on pages that are pictures, or on them and in its text; not whether they are a
+    /// phrase, if that is what is wanted. Reading its text does not tell.
+    Scanned,
     /// It has no text that can be read.
     Unread,
 }
@@ -104,6 +125,8 @@ pub struct Index {
     batch: Mutex<Batch>,
     /// Held while segments are written and merged, one at a time.
     writing: Mutex<()>,
+    /// What reads pages that are pictures now ([`Id::scanned`]); 0 for nothing.
+    scans: AtomicU64,
     /// How many times what a search finds has changed.
     changes: AtomicU64,
     /// Whether the program ends ([`Index::close`]).
@@ -145,6 +168,7 @@ impl Index {
             segments: RwLock::new(segments),
             batch: Mutex::default(),
             writing: Mutex::default(),
+            scans: AtomicU64::new(0),
             changes: AtomicU64::new(0),
             closing: AtomicBool::new(false),
             _lock: lock,
@@ -155,6 +179,13 @@ impl Index {
     pub fn files(&self) -> Known {
         let segments = self.segments.read().unwrap().clone();
         Known(segments.iter().filter_map(|s| self.files_of(s)).collect())
+    }
+
+    /// Searches find the words on pages that are pictures as `by` read them; 0 for none.
+    pub fn scans_by(&self, by: u64) {
+        if self.scans.swap(by, Relaxed) != by {
+            self.changes.fetch_add(1, Relaxed);
+        }
     }
 
     /// The bytes it takes on disk.
@@ -171,10 +202,12 @@ impl Index {
     /// Add a file's words, once the whole text went into `words`. They are found once they are
     /// written: when many are waiting or the first of them has for long, or by `flush`.
     pub fn add(&self, id: Id, words: &Words) -> io::Result<()> {
-        let kind = match words.unspaced {
+        let kind = match (words.unspaced, words.scans) {
             _ if words.too_many() => return self.add_unlisted(id),
-            true => Kind::Unspaced,
-            false => Kind::Words,
+            (true, false) => Kind::Unspaced,
+            (false, false) => Kind::Words,
+            (true, true) => Kind::UnspacedScans,
+            (false, true) => Kind::Scans,
         };
         self.put(id, kind, &words.set)
     }
@@ -344,7 +377,11 @@ impl Index {
                 Err(e) => self.damaged(s, &e),
             }
         }
-        Some(Answer { parts, wanted })
+        Some(Answer {
+            parts,
+            wanted,
+            scans: self.scans.load(Relaxed),
+        })
     }
 
     fn files_of(&self, s: &Arc<Segment>) -> Option<Arc<Files>> {
@@ -386,8 +423,16 @@ impl Known {
 
     /// Whether the file is one that has no text that can be read.
     pub fn unread(&self, id: Id) -> bool {
-        let kind = |f: &Arc<Files>| Some(f.kinds[f.find(id)?]);
-        self.0.iter().find_map(kind) == Some(Kind::Unread)
+        self.kind(id) == Some(Kind::Unread)
+    }
+
+    /// Whether the file is a document with pages that are pictures.
+    pub fn scans(&self, id: Id) -> bool {
+        self.kind(id).is_some_and(Kind::scans)
+    }
+
+    fn kind(&self, id: Id) -> Option<Kind> {
+        self.0.iter().find_map(|f| Some(f.kinds[f.find(id)?]))
     }
 }
 
@@ -396,25 +441,37 @@ pub struct Answer {
     /// For each segment its files, and a bit for each that holds what is wanted.
     parts: Vec<(Arc<Files>, Vec<u64>)>,
     wanted: Wanted,
+    /// `Index::scans` then.
+    scans: u64,
 }
 
 impl Answer {
     pub fn of(&self, id: Id) -> Told {
-        let at = |(files, holds): &(Arc<Files>, Vec<u64>)| {
-            let i = files.find(id)?;
-            Some((files.kinds[i], holds[i / 64] >> (i % 64) & 1 != 0))
-        };
-        let Some((kind, holds)) = self.parts.iter().find_map(at) else {
+        let Some((kind, holds)) = self.at(id) else {
             return Told::Unknown;
         };
-        match kind {
+        let told = match kind {
             Kind::Read => Told::Unknown,
             Kind::Unread => Told::Unread,
             _ if !holds => Told::Lacks,
-            Kind::Words if self.wanted.unspaced => Told::Lacks,
+            Kind::Words | Kind::Scans if self.wanted.unspaced => Told::Lacks,
             _ if self.wanted.exact => Told::Holds,
             _ => Told::Unknown,
+        };
+        // Of a script written without spaces nothing is known, and not that a file holds it.
+        let may = kind.scans() && self.scans != 0 && !self.wanted.unspaced;
+        let scanned = || self.at(id.scanned(self.scans)).is_some_and(|(_, h)| h);
+        match told {
+            Told::Lacks if may && scanned() => Told::Scanned,
+            told => told,
         }
+    }
+
+    fn at(&self, id: Id) -> Option<(Kind, bool)> {
+        self.parts.iter().find_map(|(files, holds)| {
+            let i = files.find(id)?;
+            Some((files.kinds[i], holds[i / 64] >> (i % 64) & 1 != 0))
+        })
     }
 }
 
@@ -450,6 +507,51 @@ mod tests {
     fn of(index: &Index, word: &str, i: usize) -> Told {
         let answer = index.find(&[word.into()], 1, &|| false);
         answer.unwrap().of(id(i))
+    }
+
+    /// The words on scanned pages count only while what read them is asked, and tell that a file is
+    /// found, never that it is not.
+    #[test]
+    fn scanned_pages_words_are_found_as_they_were_read_last() {
+        let dir = TempDir::new();
+        let index = Index::open(&dir).unwrap();
+        let mut w = Words::default();
+        for (i, text) in ["cover letter", "", "日本"].into_iter().enumerate() {
+            w.start();
+            w.whole(text);
+            w.finish();
+            w.scans = true;
+            index.add(id(i), &w).unwrap();
+        }
+        add(&index, id(3), "plain");
+        add(&index, id(0).scanned(7), "cover letter invoice 2027");
+        add(&index, id(3).scanned(7), "invoice");
+        index.flush().unwrap();
+        let known = index.files();
+        assert_eq!(
+            [0, 1, 2, 3].map(|i| known.scans(id(i))),
+            [true, true, true, false]
+        );
+        assert!(known.has(id(0).scanned(7)) && !known.has(id(0).scanned(8)));
+
+        for by in [0, 8] {
+            index.scans_by(by);
+            assert_eq!(of(&index, "invoice", 0), Told::Lacks);
+        }
+        index.scans_by(7);
+        assert_eq!(of(&index, "invo", 0), Told::Scanned);
+        assert_eq!(of(&index, "letter", 0), Told::Holds);
+        assert_eq!(of(&index, "invoice 2027", 0), Told::Scanned);
+        assert_eq!(
+            of(&index, "cover letter", 0),
+            Told::Unknown,
+            "a phrase of its text"
+        );
+        assert_eq!(of(&index, "nowhere", 0), Told::Lacks);
+        assert_eq!(of(&index, "日", 0), Told::Lacks);
+        assert_eq!(of(&index, "invoice", 1), Told::Lacks, "not read yet");
+        assert_eq!(of(&index, "日", 2), Told::Unknown);
+        assert_eq!(of(&index, "invoice", 3), Told::Lacks, "no scan");
     }
 
     /// What a search without an index compares: folded, each run of whitespace one space.
@@ -554,7 +656,7 @@ mod tests {
                             assert!(!truth, "{words:?} in {t:?}");
                         }
                         Told::Unknown => unknown += 1,
-                        Told::Unread => panic!("every text was read"),
+                        Told::Unread | Told::Scanned => panic!("every text was read"),
                     }
                 }
             }

@@ -150,6 +150,8 @@ pub struct Words {
     run: Run,
     /// The text has characters of a script written without spaces.
     pub(super) unspaced: bool,
+    /// The file has pages that are pictures, whose text is not in this one.
+    pub scans: bool,
 }
 
 /// The word being read: what is kept of it so far, and how many characters that is.
@@ -166,6 +168,7 @@ impl Words {
         self.run.text.clear();
         self.run.chars = 0;
         self.unspaced = false;
+        self.scans = false;
     }
 
     /// The text goes on with `piece`; a word may go on from the piece before.
@@ -200,6 +203,15 @@ impl Words {
                     self.end();
                 }
             }
+        }
+    }
+
+    /// The text goes on with `piece`, however long, until there are too many.
+    pub fn whole(&mut self, mut piece: &str) {
+        while !piece.is_empty() && !self.too_many() {
+            let (some, rest) = piece.split_at(piece.floor_char_boundary(1 << 16));
+            self.piece(some);
+            piece = rest;
         }
     }
 

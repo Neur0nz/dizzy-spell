@@ -8,7 +8,7 @@
 use std::path::Path;
 
 use hayro::hayro_interpret::InterpreterSettings;
-use hayro::hayro_syntax::{LoadPdfError, Pdf};
+use hayro::hayro_syntax::{LoadPdfError, Pdf, PdfData};
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::vello_cpu::peniko::ImageAlphaType;
 use hayro::{render, PixmapSettings, RenderCache, RenderSettings};
@@ -40,7 +40,7 @@ impl Document {
         Self::from_bytes(bytes)
     }
 
-    pub fn from_bytes(bytes: Vec<u8>) -> Result<Self> {
+    pub fn from_bytes(bytes: impl Into<PdfData>) -> Result<Self> {
         crate::guarded(|| {
             let pdf = Pdf::new(bytes).map_err(|e| match e {
                 LoadPdfError::Decryption(_) => Error::Encrypted,
