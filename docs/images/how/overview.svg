@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="dg" viewBox="0 0 760 384" width="760" height="384" role="img" aria-labelledby="overview-title overview-desc">
+<title id="overview-title">From the disk to the screen</title>
+<desc id="overview-desc">The first walk fills a first index and a watcher feeds a writer; both make snapshots, which every search reads, and the writer also keeps the saved index.</desc>
+<style>
+svg { --surface: #ffffff; --surface-raised: #f6f8fa; --surface-sunken: #e3e7ed; --hairline: #d3d8e0; --border-strong: #7a8394; --ink: #14181f; --ink-muted: #4f5969; --ink-faint: #667080; --spell: #1850b8; --spell-fill: #1850b8; --on-spell: #ffffff; --spell-soft: #dfe9fb; }
+@media (prefers-color-scheme: dark) { svg { --surface: #111317; --surface-raised: #181b20; --surface-sunken: #20242b; --hairline: #262a31; --border-strong: #6b7280; --ink: #f3f5f8; --ink-muted: #b8bfca; --ink-faint: #9098a5; --spell: #7aa9ff; --spell-fill: #2356c2; --on-spell: #ffffff; --spell-soft: #1c2b48; } }
+.dg text { font: 400 13px "IBM Plex Sans", system-ui, "Segoe UI", sans-serif; fill: var(--ink-muted); }
+.dg .n { font-weight: 600; font-size: 14px; fill: var(--ink); }
+.dg .h { font-weight: 600; font-size: 13px; fill: var(--ink); }
+.dg .s { font-size: 12px; }
+.dg .m { font-family: "IBM Plex Mono", ui-monospace, Consolas, monospace; font-size: 12.5px; }
+.dg .mk { font-family: "IBM Plex Mono", ui-monospace, Consolas, monospace; font-size: 12.5px; fill: var(--ink); }
+.dg .on { fill: var(--on-spell); }
+.dg .inv { fill: var(--surface); }
+.dg .c { text-anchor: middle; }
+.dg .e { text-anchor: end; }
+.dg .paper { fill: var(--surface); }
+.dg .box { fill: var(--surface-raised); stroke: var(--border-strong); }
+.dg .in { fill: var(--surface); stroke: var(--border-strong); }
+.dg .key { fill: var(--spell-soft); stroke: var(--spell); stroke-width: 1.5; }
+.dg .fill { fill: var(--spell-fill); }
+.dg .soft { fill: var(--spell-soft); }
+.dg .cell { fill: var(--surface-sunken); }
+.dg .dim { fill: var(--border-strong); }
+.dg .group { fill: none; stroke: var(--border-strong); stroke-dasharray: 5 4; }
+.dg .line { fill: none; stroke: var(--ink-faint); stroke-width: 1.5; }
+.dg .lead { fill: none; stroke: var(--spell); stroke-width: 2; }
+.dg .grid { fill: none; stroke: var(--hairline); }
+.dg .head { fill: var(--ink-faint); }
+.dg .ring { stroke: var(--surface); stroke-width: 2; }
+</style>
+<defs><marker id="overview-head" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path class="head" d="M0 0 L8 4 L0 8 Z"/></marker></defs>
+<rect class="paper" width="760" height="384"/>
+<path class="line" d="M172 64 L212 64" marker-end="url(#overview-head)"/>
+<path class="line" d="M172 184 L212 184" marker-end="url(#overview-head)"/>
+<path class="line" d="M360 64 L400 64" marker-end="url(#overview-head)"/>
+<path class="line" d="M360 184 L400 184" marker-end="url(#overview-head)"/>
+<path class="line" d="M548 64 L588 64" marker-end="url(#overview-head)"/>
+<path class="line" d="M548 184 L588 184" marker-end="url(#overview-head)"/>
+<path class="line" d="M474 224 L474 244 Q474 252 466 252 L294 252 Q286 252 286 260 L286 280" marker-end="url(#overview-head)"/>
+<path class="line" d="M662 224 L662 280" marker-end="url(#overview-head)"/>
+<path class="line" d="M588 320 L548 320" marker-end="url(#overview-head)"/>
+<rect class="box" x="24" y="24" width="148" height="200" rx="6"/>
+<text class="n c" x="98" y="121">Disk or share</text>
+<text class="s c" x="98" y="139">files and folders</text>
+<rect class="box" x="212" y="24" width="148" height="80" rx="6"/>
+<text class="n c" x="286" y="53">First walk</text>
+<text class="s c" x="286" y="71">lists every folder</text>
+<text class="s c" x="286" y="87">once</text>
+<rect class="box" x="212" y="144" width="148" height="80" rx="6"/>
+<text class="n c" x="286" y="173">Watcher</text>
+<text class="s c" x="286" y="191">says which folders</text>
+<text class="s c" x="286" y="207">to list again</text>
+<rect class="box" x="400" y="24" width="148" height="80" rx="6"/>
+<text class="n c" x="474" y="53">First index</text>
+<text class="s c" x="474" y="71">sorted chunks,</text>
+<text class="s c" x="474" y="87">merged at the end</text>
+<rect class="box" x="400" y="144" width="148" height="80" rx="6"/>
+<text class="n c" x="474" y="173">Writer</text>
+<text class="s c" x="474" y="191">one thread, a batch</text>
+<text class="s c" x="474" y="207">every 50 ms at most</text>
+<rect class="key" x="588" y="24" width="148" height="200" rx="6"/>
+<text class="n c" x="662" y="113">Snapshot</text>
+<text class="s c" x="662" y="131">one state of the</text>
+<text class="s c" x="662" y="147">index, never changed</text>
+<rect class="box" x="212" y="280" width="148" height="80" rx="6"/>
+<text class="n c" x="286" y="309">Saved index</text>
+<text class="s c" x="286" y="327">a log of batches,</text>
+<text class="s c" x="286" y="343">read at the next start</text>
+<rect class="box" x="400" y="280" width="148" height="80" rx="6"/>
+<text class="n c" x="474" y="309">Programs</text>
+<text class="s c" x="474" y="327">window, terminal,</text>
+<text class="s c" x="474" y="343">command line, phone</text>
+<rect class="box" x="588" y="280" width="148" height="80" rx="6"/>
+<text class="n c" x="662" y="309">Search</text>
+<text class="s c" x="662" y="327">one snapshot from</text>
+<text class="s c" x="662" y="343">start to end</text>
+</svg>

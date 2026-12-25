@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dizzy Spell: find any file by name as you type</title>
+<meta name="description" content="A free file-name search for Windows and Linux. Results on every key, across millions of files, with no admin rights and no background service.">
+<link rel="canonical" href="{{site}}">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Dizzy Spell">
+<meta property="og:description" content="Find any file by name the moment you type it. For Windows and Linux.">
+<meta property="og:url" content="{{site}}">
+<meta property="og:image" content="{{site}}images/card.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<link rel="preload" href="fonts/IBMPlexSans-SemiBold-Latin1.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="fonts/fonts.css">
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+
+<div class="top">
+<header class="wrap">
+  <a class="brand" href="./"><img src="icon.svg" alt="" width="32" height="32">Dizzy Spell</a>
+  <nav aria-label="Site">
+    <a href="docs/">Docs</a>
+    <a href="docs/algorithms.html">How it works</a>
+    <a href="{{repo}}">GitHub</a>
+  </nav>
+</header>
+
+<main id="main">
+<section class="hero wrap">
+  <div class="pitch">
+    <h1>Find any file by name the moment you type it</h1>
+    <p>A free file search for Windows and Linux. No admin rights, no background service: one
+      program that knows where everything is.</p>
+    <p class="actions">
+      <!-- if released -->
+      <a class="button" href="#download">Download</a>
+      <!-- else -->
+      <a class="button" href="#download">Get Dizzy Spell</a>
+      <!-- end -->
+      <a class="quiet" href="docs/guide/window.html">Read the guide</a>
+    </p>
+  </div>
+
+  <div class="window" id="demo">
+    <div class="query">
+      <svg viewBox="0 0 24 24" class="glass" aria-hidden="true"><path d="M8.6 13.4A4.9 4.9 0 1 1 14 11.8L20 20"/></svg>
+      <input id="q" type="text" value="report" aria-label="Try a search over the example files" aria-controls="rows"
+        autocomplete="off" autocapitalize="off" spellcheck="false">
+      <button id="clear" type="button" aria-label="Clear the search">{{icon:close}}</button>
+    </div>
+    <div class="cols" aria-hidden="true"><span>Name</span><span>Folder</span><span>Size</span><span>Modified</span></div>
+    <ul id="rows" class="rows"></ul>
+    <div class="foot"><span class="live">Home · Live</span><span id="count" role="status"></span>
+      <span class="open">Open <kbd>Enter</kbd></span></div>
+  </div>
+  <noscript><img class="still" src="docs/images/search-light.png" alt="The search window: the word report typed, and ten matching files" width="1040" height="520"></noscript>
+
+  <div class="try">
+    <p>Try it on a few made-up files:</p>
+    <div id="tries">
+      <button type="button">report !draft</button>
+      <button type="button">*.jpg|*.png</button>
+      <button type="button">size:&gt;1gb</button>
+      <button type="button">in:projects ext:rs</button>
+      <button type="button">content:budget</button>
+      <button type="button" title="invoice, typed while the keyboard was still on Hebrew">ןמהםןבק</button>
+      <button type="button">20% of 350</button>
+    </div>
+  </div>
+</section>
+</div>
+
+<section class="speed wrap">
+  <div>
+    <h2>Done before the screen can redraw</h2>
+    <p>A 60 Hz screen shows a new picture every 16.7 ms. Searching 10 million names takes from a
+      microsecond to 2.3 ms, so the list keeps up with every key.</p>
+  </div>
+  <div class="frame" role="img" aria-label="A bar for one screen frame of 16.7 milliseconds; the slowest search by name fills 2.3 milliseconds of it">
+    <div class="bar"><i></i></div>
+    <div class="scale"><b>2.3 ms</b><span>the slowest search by name, of 10 million</span><b class="end">16.7 ms</b></div>
+  </div>
+  <dl>
+    <div><dt>about 0.3 s</dt><dd>to open a saved index of 20 million files and folders</dd></div>
+    <div><dt>about 4 s</dt><dd>to read a home folder of 3.1 million for the first time, on a SATA SSD</dd></div>
+    <div><dt>about 415 MB</dt><dd>of memory for 20 million. You set the limit, and the Tiny setting keeps almost nothing there</dd></div>
+  </dl>
+  <p class="note">Search times are from an Intel i7-9700K. <a href="docs/perf/results.html">More searches,
+    on a slower machine</a>, and how to measure your own computer.</p>
+</section>
+
+<section class="words">
+  <div class="wrap">
+    <h2>Say what you remember</h2>
+    <p>Words in any order, without minding accents or case. Add a filter when there is too much.</p>
+    <table>
+      <tr><td><code>report 2024</code></td><td>names with both words, in any order</td></tr>
+      <tr><td><code>"q 3" !draft</code></td><td>a phrase, without the drafts</td></tr>
+      <tr><td><code>*.pdf|*.docx</code></td><td>either of two kinds</td></tr>
+      <tr><td><code>size:&gt;10mb dm:7d</code></td><td>larger than 10 MB and changed in the last seven days</td></tr>
+      <tr><td><code>in:projects type:code</code></td><td>source code beneath any folder called projects</td></tr>
+      <tr><td><code>regex:^\d{4}-</code></td><td>a regular expression</td></tr>
+    </table>
+    <p><a href="docs/guide/search-syntax.html">The whole syntax</a></p>
+  </div>
+</section>
+
+<section class="shots wrap">
+  <article>
+    <div>
+      <h2>Search inside the files, too</h2>
+      <p>Write <code>content:budget</code> to look in PDF, Word, Excel, PowerPoint, OpenDocument and
+        plain text. Folders you choose are read ahead, so their files show up as you type.</p>
+      <p><a href="docs/guide/inside-files.html">Search inside files</a></p>
+    </div>
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/images/inside-dark.png">
+      <img src="docs/images/inside-light.png" loading="lazy" width="1240" height="760"
+        alt="The window with content:budget typed: six files with the line that holds the word, and the text of the first one beside them">
+    </picture>
+  </article>
+  <article>
+    <div>
+      <h2>See what fills the disk</h2>
+      <p>Every file is a box, as large as the space it takes. Search the map, open a folder in it,
+        and set files aside to move to the bin together once you have looked them over.</p>
+      <p><a href="docs/guide/disk-space.html">Disk space</a></p>
+    </div>
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/images/disk-dark.png">
+      <img src="docs/images/disk-light.png" loading="lazy" width="1240" height="760"
+        alt="The disk space window: a map of coloured boxes, one per file, with the sizes by type beside it">
+    </picture>
+  </article>
+  <article>
+    <div>
+      <h2>The same search in a terminal</h2>
+      <p><code>dizzy</code> searches as you type, with a preview beside the list. <code>dz proj</code>
+        jumps to the folder you use most that has <em>proj</em> in its name.</p>
+      <p><a href="docs/guide/command-line.html">The command line</a></p>
+    </div>
+    <img src="docs/images/terminal.png" loading="lazy" width="1240" height="620"
+      alt="dizzy in a terminal: re typed, matching files on the left and the text of the selected one on the right">
+  </article>
+</section>
+
+<section class="more wrap">
+  <h2>And the small things</h2>
+  <ul>
+    <li>{{icon:keep}}<div><h3>It learns what you open</h3><p>The files you use most, for the words you
+      typed, come above the rest. The history stays on your computer.</p></div></li>
+    <li>{{icon:restart_alt}}<div><h3>It catches up by itself</h3><p>Changes on disk show as they happen. On
+      Windows a restart lists only the folders that changed while it was closed.</p></div></li>
+    <li>{{icon:folder_open}}<div><h3>Network shares</h3><p>Many folders are listed at once, so a slow link
+      costs far less, and a share that is offline keeps its entries.</p></div></li>
+    <li>{{icon:title}}<div><h3>The wrong keyboard</h3><p>Typed <span lang="he" dir="rtl">ןמהםןבק</span> with
+      the keyboard on Hebrew? It can find <em>invoice</em> anyway.</p></div></li>
+    <li>{{icon:calculate}}<div><h3>Quick sums</h3><p><code>72 kg to lb</code> shows the answer above the
+      files, and <code>&gt;ping example.com</code> opens a terminal.</p></div></li>
+    <li>{{icon:memory}}<div><h3>What is running</h3><p><code>ps:</code> lists programs by the memory they
+      use, and <code>kill:</code> closes one.</p></div></li>
+  </ul>
+</section>
+
+<section class="private">
+  <div class="wrap">
+    <h2>Your files are your business</h2>
+    <p>The names of your files, what is in them and what you open stay on your computer. The copy that
+      the Windows installer sets up asks GitHub for a new version once a day. Nothing else goes online
+      by itself. <a href="docs/guide/files.html">Where things are kept</a></p>
+  </div>
+</section>
+
+<section class="get wrap" id="download">
+  <!-- if released -->
+  <h2>Download</h2>
+  <div class="systems">
+    <div>
+      <h3>Windows 10 and later</h3>
+      <p><a class="button" href="{{repo}}/releases/latest/download/DizzySpell-win-Setup.exe">Installer</a></p>
+      <p>For you alone, with no admin rights, and it keeps itself up to date. Or one file to run from
+        anywhere: <a href="{{repo}}/releases/latest/download/dizzy-spell-windows.exe">the window</a>,
+        <a href="{{repo}}/releases/latest/download/dizzy-windows.exe">the command line</a>.</p>
+      <p>The programs are not signed yet, so SmartScreen may warn about an unknown publisher the first
+        time.</p>
+    </div>
+    <div>
+      <h3>Linux, x86-64</h3>
+      <p><a class="button" href="{{repo}}/releases/latest/download/dizzy-spell-linux-x86_64.tar.gz">Tarball</a></p>
+      <p>Both programs with an <code>install.sh</code> that needs no root. Or one file:
+        <a href="{{repo}}/releases/latest/download/dizzy-spell-linux">the window</a>,
+        <a href="{{repo}}/releases/latest/download/dizzy-linux">the command line</a>.</p>
+    </div>
+  </div>
+  <p><a href="docs/guide/install.html">Installing, updating and taking it out again</a></p>
+  <!-- else -->
+  <h2>The first release is on its way</h2>
+  <p>Until then, build it from source on Windows or Linux with <a href="https://rustup.rs">rustup</a>:</p>
+  <pre><code>git clone {{repo}}
+cd dizzy-spell
+cargo build --release -p dizzy-ui -p cli</code></pre>
+  <p>The window is then <code>target/release/dizzy-spell</code>. <a href="docs/guide/install.html">More on
+    installing</a></p>
+  <!-- end -->
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>Dizzy Spell is open source, under <a href="{{repo}}/blob/main/LICENSE-MIT">MIT</a> or
+      <a href="{{repo}}/blob/main/LICENSE-APACHE">Apache 2.0</a>. Written in Rust with
+      <a href="https://iced.rs">Iced</a>.</p>
+    <nav aria-label="More">
+      <a href="docs/">Docs</a>
+      <a href="{{repo}}/blob/main/CHANGELOG.md">What changed</a>
+      <a href="{{repo}}/issues">Report a problem</a>
+      <a href="{{repo}}/blob/main/CONTRIBUTING.md">Contribute</a>
+      <a href="{{repo}}/blob/main/SECURITY.md">Security</a>
+    </nav>
+  </div>
+</footer>
+<template id="icons">
+  <i id="folder_fill1">{{icon:folder_fill1}}</i>
+  <i id="article_fill1">{{icon:article_fill1}}</i>
+  <i id="picture_as_pdf_fill1">{{icon:picture_as_pdf_fill1}}</i>
+  <i id="table_fill1">{{icon:table_fill1}}</i>
+  <i id="image_fill1">{{icon:image_fill1}}</i>
+  <i id="video_file_fill1">{{icon:video_file_fill1}}</i>
+  <i id="audio_file_fill1">{{icon:audio_file_fill1}}</i>
+  <i id="folder_zip_fill1">{{icon:folder_zip_fill1}}</i>
+  <i id="code_blocks_fill1">{{icon:code_blocks_fill1}}</i>
+  <i id="draft_fill1">{{icon:draft_fill1}}</i>
+</template>
+<script src="demo.js"></script>
+</body>
+</html>

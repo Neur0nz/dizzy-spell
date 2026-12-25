@@ -1,0 +1,59 @@
+/* The app's colours and type on mdBook's page. The colours are the variables of tokens.css, which
+   scripts/site.py writes from docs/design/tokens.json; `navy` is what mdBook calls the dark one. */
+:root { --sidebar-target-width: 280px; --content-max-width: 760px; --menu-bar-height: 56px;
+  --mono-font: "IBM Plex Mono", Consolas, Menlo, monospace; }
+.light, .navy, html:not(.js) {
+  --bg: var(--surface); --fg: var(--ink);
+  --sidebar-bg: var(--surface-raised); --sidebar-fg: var(--ink-muted); --sidebar-active: var(--spell);
+  --sidebar-non-existant: var(--ink-faint); --sidebar-spacer: var(--divider);
+  --sidebar-header-border-color: var(--divider);
+  --scrollbar: var(--border-strong); --icons: var(--ink-faint); --icons-hover: var(--ink);
+  --links: var(--spell); --inline-code-color: var(--ink);
+  --theme-popup-bg: var(--overlay); --theme-popup-border: var(--overlay-edge); --theme-hover: var(--hover-overlay);
+  --quote-bg: var(--surface-raised); --quote-border: var(--divider);
+  --table-border-color: var(--divider); --table-header-bg: transparent; --table-alternate-bg: transparent;
+  --searchbar-border-color: var(--border-strong); --searchbar-bg: var(--surface); --searchbar-fg: var(--ink);
+  --searchbar-shadow-color: var(--spell); --searchresults-header-fg: var(--ink-muted);
+  --searchresults-border-color: var(--divider); --searchresults-li-bg: var(--spell-soft);
+  --search-mark-bg: var(--match-bg);
+}
+html { font-family: "IBM Plex Sans", "IBM Plex Sans Hebrew", system-ui, sans-serif; }
+.content p, .content ul, .content ol { line-height: 1.6; }
+.content main { padding-block-start: 12px; }
+.content h1, .content h2, .content h3 { font-weight: 600; line-height: 1.2; text-wrap: balance; }
+.content h1 { font-size: 3.4rem; margin-block: 24px 20px; }
+.content h2 { font-size: 2.3rem; margin-block: 44px 12px; }
+.content h3 { font-size: 1.8rem; margin-block: 32px 8px; }
+.content a:not(.header) { text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  text-underline-offset: 3px; }
+.content a:not(.header):hover { text-decoration-color: currentColor; }
+.content strong { font-weight: 600; }
+.content img { border: 1px solid var(--divider); border-radius: 8px; height: auto; }
+/* A drawing keeps its size, so its words stay readable: on a phone it scrolls inside its own box. */
+.drawing { overflow-x: auto; margin: 24px 0; }
+.drawing svg { display: block; }
+mark { color: var(--match-ink); }
+
+:not(pre) > code.hljs, :not(pre) > code { background: var(--surface-raised); border-radius: 4px; padding: 1px 5px; }
+.sidebar code { background: none; padding: 0; }
+pre > code, pre > code.hljs { background: var(--surface-raised); color: var(--ink); border-radius: 6px;
+  padding: 14px 16px; line-height: 1.5; }
+
+.content table { width: 100%; margin: 20px 0; }
+.content thead tr { border: 0; }
+.content th { text-align: start; font-weight: 600; font-size: 1.4rem; color: var(--ink-muted); }
+.content th, .content td { padding: 9px 20px 9px 0; border: 0; border-bottom: 1px solid var(--divider); vertical-align: top;
+  line-height: 1.5; }
+
+.menu-title { text-align: start; font-size: 1.7rem; font-weight: 600; padding-inline-start: 6px; }
+.menu-title a, .menu-title a:visited { color: var(--ink); text-decoration: none; }
+#mdbook-menu-bar.bordered { border-block-end-color: var(--divider); }
+.theme-popup { font-size: 1.4rem; border-radius: 8px; }
+.theme-popup .theme { padding-block: 6px; }
+.sidebar { border-inline-end: 1px solid var(--divider); font-size: 1.45rem; }
+.chapter li.part-title { color: var(--ink); font-weight: 600; margin-block: 22px 4px; }
+.chapter li a.active { font-weight: 600; }
+.on-this-page { border-inline-start-width: 2px; }
+.nav-chapters { font-size: 2em; }
+:focus-visible { outline: 2px solid var(--spell); outline-offset: 2px; }
+@media (max-width: 600px) { .content h1 { font-size: 2.8rem; } .content td, .content th { padding-inline-end: 12px; } }

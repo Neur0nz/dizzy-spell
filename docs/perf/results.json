@@ -1,0 +1,29 @@
+{
+  "about": "The numbers of docs/perf/results.md, which says how they were measured. scripts/diagrams.py draws its charts from them.",
+  "first_rows_ms_at_20m": [
+    ["config", 0.35],
+    ["con", 0.57],
+    ["lib so", 0.76],
+    ["type:image", 0.8],
+    ["size:>10mb", 2.6],
+    ["dm:2025", 6.6],
+    ["lib, newest first", 7.6],
+    ["lib, largest first", 20.5],
+    ["everything, largest first", 24.1]
+  ],
+  "shortcuts_ms_at_2m": [
+    ["config", 0.002, 112],
+    ["config, newest first", 0.69, 115],
+    ["ext:json, largest first", 0.46, 87],
+    ["everything, largest first", 0.39, 227],
+    ["e, newest first", 5.1, 198]
+  ],
+  "memory_mb_at_20m": [
+    ["Names", 254, 254],
+    ["Lists from name to rows", 135, 82],
+    ["Sizes and dates", 82, 82],
+    ["The name of each row", 80, 58],
+    ["Folders and their order", 67, 21],
+    ["File or folder", 20, 2.5]
+  ]
+}

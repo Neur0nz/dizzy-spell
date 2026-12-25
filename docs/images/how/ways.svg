@@ -1,0 +1,142 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="dg" viewBox="0 0 760 332" width="760" height="332" role="img" aria-labelledby="ways-title ways-desc">
+<title id="ways-title">Two ways from names to rows</title>
+<desc id="ways-desc">Left: walk the rows of a folder in order and test each one. Right: take each matching name and follow its list to the rows that carry it.</desc>
+<style>
+svg { --surface: #ffffff; --surface-raised: #f6f8fa; --surface-sunken: #e3e7ed; --hairline: #d3d8e0; --border-strong: #7a8394; --ink: #14181f; --ink-muted: #4f5969; --ink-faint: #667080; --spell: #1850b8; --spell-fill: #1850b8; --on-spell: #ffffff; --spell-soft: #dfe9fb; }
+@media (prefers-color-scheme: dark) { svg { --surface: #111317; --surface-raised: #181b20; --surface-sunken: #20242b; --hairline: #262a31; --border-strong: #6b7280; --ink: #f3f5f8; --ink-muted: #b8bfca; --ink-faint: #9098a5; --spell: #7aa9ff; --spell-fill: #2356c2; --on-spell: #ffffff; --spell-soft: #1c2b48; } }
+.dg text { font: 400 13px "IBM Plex Sans", system-ui, "Segoe UI", sans-serif; fill: var(--ink-muted); }
+.dg .n { font-weight: 600; font-size: 14px; fill: var(--ink); }
+.dg .h { font-weight: 600; font-size: 13px; fill: var(--ink); }
+.dg .s { font-size: 12px; }
+.dg .m { font-family: "IBM Plex Mono", ui-monospace, Consolas, monospace; font-size: 12.5px; }
+.dg .mk { font-family: "IBM Plex Mono", ui-monospace, Consolas, monospace; font-size: 12.5px; fill: var(--ink); }
+.dg .on { fill: var(--on-spell); }
+.dg .inv { fill: var(--surface); }
+.dg .c { text-anchor: middle; }
+.dg .e { text-anchor: end; }
+.dg .paper { fill: var(--surface); }
+.dg .box { fill: var(--surface-raised); stroke: var(--border-strong); }
+.dg .in { fill: var(--surface); stroke: var(--border-strong); }
+.dg .key { fill: var(--spell-soft); stroke: var(--spell); stroke-width: 1.5; }
+.dg .fill { fill: var(--spell-fill); }
+.dg .soft { fill: var(--spell-soft); }
+.dg .cell { fill: var(--surface-sunken); }
+.dg .dim { fill: var(--border-strong); }
+.dg .group { fill: none; stroke: var(--border-strong); stroke-dasharray: 5 4; }
+.dg .line { fill: none; stroke: var(--ink-faint); stroke-width: 1.5; }
+.dg .lead { fill: none; stroke: var(--spell); stroke-width: 2; }
+.dg .grid { fill: none; stroke: var(--hairline); }
+.dg .head { fill: var(--ink-faint); }
+.dg .ring { stroke: var(--surface); stroke-width: 2; }
+</style>
+<defs><marker id="ways-head" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path class="head" d="M0 0 L8 4 L0 8 Z"/></marker></defs>
+<rect class="paper" width="760" height="332"/>
+<rect class="box" x="16" y="16" width="352" height="300" rx="6"/>
+<text class="n" x="36" y="44">Walk the rows</text>
+<text class="s" x="36" y="64">in order, testing each one</text>
+<rect class="box" x="392" y="16" width="352" height="300" rx="6"/>
+<text class="n" x="412" y="44">Follow the lists</text>
+<text class="s" x="412" y="64">from each matching name to its rows</text>
+<rect class="dim" x="36" y="88" width="20" height="20" rx="3"/>
+<rect class="dim" x="60" y="88" width="20" height="20" rx="3"/>
+<rect class="dim" x="84" y="88" width="20" height="20" rx="3"/>
+<rect class="fill" x="108" y="88" width="20" height="20" rx="3"/>
+<rect class="dim" x="132" y="88" width="20" height="20" rx="3"/>
+<rect class="dim" x="156" y="88" width="20" height="20" rx="3"/>
+<rect class="dim" x="180" y="88" width="20" height="20" rx="3"/>
+<rect class="dim" x="204" y="88" width="20" height="20" rx="3"/>
+<rect class="dim" x="36" y="112" width="20" height="20" rx="3"/>
+<rect class="fill" x="60" y="112" width="20" height="20" rx="3"/>
+<rect class="fill" x="84" y="112" width="20" height="20" rx="3"/>
+<rect class="dim" x="108" y="112" width="20" height="20" rx="3"/>
+<rect class="dim" x="132" y="112" width="20" height="20" rx="3"/>
+<rect class="dim" x="156" y="112" width="20" height="20" rx="3"/>
+<rect class="dim" x="180" y="112" width="20" height="20" rx="3"/>
+<rect class="dim" x="204" y="112" width="20" height="20" rx="3"/>
+<rect class="dim" x="36" y="136" width="20" height="20" rx="3"/>
+<rect class="fill" x="60" y="136" width="20" height="20" rx="3"/>
+<rect class="dim" x="84" y="136" width="20" height="20" rx="3"/>
+<rect class="dim" x="108" y="136" width="20" height="20" rx="3"/>
+<rect class="dim" x="132" y="136" width="20" height="20" rx="3"/>
+<rect class="dim" x="156" y="136" width="20" height="20" rx="3"/>
+<rect class="fill" x="180" y="136" width="20" height="20" rx="3"/>
+<rect class="dim" x="204" y="136" width="20" height="20" rx="3"/>
+<rect class="dim" x="36" y="160" width="20" height="20" rx="3"/>
+<rect class="dim" x="60" y="160" width="20" height="20" rx="3"/>
+<rect class="dim" x="84" y="160" width="20" height="20" rx="3"/>
+<rect class="dim" x="108" y="160" width="20" height="20" rx="3"/>
+<rect class="fill" x="132" y="160" width="20" height="20" rx="3"/>
+<rect class="dim" x="156" y="160" width="20" height="20" rx="3"/>
+<rect class="dim" x="180" y="160" width="20" height="20" rx="3"/>
+<rect class="fill" x="204" y="160" width="20" height="20" rx="3"/>
+<rect class="dim" x="36" y="184" width="20" height="20" rx="3"/>
+<rect class="dim" x="60" y="184" width="20" height="20" rx="3"/>
+<rect class="dim" x="84" y="184" width="20" height="20" rx="3"/>
+<rect class="dim" x="108" y="184" width="20" height="20" rx="3"/>
+<rect class="dim" x="132" y="184" width="20" height="20" rx="3"/>
+<rect class="fill" x="156" y="184" width="20" height="20" rx="3"/>
+<rect class="dim" x="180" y="184" width="20" height="20" rx="3"/>
+<rect class="dim" x="204" y="184" width="20" height="20" rx="3"/>
+<path class="line" d="M240 98 L240 202" marker-end="url(#ways-head)"/>
+<text class="s" x="252" y="142">every row is</text>
+<text class="s" x="252" y="158">looked at</text>
+<rect class="in" x="412" y="96" width="84" height="26" rx="4"/>
+<text class="mk c" x="454" y="113">config</text>
+<path class="line" d="M496 109 L524 109" marker-end="url(#ways-head)"/>
+<rect class="in" x="412" y="136" width="84" height="26" rx="4"/>
+<text class="mk c" x="454" y="153">configure</text>
+<path class="line" d="M496 149 L524 149" marker-end="url(#ways-head)"/>
+<rect class="in" x="412" y="176" width="84" height="26" rx="4"/>
+<text class="mk c" x="454" y="193">reconfig</text>
+<path class="line" d="M496 189 L524 189" marker-end="url(#ways-head)"/>
+<rect class="cell" x="532" y="88" width="20" height="20" rx="3"/>
+<rect class="cell" x="556" y="88" width="20" height="20" rx="3"/>
+<rect class="cell" x="580" y="88" width="20" height="20" rx="3"/>
+<rect class="fill" x="604" y="88" width="20" height="20" rx="3"/>
+<rect class="cell" x="628" y="88" width="20" height="20" rx="3"/>
+<rect class="cell" x="652" y="88" width="20" height="20" rx="3"/>
+<rect class="cell" x="676" y="88" width="20" height="20" rx="3"/>
+<rect class="cell" x="700" y="88" width="20" height="20" rx="3"/>
+<rect class="cell" x="532" y="112" width="20" height="20" rx="3"/>
+<rect class="fill" x="556" y="112" width="20" height="20" rx="3"/>
+<rect class="fill" x="580" y="112" width="20" height="20" rx="3"/>
+<rect class="cell" x="604" y="112" width="20" height="20" rx="3"/>
+<rect class="cell" x="628" y="112" width="20" height="20" rx="3"/>
+<rect class="cell" x="652" y="112" width="20" height="20" rx="3"/>
+<rect class="cell" x="676" y="112" width="20" height="20" rx="3"/>
+<rect class="cell" x="700" y="112" width="20" height="20" rx="3"/>
+<rect class="cell" x="532" y="136" width="20" height="20" rx="3"/>
+<rect class="fill" x="556" y="136" width="20" height="20" rx="3"/>
+<rect class="cell" x="580" y="136" width="20" height="20" rx="3"/>
+<rect class="cell" x="604" y="136" width="20" height="20" rx="3"/>
+<rect class="cell" x="628" y="136" width="20" height="20" rx="3"/>
+<rect class="cell" x="652" y="136" width="20" height="20" rx="3"/>
+<rect class="fill" x="676" y="136" width="20" height="20" rx="3"/>
+<rect class="cell" x="700" y="136" width="20" height="20" rx="3"/>
+<rect class="cell" x="532" y="160" width="20" height="20" rx="3"/>
+<rect class="cell" x="556" y="160" width="20" height="20" rx="3"/>
+<rect class="cell" x="580" y="160" width="20" height="20" rx="3"/>
+<rect class="cell" x="604" y="160" width="20" height="20" rx="3"/>
+<rect class="fill" x="628" y="160" width="20" height="20" rx="3"/>
+<rect class="cell" x="652" y="160" width="20" height="20" rx="3"/>
+<rect class="cell" x="676" y="160" width="20" height="20" rx="3"/>
+<rect class="fill" x="700" y="160" width="20" height="20" rx="3"/>
+<rect class="cell" x="532" y="184" width="20" height="20" rx="3"/>
+<rect class="cell" x="556" y="184" width="20" height="20" rx="3"/>
+<rect class="cell" x="580" y="184" width="20" height="20" rx="3"/>
+<rect class="cell" x="604" y="184" width="20" height="20" rx="3"/>
+<rect class="cell" x="628" y="184" width="20" height="20" rx="3"/>
+<rect class="fill" x="652" y="184" width="20" height="20" rx="3"/>
+<rect class="cell" x="676" y="184" width="20" height="20" rx="3"/>
+<rect class="cell" x="700" y="184" width="20" height="20" rx="3"/>
+<text class="s" x="36" y="248">Best when many rows match, or the folder</text>
+<text class="s" x="36" y="266">is small: it stops once the screen is full.</text>
+<text class="s" x="412" y="248">Best when few names match in a large</text>
+<text class="s" x="412" y="266">index: the other rows are never read.</text>
+<rect class="fill" x="36" y="286" width="14" height="14" rx="3"/>
+<text class="s" x="56" y="298">matches</text>
+<rect class="dim" x="124" y="286" width="14" height="14" rx="3"/>
+<text class="s" x="144" y="298">read</text>
+<rect class="cell" x="412" y="286" width="14" height="14" rx="3"/>
+<text class="s" x="432" y="298">not read</text>
+</svg>

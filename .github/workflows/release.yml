@@ -174,3 +174,16 @@ jobs:
             gh release create "${GITHUB_REF_NAME}" out/* --repo "${GITHUB_REPOSITORY}" \
               --title "Dizzy Spell ${GITHUB_REF_NAME}" "${NOTES}"
           fi
+
+  # A release made with this workflow's token starts no other workflow, so the website, which now has
+  # downloads to link to, is asked for here.
+  site:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Publish the website again
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run site.yml --ref main --repo "${GITHUB_REPOSITORY}"
