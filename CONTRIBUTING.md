@@ -64,7 +64,9 @@ crates never depend on the window.
 
 [docs/architecture.md](docs/architecture.md) follows a file name from the disk to the screen: read it
 first. [docs/README.md](docs/README.md) lists the rest, all kept in step with the code, and
-[docs/perf/README.md](docs/perf/README.md) says how to run the benchmarks on Linux and Windows.
+[docs/perf/README.md](docs/perf/README.md) says how to run the benchmarks on Linux and Windows. The
+website shows the same pages: `python3 scripts/site.py build` makes it, and checks every link. A new
+page goes in [docs/SUMMARY.md](docs/SUMMARY.md) too, and a diagram in `scripts/diagrams.py`.
 
 ## Before you start
 

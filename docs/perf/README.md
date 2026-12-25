@@ -7,6 +7,7 @@ only** run nowhere else.
 
 | Question | Tool | Page |
 |---|---|---|
+| What are the numbers, and what do they mean? | [results.md](results.md), which says how each was taken | [results.md](results.md) |
 | How long does a search, an open or a build take? | the benchmark examples (`perf`, `paged_bench`, ...) | [benches.md](benches.md) |
 | Is a difference real or noise? | `scripts/bench_runs.py` (fresh processes, medians, ranges) | [benches.md](benches.md#repeats), [below](#running-an-ab-correctly) |
 | Does the window draw or work more than it should? | `scripts/window_speed.py` (gate) | [window.md](window.md) |
