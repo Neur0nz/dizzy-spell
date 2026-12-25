@@ -78,7 +78,7 @@ mundy = { version = "0.2", default-features = false, features = [
 ] }
 # The hotkey on X11, waited for on the connection (global-hotkey looks every 50 ms): the X11
 # client and keysyms global-hotkey already brings in.
-x11rb = { version = "0.13.2", features = ["xkb"] }
+x11rb = { version = "0.14.0", features = ["xkb"] }
 xkeysym = "0.2.1"
 # Reading each keyboard layout's keys from the system's XKB files (search in two layouts);
 # already in the tree through winit, and loaded at run time.
