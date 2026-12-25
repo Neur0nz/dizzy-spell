@@ -103,18 +103,22 @@ impl App {
             return Task::none();
         }
         let Some(path) = self.home_opened().map(|o| o.path.clone()) else {
+            // A saved filter has no pane.
+            self.unstand();
             return Task::none();
         };
         if self.selected_item().is_some() {
             return self.load_preview();
         }
-        blocking(
+        let hold = self.await_entry();
+        let read = blocking(
             move || {
                 let item = data::row_on_disk(&path).map(|r| Box::new(Item::new(r, &[])));
                 (path, item)
             },
             |(path, item)| Message::HomeItem(path, item),
-        )
+        );
+        Task::batch([hold, read])
     }
 
     /// The path the history actions are for: the selected entry, or in the first view, the
@@ -444,6 +448,36 @@ mod tests {
         let _ = app.update(Message::HomeClick(2));
         assert!(!app.home());
         assert_eq!(app.file_type(), Some(FileType::Documents));
+    }
+
+    /// The first view has a pane only for an entry: it stays from one to the next, which is read
+    /// from the disk first, and is not closed and opened again.
+    #[test]
+    fn the_first_views_pane_stays_from_entry_to_entry() {
+        let dir = testkit::TempDir::new();
+        let mut app = app();
+        app.width = 1400.0;
+        let opened = ["one.md", "two.md"].map(|name| {
+            let path = dir.join(name);
+            std::fs::write(&path, "# words").unwrap();
+            Opened {
+                path,
+                at: 0,
+                is_dir: false,
+            }
+        });
+        let task = app.update(Message::Suggested(opened.to_vec()));
+        run(&mut app, task);
+        let shown = |app: &App| app.pane_item().map(|i| i.row.path.clone());
+        assert_eq!(shown(&app), Some(opened[0].path.clone()));
+        assert!(app.pane_beside().is_some());
+        let task = app.update(Message::Key(Press::Down));
+        assert!(app.selected_item().is_none());
+        assert_eq!(shown(&app), Some(opened[0].path.clone()));
+        assert!(app.pane_beside().is_some());
+        run(&mut app, task);
+        assert_eq!(shown(&app), Some(opened[1].path.clone()));
+        assert!(app.shown.is_some() && !app.pane_waits());
     }
 
     /// A suggested or pinned entry of the first view previews and has a result's actions, by

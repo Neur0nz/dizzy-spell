@@ -193,6 +193,10 @@ phone's row of one line, the name gets at most `name-share` (60%); in the latter
   goes away.
 - **A preview pane with nothing to show** says why in one line of `ink-faint` in its middle, and
   nothing at all where there are no results.
+- **From file to file** the preview pane changes in one step. It keeps the last file, its name and
+  contents together, until the next one's preview is read, for at most 300 ms (`HOLD` in
+  `crates/ui/src/app/pane.rs`). A file that takes longer has its name and facts then, over the empty
+  box its preview will stand in. A phone's page opens on the tapped file at once.
 - **A picture** shows whole, as large as the pane allows and never larger than it is. One more than
   three times as high as it is wide takes the pane's width and scrolls.
 - **Titles over a list with a scrollbar**, as in the disk space window: the scrollbar has its own 6

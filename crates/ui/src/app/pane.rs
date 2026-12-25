@@ -2,7 +2,99 @@
 
 use crate::*;
 
+/// How long the pane goes on showing the last entry while the preview of the one selected since is
+/// read. Nearly every file is read by then, a large photo too, and the pane goes from the one to
+/// the other in one step; emptied at once, it flashed at every file. Past this the pane would seem
+/// not to follow the selection.
+const HOLD: Duration = Duration::from_millis(300);
+
+/// The entry the preview pane shows (`App::pane_item`).
+#[derive(Debug, Default)]
+pub(crate) struct Standing {
+    /// The one it showed last with all there is of it, its preview too.
+    item: Option<Item>,
+    /// It still does, whole, though another is selected by now, whose preview is being read.
+    held: bool,
+    /// The number of this hold, so that the end of an earlier one does not end it.
+    hold: u64,
+}
+
 impl App {
+    /// The entry the preview pane shows: the selected one, or for a moment (`HOLD`) still the one
+    /// before it. Never the name of one over the contents of the other. The buttons in the pane act
+    /// on the selection all the same.
+    pub fn pane_item(&self) -> Option<&Item> {
+        match self.standing.held {
+            true => self.standing.item.as_ref(),
+            false => self.selected_item(),
+        }
+    }
+
+    /// Whether the pane shows an entry whose preview is still being read.
+    pub fn pane_waits(&self) -> bool {
+        !self.standing.held
+            && self.previewable()
+            && !self
+                .selected_item()
+                .is_some_and(|i| self.shows(&i.row.path))
+    }
+
+    /// Whether the preview that was read last is `path`'s.
+    fn shows(&self, path: &std::path::Path) -> bool {
+        self.shown.as_ref().is_some_and(|p| p.ask.path == path)
+    }
+
+    /// The pane shows the selected entry, with all there is of it. A phone's page is opened for
+    /// one entry at a time, and never on another.
+    fn stand(&mut self) {
+        let seen = self.preview_on() && !self.paged();
+        let item = self.selected_item().filter(|_| seen).cloned();
+        self.standing.item = item;
+        self.standing.held = false;
+    }
+
+    /// The pane shows no entry, or one without its preview.
+    pub(crate) fn unstand(&mut self) {
+        self.standing.item = None;
+        self.standing.held = false;
+    }
+
+    /// What the pane shows is no longer the selected entry, whose own is not at hand yet: it stays
+    /// for a moment if it was whole, else the pane is without a preview until then.
+    fn hold_pane(&mut self) -> Task<Message> {
+        // Lines the last one showed are not to be read in this one.
+        self.preview_need = None;
+        if self.standing.held {
+            return Task::none();
+        }
+        if self.standing.item.is_none() {
+            self.show(None);
+            return Task::none();
+        }
+        self.standing.held = true;
+        self.standing.hold += 1;
+        after(HOLD, Message::PaneWaited(self.standing.hold))
+    }
+
+    /// Hold `hold` is over, and the selected entry's preview is not read yet.
+    pub(crate) fn pane_waited(&mut self, hold: u64) {
+        if self.standing.held && self.standing.hold == hold {
+            self.show(None);
+        }
+    }
+
+    /// The selected entry itself is still being read.
+    pub(crate) fn await_entry(&mut self) -> Task<Message> {
+        self.want_preview(None);
+        self.hold_pane()
+    }
+
+    /// Whether the selected line is a result that is still to be fetched.
+    pub(crate) fn entry_to_come(&self) -> bool {
+        let listed = !self.home() && !self.on_lead() && self.selected_top().is_none();
+        listed && self.list.selection_to_come()
+    }
+
     /// Whether the selected entry gets a preview read (a folder's is what it holds): not an
     /// app or an app's launcher (no file a person wants to read; in the first view, an opened
     /// app is its launcher). The pane shows their actions at once rather than waiting.
@@ -22,9 +114,14 @@ impl App {
         if self.space.is_some() {
             return Task::none();
         }
+        if self.entry_to_come() {
+            return self.await_entry();
+        }
         let row = self.selected_item().map(|i| &i.row);
         let Some(row) = row.filter(|_| self.previewable()) else {
             self.drop_preview();
+            // An app is shown whole without one.
+            self.stand();
             return Task::none();
         };
         let shown = self.shown.as_ref().filter(|p| p.ask.path == row.path);
@@ -32,6 +129,7 @@ impl App {
             if shown.is_none() {
                 self.drop_preview();
             }
+            self.unstand();
             return self.rest_previews();
         }
         let mut ask = preview::Ask::new(row.path.clone(), row.size, row.modified, self.tokens.dark)
@@ -44,14 +142,34 @@ impl App {
             ask.part = p.ask.part;
             ask.from = p.ask.from;
         }
-        if shown.is_some_and(|p| p.ask == ask) || self.asking.as_ref() == Some(&ask) {
+        let (same, here) = (shown.is_some_and(|p| p.ask == ask), shown.is_some());
+        if here {
+            let back = self.standing.held;
+            self.stand();
+            // Gone back to, lines without their colours yet are read again: the read that would
+            // have brought them was given up.
+            if same && !(back && self.grey()) {
+                if back {
+                    // The next file is not waited for any longer.
+                    self.want_preview(None);
+                }
+                return Task::none();
+            }
+        }
+        if self.asking.as_ref() == Some(&ask) {
             return Task::none();
         }
-        // Another file's lines never stand under this one's name.
-        if shown.is_none() {
-            self.show(None);
+        let read = self.read_preview(ask);
+        if here || self.asking.is_none() {
+            return read;
         }
-        self.read_preview(ask)
+        Task::batch([self.hold_pane(), read])
+    }
+
+    /// Whether the shown lines still wait for their colours.
+    fn grey(&self) -> bool {
+        let body = self.shown.as_deref().map(|p| &p.body);
+        matches!(body, Some(preview::Body::Lines(l)) if l.grey)
     }
 
     /// Nothing to preview: the pane goes empty, and what is still being read is not waited for.
@@ -114,6 +232,10 @@ impl App {
     }
 
     pub(crate) fn show(&mut self, p: Option<Arc<preview::Preview>>) {
+        match p {
+            Some(_) => self.stand(),
+            None => self.unstand(),
+        }
         // The same one again, as after each re-run while files change.
         if let (Some(now), Some(p)) = (&self.shown, &p) {
             if Arc::ptr_eq(now, p) {
@@ -162,10 +284,7 @@ impl App {
             }
             // The view moved on while this window was read, or its colours are still
             // catching up: read again.
-            let grey = matches!(
-                self.shown.as_deref().map(|p| &p.body),
-                Some(preview::Body::Lines(l)) if l.grey
-            );
+            let grey = self.grey();
             if let Some((first, last)) = self.preview_need.take() {
                 return self.update(Message::PreviewLines(first, last));
             }
@@ -189,6 +308,10 @@ impl App {
         let preview::Body::Lines(l) = &p.body else {
             return Task::none();
         };
+        // Those of the file that is on its way out.
+        if self.standing.held {
+            return Task::none();
+        }
         if self.asking.is_some() {
             self.preview_need = Some((first, last));
             return Task::none();
@@ -210,7 +333,7 @@ impl App {
         if let Some(p) = self
             .shown
             .as_ref()
-            .filter(|p| p.more && self.asking.is_none())
+            .filter(|p| p.more && self.asking.is_none() && !self.standing.held)
         {
             let ask = p.ask.deeper();
             return self.read_preview(ask);
@@ -220,7 +343,8 @@ impl App {
 
     /// Show sheet `i` of a spreadsheet.
     pub(crate) fn preview_sheet(&mut self, i: usize) -> Task<Message> {
-        if let Some(p) = self.shown.as_ref().filter(|p| p.ask.part != Some(i)) {
+        let shown = self.shown.as_ref().filter(|_| !self.standing.held);
+        if let Some(p) = shown.filter(|p| p.ask.part != Some(i)) {
             let ask = preview::Ask {
                 part: Some(i),
                 depth: preview::FIRST_DEPTH,
@@ -330,6 +454,110 @@ mod tests {
             assert!(app.asking.is_none(), "from the cache");
             assert_eq!(app.markdown.len(), usize::from(i < 2));
         }
+    }
+
+    /// The name of the entry the pane shows, and of the file whose preview it has.
+    fn in_pane(app: &App) -> (Option<&str>, Option<&str>) {
+        let read = app.shown.as_ref().and_then(|p| p.ask.path.file_name());
+        let item = app.pane_item().map(|i| i.row.name.as_str());
+        (item, read.and_then(|n| n.to_str()))
+    }
+
+    /// `read_all`, but only the first file is.
+    fn read_first(names: &[&str]) -> (App, testkit::TempDir) {
+        let (app, dir) = read_all(names);
+        let _ = app.previews.let_go(app.shown.as_ref());
+        (app, dir)
+    }
+
+    #[test]
+    fn the_pane_keeps_an_entry_whole_until_the_next_one_is_read() {
+        let (mut app, _dir) = read_first(&["a.md", "b.md", "c.txt"]);
+        // Past b, whose preview is given up, to c.
+        let gone = app.update(Message::Select(1));
+        let task = app.update(Message::Select(2));
+        assert_eq!(in_pane(&app), (Some("a.md"), Some("a.md")));
+        assert!(!app.pane_waits());
+        assert_eq!(app.selected_item().unwrap().row.name, "c.txt");
+        // The end of the hold comes after the preview did, and changes nothing.
+        run(&mut app, task);
+        run(&mut app, gone);
+        assert_eq!(in_pane(&app), (Some("c.txt"), Some("c.txt")));
+    }
+
+    #[test]
+    fn a_file_slow_to_read_takes_the_pane_without_its_preview() {
+        let (mut app, _dir) = read_first(&["a.md", "b.md", "c.txt", "d.md"]);
+        let _ = app.update(Message::Select(1));
+        let hold = app.standing.hold;
+        let _ = app.update(Message::PaneWaited(hold));
+        assert_eq!(in_pane(&app), (Some("b.md"), None));
+        assert!(app.pane_waits());
+        // From here on the pane is at each file at once, until one is read.
+        let _ = app.update(Message::Select(2));
+        assert_eq!(in_pane(&app), (Some("c.txt"), None));
+        let task = app.update(Message::Select(3));
+        run(&mut app, task);
+        assert_eq!(in_pane(&app), (Some("d.md"), Some("d.md")));
+        // An earlier hold's end does not cut the next one short.
+        let _ = app.previews.let_go(app.shown.as_ref());
+        let _ = app.update(Message::Select(1));
+        let _ = app.update(Message::PaneWaited(hold));
+        assert_eq!(in_pane(&app), (Some("d.md"), Some("d.md")));
+    }
+
+    #[test]
+    fn a_file_gone_back_to_before_the_next_was_read_stays() {
+        let (mut app, _dir) = read_first(&["a.md", "b.md"]);
+        let task = app.update(Message::Select(1));
+        let _ = app.update(Message::Select(0));
+        assert!(app.asking.is_none() && !app.standing.held);
+        run(&mut app, task);
+        assert_eq!(in_pane(&app), (Some("a.md"), Some("a.md")));
+        assert_eq!(app.markdown.len(), 1);
+    }
+
+    /// What a file on its way out asks for, scrolled just then, is not read in the next one.
+    #[test]
+    fn a_file_on_its_way_out_reads_no_further() {
+        let (mut app, _dir) = read_first(&["a.txt", "b.txt"]);
+        app.preview_need = Some((3000, 3040));
+        let task = app.update(Message::Select(1));
+        let asked = app.asking.clone();
+        for more in [
+            Message::PreviewLines(3000, 3040),
+            Message::PreviewMore,
+            Message::PreviewSheet(1),
+        ] {
+            let _ = app.update(more);
+        }
+        assert!(app.preview_need.is_none() && app.asking == asked);
+        run(&mut app, task);
+        assert_eq!(in_pane(&app), (Some("b.txt"), Some("b.txt")));
+    }
+
+    /// Far down a long list the row itself is still to be fetched.
+    #[test]
+    fn the_pane_stays_while_the_entry_itself_is_read() {
+        let (mut app, _dir) = read_first(&["a.md", "b.md"]);
+        app.list.set_total(2 * list::PAGE);
+        let _ = app.update(Message::Select(list::PAGE + 5));
+        assert!(app.selected_item().is_none() && app.entry_to_come());
+        assert_eq!(in_pane(&app), (Some("a.md"), Some("a.md")));
+        let hold = app.standing.hold;
+        let _ = app.update(Message::PaneWaited(hold));
+        assert_eq!(in_pane(&app), (None, None));
+    }
+
+    /// A phone's page opens on the entry that was tapped, not on the last one.
+    #[test]
+    fn a_page_never_shows_the_entry_before() {
+        let (mut app, _dir) = read_first(&["a.md", "b.md"]);
+        app.width = 400.0;
+        app.page = true;
+        let _ = app.update(Message::Select(0));
+        let _ = app.update(Message::Select(1));
+        assert_eq!(in_pane(&app), (Some("b.md"), None));
     }
 
     /// The deepest Markdown shown is laid out, drawn and dropped on a stack of the size the
