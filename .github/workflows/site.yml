@@ -1,0 +1,87 @@
+# The website: the landing page and the docs, built by scripts/site.py. Pull requests that touch it
+# are built and checked for dead links; a push to main publishes it to GitHub Pages, and so does the
+# release workflow once a release is out, since the page then gets its download links.
+#
+# Off while the repository is private, and in forks. The first publish needs Settings > Pages >
+# Source set to "GitHub Actions", then a run of this workflow by hand.
+name: site
+
+on:
+  pull_request:
+    paths:
+      - "docs/**"
+      - "site/**"
+      - "scripts/site.py"
+      - "scripts/diagrams.py"
+      - "crates/ui/assets/**"
+      - ".github/workflows/site.yml"
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - "site/**"
+      - "scripts/site.py"
+      - "scripts/diagrams.py"
+      - "crates/ui/assets/**"
+      - ".github/workflows/site.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    if: ${{ !github.event.repository.private && github.repository == 'Neur0nz/dizzy-spell' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: mdBook
+        env:
+          VERSION: v0.5.4
+          SHA256: 3f28de05dafca9d0f2eab99c662116b0e37b89b1d96a08f8f430b9eeae958cd7
+        run: |
+          name="mdbook-${VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+          curl -sSfLo "$RUNNER_TEMP/$name" "https://github.com/rust-lang/mdBook/releases/download/${VERSION}/$name"
+          echo "${SHA256}  $RUNNER_TEMP/$name" | sha256sum --check --strict
+          mkdir "$RUNNER_TEMP/mdbook"
+          tar -xzf "$RUNNER_TEMP/$name" -C "$RUNNER_TEMP/mdbook"
+      # The page as it is now, and as it is after a release: whichever is not published is still
+      # checked.
+      - name: Build and check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          book="$RUNNER_TEMP/mdbook/mdbook"
+          if gh api "repos/${GITHUB_REPOSITORY}/releases/latest" >/dev/null 2>&1; then
+            python3 scripts/site.py build --mdbook "$book"
+            python3 scripts/site.py build --released --mdbook "$book"
+          else
+            python3 scripts/site.py build --released --mdbook "$book"
+            python3 scripts/site.py build --mdbook "$book"
+          fi
+      - if: ${{ github.event_name != 'pull_request' }}
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: target/site
+
+  publish:
+    needs: build
+    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@cd2ce8fcbc39b97be8ca5fce6e763baed58fa128 # v5.0.0

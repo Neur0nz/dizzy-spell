@@ -1,0 +1,31 @@
+# The docs site: docs/SUMMARY.md lists its pages. Build it with scripts/site.py, which puts it
+# beside the landing page.
+[book]
+title = "Dizzy Spell"
+description = "How to use Dizzy Spell, a file-name search for Windows and Linux, and how it works."
+language = "en"
+src = "../../docs"
+
+[build]
+create-missing = false
+
+# Links that leave docs/ go to the file on GitHub.
+[preprocessor.repo-links]
+command = "python3 ../../scripts/site.py links"
+
+[output.html]
+theme = "theme"
+default-theme = "light"
+preferred-dark-theme = "navy"
+additional-css = ["theme/docs.css"]
+additional-js = ["theme/docs.js"]
+git-repository-url = "https://github.com/Neur0nz/dizzy-spell"
+site-url = "/dizzy-spell/docs/"
+
+[output.html.print]
+enable = false
+
+[output.html.fold]
+enable = true
+level = 0
+

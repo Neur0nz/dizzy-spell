@@ -1,25 +1,25 @@
 # How the parts fit together
 
-One process, one saved index, no service. The crates and what each is for are in
-[CONTRIBUTING.md](../CONTRIBUTING.md#layout). This page follows a file name from the disk to the
-screen, and says where in the code each step lives. The comment at the top of each file named here
-has the detail.
+One process, one saved index, no service. This page follows a file name from the disk to the screen
+and says where in the code each step lives. [The algorithms](algorithms.md) explains how the hard
+steps are done, and [the crates](../CONTRIBUTING.md#layout) are listed with what each is for. The
+comment at the top of each file named here has the detail.
 
-```
- disk ──walk──▶ FirstIndex ──▶ base ──┐
-   │                                  ▼
-   └─changes──▶ watcher ──▶ writer ──▶ snapshot ──▶ cell ──▶ query ──▶ window, dizzy
-                              │
-                              └──▶ saved index: files + log
-```
+![From the disk to the screen: the first walk fills a first index and a watcher feeds a writer; both make snapshots, which every search reads](images/how/overview.svg)
+
+Two paths lead from the disk to a **snapshot**, which is one state of the index that never changes
+once made. The first walk builds one from nothing, in bulk. From then on a watcher says which
+folders changed, and one writer thread makes the next snapshot from the last. Every search reads
+one snapshot from start to end, so its rows and its count always agree, and it never waits for the
+writer.
 
 ## The index
 
-An index covers every root as one tree (`C:\Users` is `C:`, then `Users`). A **snapshot**
-(`index-core/src/snapshot.rs`) is an immutable state of it. A query runs on one snapshot from start
-to end, so its rows and its count always agree.
+An index covers every root as one tree (`C:\Users` is `C:`, then `Users`). A snapshot
+(`index-core/src/snapshot.rs`) is a **base** and what changed since it was made. The base is large
+and slow to make; the changes are small and quick to add to.
 
-A snapshot is a **base** and what changed since it was made.
+![What a snapshot holds: names, segments of rows and the order map, and beside them the new rows, deleted rows, new names and counts since](images/how/snapshot.svg)
 
 **Names** (`index-names`). Each distinct name is stored once, in a dictionary sorted by its
 lower-cased bytes, so a name's number is also its rank. Beside it:
@@ -49,21 +49,27 @@ One thread owns the writer (`writer.rs`, `thread.rs`). It applies what has queue
 a new snapshot, at most once every 50 ms. Everything in a snapshot is held in shared chunks, so
 publishing copies only the chunks that changed.
 
-- **Merge** (`merge.rs`): when about 30,000 rows have changed, the segments they touch are written
-  again, two at a time, so a merge never holds a second index in memory.
-- **Dictionary rewrite**: when the new names reach a sixteenth of the dictionary, the base is built
-  afresh. Every name's number changes, so this is kept rare.
+![Three snapshots over time: a search that began on the first keeps it alive until the search ends](images/how/publish.svg)
 
 Readers take the current snapshot from a lock-free cell (`index-cell`). A search never waits for
 the writer, and the writer never waits for a search, except that a merge gives readers up to two
 seconds to let go of the old segments.
+
+Changes pile up beside the base, and every search has to look at them, so now and then they are
+worked into it:
+
+- **Merge** (`merge.rs`): when about 30,000 rows have changed, the segments they touch are written
+  again, two at a time, so a merge never holds a second index in memory.
+- **Dictionary rewrite**: when the new names reach a sixteenth of the dictionary, the base is built
+  afresh. Every name's number changes, so this is kept rare.
 
 ## Queries
 
 `engine/src/query.rs` parses the text; its opening comment specifies the language. Then
 `index-core/src/rows/` finds the names that match and goes from names to rows one of two ways:
 *walk* the rows of the scope and test each one's name, or *expand* each matching name through the
-name lists. `rows/plan.rs` weighs the two. Both stop as soon as the rows on screen are known.
+name lists. `rows/plan.rs` weighs the two. Both stop as soon as the rows on screen are known
+([how](algorithms.md#from-names-to-rows)).
 
 Every shortcut can be switched off (`RowOptions`), which leaves a plain version that visits every
 row. The tests compare the two on generated trees; [harness.md](verification/harness.md) has the
@@ -90,8 +96,8 @@ How much of it is in memory depends on the limit and the layout chosen (`engine/
 | Tiny | almost nothing: a file of its own format, read a page at a time (`tiny/`), after plocate |
 | Auto | whichever of these fits the limit |
 
-An index on a hard drive is always held in memory, since a search that has to seek there takes up
-to about a second.
+An index on a hard drive is held in memory unless "Rows on disk" is chosen, since a search that has
+to seek there takes up to about a second.
 
 ## Reading the disk
 

@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="dg" viewBox="0 0 760 360" width="760" height="360" role="img" aria-labelledby="search-times-title search-times-desc">
+<title id="search-times-title">Time to the first rows, 20 million entries</title>
+<desc id="search-times-desc">Searches by name take under 1 ms; the slowest, everything sorted by size, takes 24.1 ms, over the 16.7 ms of one frame.</desc>
+<style>
+svg { --surface: #ffffff; --surface-raised: #f6f8fa; --surface-sunken: #e3e7ed; --hairline: #d3d8e0; --border-strong: #7a8394; --ink: #14181f; --ink-muted: #4f5969; --ink-faint: #667080; --spell: #1850b8; --spell-fill: #1850b8; --on-spell: #ffffff; --spell-soft: #dfe9fb; }
+@media (prefers-color-scheme: dark) { svg { --surface: #111317; --surface-raised: #181b20; --surface-sunken: #20242b; --hairline: #262a31; --border-strong: #6b7280; --ink: #f3f5f8; --ink-muted: #b8bfca; --ink-faint: #9098a5; --spell: #7aa9ff; --spell-fill: #2356c2; --on-spell: #ffffff; --spell-soft: #1c2b48; } }
+.dg text { font: 400 13px "IBM Plex Sans", system-ui, "Segoe UI", sans-serif; fill: var(--ink-muted); }
+.dg .n { font-weight: 600; font-size: 14px; fill: var(--ink); }
+.dg .h { font-weight: 600; font-size: 13px; fill: var(--ink); }
+.dg .s { font-size: 12px; }
+.dg .m { font-family: "IBM Plex Mono", ui-monospace, Consolas, monospace; font-size: 12.5px; }
+.dg .mk { font-family: "IBM Plex Mono", ui-monospace, Consolas, monospace; font-size: 12.5px; fill: var(--ink); }
+.dg .on { fill: var(--on-spell); }
+.dg .inv { fill: var(--surface); }
+.dg .c { text-anchor: middle; }
+.dg .e { text-anchor: end; }
+.dg .paper { fill: var(--surface); }
+.dg .box { fill: var(--surface-raised); stroke: var(--border-strong); }
+.dg .in { fill: var(--surface); stroke: var(--border-strong); }
+.dg .key { fill: var(--spell-soft); stroke: var(--spell); stroke-width: 1.5; }
+.dg .fill { fill: var(--spell-fill); }
+.dg .soft { fill: var(--spell-soft); }
+.dg .cell { fill: var(--surface-sunken); }
+.dg .dim { fill: var(--border-strong); }
+.dg .group { fill: none; stroke: var(--border-strong); stroke-dasharray: 5 4; }
+.dg .line { fill: none; stroke: var(--ink-faint); stroke-width: 1.5; }
+.dg .lead { fill: none; stroke: var(--spell); stroke-width: 2; }
+.dg .grid { fill: none; stroke: var(--hairline); }
+.dg .head { fill: var(--ink-faint); }
+.dg .ring { stroke: var(--surface); stroke-width: 2; }
+</style>
+<rect class="paper" width="760" height="360"/>
+<text class="s c" x="507.3" y="20">one frame at 60 Hz, 16.7 ms</text>
+<path class="group" d="M507.3 30 L507.3 348"/>
+<path class="grid" d="M200 40 L200 348"/>
+<text class="h e" x="188" y="63">config</text>
+<rect class="fill" x="200" y="52" width="6.4" height="16" rx="3"><title>config: 0.35 ms</title></rect>
+<text class="s" x="214.4" y="64">0.35 ms</text>
+<text class="h e" x="188" y="95">con</text>
+<rect class="fill" x="200" y="84" width="10.5" height="16" rx="3"><title>con: 0.57 ms</title></rect>
+<text class="s" x="218.5" y="96">0.57 ms</text>
+<text class="h e" x="188" y="127">lib so</text>
+<rect class="fill" x="200" y="116" width="14" height="16" rx="3"><title>lib so: 0.76 ms</title></rect>
+<text class="s" x="222" y="128">0.76 ms</text>
+<text class="h e" x="188" y="159">type:image</text>
+<rect class="fill" x="200" y="148" width="14.7" height="16" rx="3"><title>type:image: 0.8 ms</title></rect>
+<text class="s" x="222.7" y="160">0.8 ms</text>
+<text class="h e" x="188" y="191">size:&gt;10mb</text>
+<rect class="fill" x="200" y="180" width="47.8" height="16" rx="3"><title>size:&gt;10mb: 2.6 ms</title></rect>
+<text class="s" x="255.8" y="192">2.6 ms</text>
+<text class="h e" x="188" y="223">dm:2025</text>
+<rect class="fill" x="200" y="212" width="121.4" height="16" rx="3"><title>dm:2025: 6.6 ms</title></rect>
+<text class="s" x="329.4" y="224">6.6 ms</text>
+<text class="h e" x="188" y="255">lib, newest first</text>
+<rect class="fill" x="200" y="244" width="139.8" height="16" rx="3"><title>lib, newest first: 7.6 ms</title></rect>
+<text class="s" x="347.8" y="256">7.6 ms</text>
+<text class="h e" x="188" y="287">lib, largest first</text>
+<rect class="fill" x="200" y="276" width="377.2" height="16" rx="3"><title>lib, largest first: 20.5 ms</title></rect>
+<text class="s" x="585.2" y="288">20.5 ms</text>
+<text class="h e" x="188" y="319">everything, largest first</text>
+<rect class="fill" x="200" y="308" width="443.4" height="16" rx="3"><title>everything, largest first: 24.1 ms</title></rect>
+<text class="s" x="651.4" y="320">24.1 ms</text>
+</svg>

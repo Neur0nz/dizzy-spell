@@ -26,6 +26,7 @@ abd = "abd"
 hax = "hax"
 froms = "froms"
 entrys = "entrys"
+existant = "existant" # as mdBook spells one of its style variables
 # File formats and system names.
 odf = "odf"
 fof = "fof"

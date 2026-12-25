@@ -36,7 +36,7 @@ Each program is a single executable: put it anywhere and run it.
 - **Windows:** the programs are not signed yet, so SmartScreen may warn about an unknown publisher
   the first time.
 - **Linux:** `chmod +x` it first. Or unpack the tarball and run `./install.sh` (add `--dz` for the
-  [folder jump](docs/guide.md#jumping-to-folders)): it puts both programs in `~/.local/bin` and Dizzy
+  [folder jump](docs/guide/command-line.md#jumping-to-folders)): it puts both programs in `~/.local/bin` and Dizzy
   Spell in the applications menu, with no root, and `./install.sh --uninstall` takes them out again.
 - **Android:** there is an app too, which you build yourself for now: see
   [its readme](crates/android/README.md).
@@ -45,7 +45,7 @@ Each program is a single executable: put it anywhere and run it.
 
 - **Learns what you open.** The files you use most, for the words you typed, come above the rest.
 - **Forgives accents, case and the wrong keyboard.** `resume` finds `résumé`. With
-  [two layouts](docs/guide.md#two-keyboard-layouts) on, `ןמהםןבק`, typed while the keyboard was still
+  [two layouts](docs/guide/keyboard-layouts.md) on, `ןמהםןבק`, typed while the keyboard was still
   on Hebrew, finds `invoice`.
 - **Catches up without rereading the disk.** On Windows a restart reads the NTFS change journal and
   lists only the folders that changed while it was closed.
@@ -71,7 +71,7 @@ Each program is a single executable: put it anywhere and run it.
 | `in:projects`, `docs/report` | beneath a folder |
 | `*.pdf\|*.docx`, `regex:^\d{4}-` | either of two; a regular expression |
 
-The [guide](docs/guide.md) has the [whole syntax](docs/guide.md#search-syntax), the window and the
+The [guide](docs/README.md) has the [whole syntax](docs/guide/search-syntax.md), the window and the
 command line. `dizzy --help` lists the command line's options.
 
 ## How fast
@@ -86,13 +86,14 @@ command line. `dizzy --help` lists the command line's options.
 | Memory for a 20-million-entry Windows-like index | about 415 MB |
 | Peak memory while building it | about 1.1 GB |
 
-[docs/perf](docs/perf/README.md) says how these are measured, and how to measure your own computer.
+[The results](docs/perf/results.md) shows what more kinds of search cost and how to measure your own
+computer, and [the algorithms](docs/algorithms.md) explains, with pictures, why it is fast.
 
 ## Privacy
 
 Your files' names, what is in them and what you open stay on your computer. Only the copy that the
 Windows installer sets up goes online by itself: once a day it asks GitHub for a new version.
-[Where things are kept](docs/guide.md#where-things-are-kept) lists the app's files.
+[Where things are kept](docs/guide/files.md) lists the app's files.
 
 ## Contributing
 
