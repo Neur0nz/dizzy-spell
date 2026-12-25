@@ -6,11 +6,12 @@ What changed in each release of Dizzy Spell, newest first. The format follows
 here (see the `release` skill in `.claude/skills/`).
 
 Versions up to 0.4.0 came out before this repository was public, so they have no tag here. Most of
-0.5.0 was made before that too, so its entries name no pull requests.
+0.5.1 was made before that too, so its entries name no pull requests. 0.5.0 has a tag but nothing to
+download: its release was locked before the files were attached. 0.5.1 is the same program.
 
 ## [Unreleased]
 
-## [0.5.0] - 2026-12-25
+## [0.5.1] - 2026-12-25
 
 The first release anyone can download, and the first with an Android app.
 
@@ -190,5 +191,5 @@ voidtools Everything, with no admin rights, no installer and no service.
 - **Indexing settings:** folders to skip by name or path, and how unreadable folders are
   reported, saved and applied without a restart.
 
-[Unreleased]: https://github.com/Neur0nz/dizzy-spell/compare/v0.5.0...HEAD
-[0.5.0]: https://github.com/Neur0nz/dizzy-spell/releases/tag/v0.5.0
+[Unreleased]: https://github.com/Neur0nz/dizzy-spell/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/Neur0nz/dizzy-spell/releases/tag/v0.5.1

@@ -2,13 +2,15 @@
 # app: on Linux also a tarball with install.sh and an .rpm, on Windows also the installer and its
 # update packages. Each installer is then installed, used once and taken out again.
 #
-# A pushed version tag starts it, and so does publishing a release on GitHub with a new tag, since
-# that pushes the tag. What it built goes to the tag's GitHub release, which is made if there is
-# none. The release notes are the version's section of CHANGELOG.md (scripts/release_notes.py); a
-# release published with an empty description gets them filled in, and one with text keeps it.
+# Run by hand on `main` with "publish" ticked, it then makes the version's tag and its release on
+# GitHub. A pushed version tag does the same. The release notes are the version's section of
+# CHANGELOG.md (scripts/release_notes.py).
 #
-# Run by hand it does all of that but publish: a rehearsal, with the files as workflow artifacts. It
-# also starts the Android app on an emulator.
+# Do not make the release on GitHub's own page: a published release here is immutable, so it takes no
+# files afterwards, and its version number is used up. The first job stops when there is one.
+#
+# Run by hand without "publish" it is a rehearsal: all of that but the release, with the files as
+# workflow artifacts. It also starts the Android app on an emulator.
 #
 # The Android app is signed with the key in the secret ANDROID_SIGNING_KEY: a PEM file with the
 # private key and its certificate. Phones take an update only from the same key, so without the
@@ -17,6 +19,11 @@ name: release-build
 
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish this version for everyone (only on main; cannot be undone)"
+        type: boolean
+        default: false
   push:
     tags: ["v*"]
 
@@ -24,14 +31,47 @@ on:
 permissions:
   contents: read
 
-# Two runs of one tag would each replace the other's files in the release, and the update feed
-# could then name a package from the other run.
+# One at a time on a branch or tag, so that two runs never race to publish one version.
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  # Whether this run publishes, and what. It stops a release that could only fail at the end.
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.plan.outputs.publish }}
+      tag: ${{ steps.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            CHANGELOG.md
+            Cargo.toml
+            scripts/release_notes.py
+          sparse-checkout-cone-mode: false
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASKED: ${{ github.event_name == 'push' || inputs.publish }}
+        run: |
+          tag="v$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "publish=$ASKED" >> "$GITHUB_OUTPUT"
+          [ "$ASKED" = true ] || { echo "A rehearsal of $tag"; exit 0; }
+          case "$GITHUB_REF" in
+            refs/heads/main|"refs/tags/$tag") ;;
+            *) echo "::error::$tag is published from main or by a tag of that name, not from $GITHUB_REF"; exit 1 ;;
+          esac
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::there is a release $tag already, and it takes no more files: raise the version"; exit 1
+          fi
+          python3 scripts/release_notes.py notes "$tag" > /dev/null
+
   build:
+    needs: plan
     strategy:
       fail-fast: false
       matrix:
@@ -51,15 +91,11 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      # VERSION is the one the programs say, which a tag has to name; a rehearsal's installer gets
-      # its own, below that one.
+      # The version the programs say; a rehearsal's installer gets its own, below that one.
       - name: Version
         shell: bash
         run: |
           ver="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
-          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_NAME" != "v$ver" ]; then
-            echo "::error::the tag is $GITHUB_REF_NAME, but Cargo.toml says version $ver"; exit 1
-          fi
           echo "VERSION=$ver" >> "$GITHUB_ENV"
       - name: Build tools
         if: runner.os == 'Linux'
@@ -112,14 +148,15 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          PUBLISH: ${{ needs.plan.outputs.publish }}
         run: |
           ver="$VERSION"
-          [ "$GITHUB_EVENT_NAME" = push ] || ver="$VERSION-rehearsal.$GITHUB_RUN_NUMBER"
+          [ "$PUBLISH" = true ] || ver="$VERSION-rehearsal.$GITHUB_RUN_NUMBER"
           dotnet tool install -g vpk --version 1.2.161
           export PATH="$PATH:$USERPROFILE/.dotnet/tools"
           mkdir -p pack Releases
           cp dist/dizzy-spell.exe dist/dizzy.exe LICENSE-MIT LICENSE-APACHE dist/THIRD-PARTY-LICENSES.txt pack/
-          if [ "$GITHUB_EVENT_NAME" = push ]; then
+          if [ "$PUBLISH" = true ]; then
             vpk download github --repoUrl "https://github.com/${GITHUB_REPOSITORY}" --token "$GH_TOKEN" -o Releases \
               || echo "No earlier release to make deltas from"
           fi
@@ -143,6 +180,7 @@ jobs:
 
   # The Android app, for phones. The debug key signs it here, as in any build of it.
   android:
+    needs: plan
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -250,8 +288,8 @@ jobs:
   # Only in a rehearsal: an emulator is too moody to hold a release back. Google's x86-64 system
   # images run a phone's ARM programs, so this is the file people get.
   try-android:
-    if: github.event_name == 'workflow_dispatch'
-    needs: android
+    if: needs.plan.outputs.publish != 'true'
+    needs: [plan, android]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -290,8 +328,8 @@ jobs:
           if-no-files-found: ignore
 
   publish:
-    if: github.event_name == 'push'
-    needs: [build, sign-android, try-windows, try-linux]
+    if: needs.plan.outputs.publish == 'true'
+    needs: [plan, build, sign-android, try-windows, try-linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -329,29 +367,16 @@ jobs:
             done
           done
           ls -l out
-      - name: Release notes from the changelog
-        shell: bash
-        run: |
-          if python3 scripts/release_notes.py notes "${GITHUB_REF_NAME}" > notes.md; then
-            echo "NOTES=--notes-file=notes.md" >> "$GITHUB_ENV"
-          else
-            echo "::warning::CHANGELOG.md has no section for ${GITHUB_REF_NAME}; using GitHub's generated notes"
-            echo "NOTES=--generate-notes" >> "$GITHUB_ENV"
-          fi
+      # `gh release create` uploads to a draft and publishes it once every file is there: a published
+      # release takes none. It makes the tag too, when this run was not started by one.
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
         run: |
-          if gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-            gh release upload "${GITHUB_REF_NAME}" out/* --repo "${GITHUB_REPOSITORY}" --clobber
-            body="$(gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --json body --jq .body)"
-            if [ -z "${body//[[:space:]]/}" ] && [ "${NOTES}" = --notes-file=notes.md ]; then
-              gh release edit "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --notes-file notes.md
-            fi
-          else
-            gh release create "${GITHUB_REF_NAME}" out/* --repo "${GITHUB_REPOSITORY}" \
-              --title "Dizzy Spell ${GITHUB_REF_NAME}" "${NOTES}"
-          fi
+          python3 scripts/release_notes.py notes "$TAG" > notes.md
+          gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Dizzy Spell $TAG" --notes-file notes.md
 
   # A release made with this workflow's token starts no other workflow, so the website, which now has
   # downloads to link to, is asked for here.
