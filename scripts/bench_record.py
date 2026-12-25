@@ -10,7 +10,8 @@ scripts/bench_history.py; not a command of its own. A record:
      "utc": "2026-12-05T10:15:00Z",
      "machine": "cloud-4c", "machine_source": "DIZZY_MACHINE",
      "os": "Linux-6.18...-x86_64", "cpus": 4, "cpu": "...", "rustc": "rustc 1.100.1 (...)",
-     "profile": "release", "command": ["target/release/examples/perf", "core", ...],
+     "profile": "release",
+     "command": ["target/release/examples/perf", "core", ...],     # never pushed: it names folders
      "runs": 1,
      "scenarios": {"<scenario>": {"<metric>": <number>, ...}, ...},
      "ranges": {"<scenario>": {"<metric>": [min, max]}}        # only over several runs
