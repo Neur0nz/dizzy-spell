@@ -3,6 +3,7 @@
 
 use super::*;
 
+use appcore::running::{self, Place};
 use global_hotkey::hotkey::HotKey;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -69,167 +70,57 @@ enum Answer {
     Odd,
 }
 
-/// Where the copies meet. On Unix a private folder holding the socket and a lock file; on
-/// Windows a named pipe that only this user can open.
-#[derive(Debug, Clone)]
-struct Place {
-    #[cfg(unix)]
-    dir: std::path::PathBuf,
-    #[cfg(windows)]
-    pipe: String,
-}
-
-/// This user's place: the runtime folder, or a private folder in the temporary one.
+/// Listen, once nothing answered: a socket file left there is a crashed copy's. Called with the
+/// lock held, so that no other copy is binding at the same moment.
 #[cfg(unix)]
-fn place() -> io::Result<Place> {
-    let dir = match std::env::var_os("XDG_RUNTIME_DIR") {
-        // The runtime folder is the user's own, made by the system with mode 0700.
-        Some(d) if !d.is_empty() => std::path::PathBuf::from(d),
-        _ => {
-            let user = std::env::var("USER").unwrap_or_else(|_| "user".into());
-            private_dir(&std::env::temp_dir().join(format!("dizzy-spell-{user}")))?
-        }
-    };
-    if !dir.is_dir() {
-        return Err(io::ErrorKind::NotFound.into());
-    }
-    Ok(Place { dir })
-}
-
-/// This user's pipe, named with the user's SID.
-#[cfg(windows)]
-fn place() -> io::Result<Place> {
-    let sid = win::user_sid().ok_or_else(|| io::Error::other("no user SID"))?;
-    Ok(Place {
-        pipe: format!("dizzy-spell-{sid}"),
-    })
-}
-
-/// `dir`, made with mode 0700 if it is not there. Anyone can make a folder in the temporary
-/// one, so it is used only if it is a real folder (not a link), this user's, and closed to
-/// everyone else.
-#[cfg(unix)]
-fn private_dir(dir: &std::path::Path) -> io::Result<std::path::PathBuf> {
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
-    match std::fs::DirBuilder::new().mode(0o700).create(dir) {
-        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
+fn listen(place: &Place) -> io::Result<Listener> {
+    let path = place.socket();
+    match std::fs::remove_file(&path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
         _ => {}
     }
-    let meta = std::fs::symlink_metadata(dir)?;
-    // SAFETY: geteuid has no preconditions and cannot fail.
-    let me = unsafe { libc::geteuid() };
-    if meta.file_type().is_dir() && meta.uid() == me && meta.mode() & 0o077 == 0 {
-        Ok(dir.to_path_buf())
-    } else {
-        Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            format!("{} is not a private folder of this user", dir.display()),
-        ))
-    }
+    ListenerOptions::new()
+        .name(path.as_path().to_fs_name::<GenericFilePath>()?)
+        .create_sync()
 }
 
-/// What a connection to the place is: a socket on Unix, a pipe opened as a file on Windows.
-#[cfg(unix)]
-type Conn = std::os::unix::net::UnixStream;
+/// Listen on a pipe that this user owns and alone can open. Creating it fails if the name is
+/// taken, by a running copy or by anyone else.
 #[cfg(windows)]
-type Conn = std::fs::File;
-
-#[cfg(unix)]
-impl Place {
-    fn socket(&self) -> std::path::PathBuf {
-        self.dir.join("dizzy-spell.sock")
-    }
-
-    fn connect(&self) -> io::Result<Conn> {
-        Conn::connect(self.socket())
-    }
-
-    /// Listen, once nothing answered: a socket file left there is a crashed copy's. Called with
-    /// the lock held, so that no other copy is binding at the same moment.
-    fn listen(&self) -> io::Result<Listener> {
-        let path = self.socket();
-        match std::fs::remove_file(&path) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-            _ => {}
-        }
-        ListenerOptions::new()
-            .name(path.as_path().to_fs_name::<GenericFilePath>()?)
-            .create_sync()
-    }
-
-    /// Take the lock that lets one starting copy at a time decide whether to run, within
-    /// `wait`. Held until the returned file is dropped.
-    fn lock(&self, wait: Duration) -> io::Result<std::fs::File> {
-        use std::os::unix::fs::OpenOptionsExt;
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .mode(0o600)
-            .open(self.dir.join("dizzy-spell.lock"))?;
-        let since = Instant::now();
-        loop {
-            match file.try_lock() {
-                Ok(()) => return Ok(file),
-                Err(std::fs::TryLockError::WouldBlock) if since.elapsed() < wait => {
-                    std::thread::sleep(Duration::from_millis(50));
-                }
-                Err(std::fs::TryLockError::WouldBlock) => {
-                    return Err(io::ErrorKind::WouldBlock.into())
-                }
-                Err(std::fs::TryLockError::Error(e)) => return Err(e),
-            }
-        }
-    }
+fn listen(place: &Place) -> io::Result<Listener> {
+    use interprocess::os::windows::{
+        local_socket::ListenerOptionsExt, security_descriptor::SecurityDescriptor,
+    };
+    let sid = running::user_sid().ok_or_else(|| io::Error::other("no user SID"))?;
+    let sddl = widestring::U16CString::from_str(format!("O:{sid}D:P(A;;GA;;;{sid})"))
+        .map_err(io::Error::other)?;
+    ListenerOptions::new()
+        .name(place.pipe.as_str().to_ns_name::<GenericNamespaced>()?)
+        .security_descriptor(SecurityDescriptor::deserialize(&sddl)?)
+        .create_sync()
 }
 
-#[cfg(windows)]
-impl Place {
-    /// Open the pipe for identification only, so that whatever answers cannot act as this
-    /// user, and only if this user made it.
-    fn connect(&self) -> io::Result<Conn> {
-        use std::os::windows::fs::OpenOptionsExt;
-        use windows_sys::Win32::Foundation::ERROR_PIPE_BUSY;
-        use windows_sys::Win32::Storage::FileSystem::SECURITY_IDENTIFICATION;
-        let path = format!(r"\\.\pipe\{}", self.pipe);
-        let mut busy = 0;
-        let pipe = loop {
-            let open = std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .security_qos_flags(SECURITY_IDENTIFICATION)
-                .open(&path);
-            match open {
-                // Between two connections the listener has no free instance for a moment.
-                Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) && busy < 20 => {
-                    busy += 1;
-                    std::thread::sleep(Duration::from_millis(50));
-                }
-                open => break open?,
+/// Take the lock that lets one starting copy at a time decide whether to run, within `wait`.
+/// Held until the returned file is dropped.
+#[cfg(unix)]
+fn lock(place: &Place, wait: Duration) -> io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(place.dir.join("dizzy-spell.lock"))?;
+    let since = Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(std::fs::TryLockError::WouldBlock) if since.elapsed() < wait => {
+                std::thread::sleep(Duration::from_millis(50));
             }
-        };
-        if !win::owned_by_me(&pipe) {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "the pipe is another user's",
-            ));
+            Err(std::fs::TryLockError::WouldBlock) => return Err(io::ErrorKind::WouldBlock.into()),
+            Err(std::fs::TryLockError::Error(e)) => return Err(e),
         }
-        Ok(pipe)
-    }
-
-    /// Listen on a pipe that this user owns and alone can open. Creating it fails if the name
-    /// is taken, by a running copy or by anyone else.
-    fn listen(&self) -> io::Result<Listener> {
-        use interprocess::os::windows::{
-            local_socket::ListenerOptionsExt, security_descriptor::SecurityDescriptor,
-        };
-        let sid = win::user_sid().ok_or_else(|| io::Error::other("no user SID"))?;
-        let sddl = widestring::U16CString::from_str(format!("O:{sid}D:P(A;;GA;;;{sid})"))
-            .map_err(io::Error::other)?;
-        ListenerOptions::new()
-            .name(self.pipe.as_str().to_ns_name::<GenericNamespaced>()?)
-            .security_descriptor(SecurityDescriptor::deserialize(&sddl)?)
-            .create_sync()
     }
 }
 
@@ -290,7 +181,7 @@ pub enum Instance {
 
 /// Become the one running copy, or hand `cmd` to the one that is.
 pub fn claim(cmd: Cmd) -> Instance {
-    match place() {
+    match Place::make() {
         Ok(place) => claim_at(&place, cmd, &STOPPING, STOP_WAIT),
         Err(_) => Instance::First,
     }
@@ -301,7 +192,7 @@ pub fn claim(cmd: Cmd) -> Instance {
 fn claim_at(place: &Place, cmd: Cmd, stop: &'static AtomicBool, stop_wait: Duration) -> Instance {
     // One starting copy at a time decides, so that two started together cannot both listen.
     #[cfg(unix)]
-    let _lock = match place.lock(stop_wait + ANSWER_WAIT * 3) {
+    let _lock = match lock(place, stop_wait + ANSWER_WAIT * 3) {
         Ok(lock) => lock,
         Err(_) => return Instance::First,
     };
@@ -318,7 +209,7 @@ fn claim_at(place: &Place, cmd: Cmd, stop: &'static AtomicBool, stop_wait: Durat
             Answer::Stopping | Answer::Odd => return Instance::First,
         }
     }
-    let listener = match place.listen() {
+    let listener = match listen(place) {
         Ok(l) => l,
         // On Windows another copy started at the same moment may have won.
         Err(_) if hand(place, cmd) == Answer::Took => return Instance::Handed,
@@ -348,15 +239,18 @@ pub fn listening() -> bool {
     LISTENING.load(Ordering::SeqCst)
 }
 
-/// Read one request and answer it: "ok" once it is passed on, "stopping" if this copy is.
+/// Read one request and answer it: "ok" once it is passed on, "stopping" if this copy is. What
+/// the command line asks of the index is answered here too, without the windows
+/// (`running::answer`).
 fn answer(conn: Stream, stop: &AtomicBool) {
     let mut reader = BufReader::new(conn);
     let mut line = String::new();
-    // A request is one short word.
+    // A request is one short word, and a question's first line is no longer.
     if reader.by_ref().take(64).read_line(&mut line).is_err() {
         return;
     }
     let Some(cmd) = Cmd::from_word(&line) else {
+        running::answer(&line, &mut reader, stop.load(Ordering::SeqCst));
         return;
     };
     let reply: &[u8] = if stop.load(Ordering::SeqCst) {
@@ -367,98 +261,6 @@ fn answer(conn: Stream, stop: &AtomicBool) {
     };
     let conn = reader.get_mut();
     let _ = conn.write_all(reply).and_then(|_| conn.flush());
-}
-
-/// This user's SID and who owns a pipe, from the Windows security API.
-#[cfg(windows)]
-mod win {
-    use std::os::windows::io::AsRawHandle;
-    use std::ptr::null_mut;
-    use std::sync::OnceLock;
-
-    use windows_sys::core::PWSTR;
-    use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE};
-    use windows_sys::Win32::Security::Authorization::{
-        ConvertSidToStringSidW, GetSecurityInfo, SE_KERNEL_OBJECT,
-    };
-    use windows_sys::Win32::Security::{
-        GetTokenInformation, TokenUser, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
-        TOKEN_QUERY, TOKEN_USER,
-    };
-    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
-
-    /// This user's SID as text, such as `S-1-5-21-…`.
-    pub fn user_sid() -> Option<&'static str> {
-        static SID: OnceLock<Option<String>> = OnceLock::new();
-        SID.get_or_init(read_user_sid).as_deref()
-    }
-
-    fn read_user_sid() -> Option<String> {
-        let mut token: HANDLE = null_mut();
-        // SAFETY: the current process's pseudo-handle; `token` gets a handle, closed below.
-        if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
-            return None;
-        }
-        let mut len = 0u32;
-        // SAFETY: asks only for the size, with no buffer.
-        unsafe { GetTokenInformation(token, TokenUser, null_mut(), 0, &mut len) };
-        // In u64s, for TOKEN_USER's alignment.
-        let mut buf = vec![0u64; (len as usize).div_ceil(8)];
-        // SAFETY: `buf` holds at least `len` bytes.
-        let read = unsafe {
-            GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), len, &mut len)
-        };
-        // SAFETY: `token` is open and closed once.
-        unsafe { CloseHandle(token) };
-        if read == 0 {
-            return None;
-        }
-        // SAFETY: on success `buf` starts with a TOKEN_USER whose SID points into `buf`.
-        unsafe { sid_text((*buf.as_ptr().cast::<TOKEN_USER>()).User.Sid) }
-    }
-
-    /// # Safety
-    /// `sid` must point to a valid SID.
-    unsafe fn sid_text(sid: PSID) -> Option<String> {
-        let mut text: PWSTR = null_mut();
-        // SAFETY: by the caller, `sid` is valid; `text` gets a LocalAlloc'd string.
-        unsafe {
-            if ConvertSidToStringSidW(sid, &mut text) == 0 {
-                return None;
-            }
-            crate::win::take_text(text)
-        }
-    }
-
-    /// Whether this user owns the pipe that `pipe` is open on.
-    pub fn owned_by_me(pipe: &std::fs::File) -> bool {
-        let Some(me) = user_sid() else {
-            return false;
-        };
-        let mut owner: PSID = null_mut();
-        let mut sd: PSECURITY_DESCRIPTOR = null_mut();
-        // SAFETY: an open handle; `owner` points into `sd`, which is freed below.
-        let err = unsafe {
-            GetSecurityInfo(
-                pipe.as_raw_handle(),
-                SE_KERNEL_OBJECT,
-                OWNER_SECURITY_INFORMATION,
-                &mut owner,
-                null_mut(),
-                null_mut(),
-                null_mut(),
-                &mut sd,
-            )
-        };
-        if err != 0 {
-            return false;
-        }
-        // SAFETY: `owner` is the valid SID GetSecurityInfo returned.
-        let mine = unsafe { sid_text(owner) }.is_some_and(|s| s == me);
-        // SAFETY: allocated by GetSecurityInfo, freed once.
-        unsafe { LocalFree(sd) };
-        mine
-    }
 }
 
 // ---------- hotkey and tray ----------
@@ -1013,7 +815,7 @@ mod tests {
         let dir = testkit::TempDir::new();
         #[cfg(unix)]
         let place = Place {
-            dir: private_dir(&dir.join("place")).unwrap(),
+            dir: dir.to_path_buf(),
         };
         // No other test has a folder of this name while this one runs.
         #[cfg(windows)]
@@ -1063,7 +865,7 @@ mod tests {
     #[test]
     fn a_copy_that_does_not_answer_is_left_its_place_and_this_one_runs_alone() {
         let place = test_place();
-        let listener = place.listen().unwrap();
+        let listener = listen(&place).unwrap();
         std::thread::spawn(move || {
             let mut held = Vec::new();
             for (i, conn) in listener.incoming().flatten().enumerate() {
@@ -1105,7 +907,7 @@ mod tests {
     #[test]
     fn a_later_copy_waits_for_one_that_is_stopping_and_then_takes_over() {
         let place = test_place();
-        let listener = place.listen().unwrap();
+        let listener = listen(&place).unwrap();
         let (ready, gone) = mpsc::channel();
         // The old copy, stopping: it answers as a copy does (reading each request before
         // its answer, so no caller finds the line closed under it), three times, then goes.
@@ -1165,34 +967,5 @@ mod tests {
             Instance::First
         ));
         assert_eq!(hand(&place, Cmd::Show), Answer::Took);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn the_fallback_folder_must_be_a_private_folder_of_this_user() {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        let base = testkit::TempDir::new();
-        let fresh = base.join("fresh");
-        assert!(private_dir(&fresh).is_ok());
-        assert_eq!(std::fs::metadata(&fresh).unwrap().mode() & 0o777, 0o700);
-        // Again, as it is there now.
-        assert!(private_dir(&fresh).is_ok());
-
-        let open = base.join("open");
-        std::fs::create_dir(&open).unwrap();
-        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o777)).unwrap();
-        assert!(private_dir(&open).is_err());
-
-        let link = base.join("link");
-        std::os::unix::fs::symlink(&fresh, &link).unwrap();
-        assert!(private_dir(&link).is_err());
-
-        // Another user's: only root can make one to try.
-        let theirs = base.join("theirs");
-        std::fs::create_dir(&theirs).unwrap();
-        std::fs::set_permissions(&theirs, std::fs::Permissions::from_mode(0o700)).unwrap();
-        if std::os::unix::fs::chown(&theirs, Some(4242), None).is_ok() {
-            assert!(private_dir(&theirs).is_err());
-        }
     }
 }
