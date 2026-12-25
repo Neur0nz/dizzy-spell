@@ -29,8 +29,8 @@ disk space, what is running, settings.
 
 ## Deleting
 
-Delete moves the file or folder you clicked or moved to into the Recycle Bin (Trash on Linux), as
-"Move to Recycle Bin" in its menu does. Its row fades at once and goes from the results as soon as
+Among the results, Delete moves the file or folder you clicked or moved to into the Recycle Bin
+(Trash on Linux), as "Move to the Recycle Bin" in its menu does. Its row fades at once and goes from the results as soon as
 it is off the disk. While there is text after the cursor in the search box, the key deletes that
 instead. Where the bin cannot take it (a USB stick or a network share, a bin that is turned off, a
 file larger than the bin) the window says why and asks before it deletes anything for good.
