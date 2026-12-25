@@ -144,16 +144,13 @@ pub fn run_command(command: &str, dir: &Path) -> Result<(), String> {
         .map_err(|e| format!("Could not start a terminal: {e}"))
 }
 
-/// `SHFileOperation` with undo: into the Recycle Bin. Where the drive has none (most network
-/// shares), Windows asks before deleting for good (`FOF_WANTNUKEWARNING`).
+/// `path` into the Recycle Bin through `SHFileOperation`: slow (it starts the shell's whole copy
+/// engine, and goes through every file of a folder), but it asks for administrator rights where
+/// they are needed. Where there is no bin it asks before deleting for good
+/// (`FOF_WANTNUKEWARNING`).
 pub fn trash(path: &Path) -> Result<(), String> {
-    trash_all(&[path])
-}
-
-/// `trash` for all of `paths` in one operation.
-pub fn trash_all<P: AsRef<Path>>(paths: &[P]) -> Result<(), String> {
-    // A name after the other, and an empty one at the end.
-    let mut from: Vec<u16> = paths.iter().flat_map(|p| wide(p.as_ref())).collect();
+    // One name, and an empty one at the end.
+    let mut from = wide(path);
     from.push(0);
     let mut op = SHFILEOPSTRUCTW {
         hwnd: std::ptr::null_mut(),
@@ -172,7 +169,7 @@ pub fn trash_all<P: AsRef<Path>>(paths: &[P]) -> Result<(), String> {
             "Windows could not move it to the Recycle Bin (error {r:#x})"
         ))
     } else if op.fAnyOperationsAborted != 0 {
-        Err("Kept: not moved to the Recycle Bin".into())
+        Err("it was not moved to the Recycle Bin".into())
     } else {
         Ok(())
     }

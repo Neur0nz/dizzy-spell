@@ -212,9 +212,14 @@ impl App {
                 | Press::Tab
                 | Press::ShiftTab
                 | Press::Left
-                | Press::Backspace
-                | Press::Delete
-                | Press::ShiftDelete => {}
+                | Press::Backspace => {}
+                // The menu is of what these take away.
+                Press::Delete | Press::ShiftDelete => {
+                    if m.kind == MenuKind::Item && self.deleting.is_none() {
+                        let close = self.close_menu();
+                        return Task::batch([close, self.press(key)]);
+                    }
+                }
                 Press::CtrlF if m.kind == MenuKind::Filter => return self.close_menu(),
                 // Filters are of files.
                 Press::CtrlF | Press::CtrlS if self.procs.is_some() => {}
@@ -300,12 +305,9 @@ impl App {
             Press::F12 => self.update(Message::Shell(ForShell::ToggleTheme)),
             Press::CtrlComma => self.update(Message::OpenSettings),
             Press::CtrlO if self.summon => Task::done(Message::Shell(ForShell::OpenFull)),
-            Press::CtrlO
-            | Press::Left
-            | Press::Right
-            | Press::Backspace
-            | Press::Delete
-            | Press::ShiftDelete => Task::none(),
+            Press::CtrlO | Press::Left | Press::Right | Press::Backspace => Task::none(),
+            Press::Delete => self.delete_key(false),
+            Press::ShiftDelete => self.delete_key(true),
             Press::CtrlShiftD if space::offered() => {
                 Task::done(Message::Shell(ForShell::OpenSpace(None, String::new())))
             }

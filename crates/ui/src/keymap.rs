@@ -26,7 +26,8 @@ pub(crate) fn on_event(
             ..
         }) => {
             // Held down, Enter would answer the menu or the question that it has just opened.
-            if repeat && matches!(key, Key::Named(Named::Enter)) {
+            // And Delete would take one file after another.
+            if repeat && matches!(key, Key::Named(Named::Enter | Named::Delete)) {
                 return None;
             }
             let ctrl = modifiers.control();

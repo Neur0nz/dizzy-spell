@@ -736,6 +736,9 @@ impl App {
 
     /// What the open menu is about, by name.
     pub(crate) fn menu_is_of(&self) -> Option<String> {
+        if let Some(doomed) = &self.deleting {
+            return Some(doomed.row.name.clone());
+        }
         match &self.procs {
             Some(w) => (w.about.as_ref()).map(|a| data::shown(&a.line.name).into_owned()),
             None => self.selected_item().map(|i| i.name.to_string()),

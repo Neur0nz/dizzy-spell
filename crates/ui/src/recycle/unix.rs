@@ -6,6 +6,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use super::{Bin, Synced};
+use appcore::actions::Stays;
 use appcore::aside::{Reach, Stamp};
 
 pub fn stamp(path: &Path) -> io::Result<Stamp> {
@@ -99,6 +100,19 @@ pub fn bin(_: &Path) -> Bin {
         true => Bin::Takes(None),
         false => Bin::Refuses,
     }
+}
+
+pub fn throw(path: &Path) -> Result<(), Stays> {
+    #[cfg(target_os = "linux")]
+    return trash::delete(path).map_err(|e| match e {
+        // Of a folder that is not the entry's: the drive has no place for a trash of its own.
+        trash::Error::FileSystem { path: at, source } if !at.starts_with(path) => {
+            Stays::NoBin(format!("no trash can be used on its drive ({source})"))
+        }
+        e => Stays::Trouble(e.to_string()),
+    });
+    #[cfg(not(target_os = "linux"))]
+    Err(Stays::Trouble("there is no bin on this system".into()))
 }
 
 pub fn move_all(paths: &[PathBuf]) -> Result<(), String> {

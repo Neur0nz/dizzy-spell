@@ -99,7 +99,7 @@ fn place() -> io::Result<Place> {
 /// This user's pipe, named with the user's SID.
 #[cfg(windows)]
 fn place() -> io::Result<Place> {
-    let sid = win::user_sid().ok_or_else(|| io::Error::other("no user SID"))?;
+    let sid = crate::win::user::sid().ok_or_else(|| io::Error::other("no user SID"))?;
     Ok(Place {
         pipe: format!("dizzy-spell-{sid}"),
     })
@@ -208,7 +208,7 @@ impl Place {
                 open => break open?,
             }
         };
-        if !win::owned_by_me(&pipe) {
+        if !crate::win::user::owns_pipe(&pipe) {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 "the pipe is another user's",
@@ -223,7 +223,7 @@ impl Place {
         use interprocess::os::windows::{
             local_socket::ListenerOptionsExt, security_descriptor::SecurityDescriptor,
         };
-        let sid = win::user_sid().ok_or_else(|| io::Error::other("no user SID"))?;
+        let sid = crate::win::user::sid().ok_or_else(|| io::Error::other("no user SID"))?;
         let sddl = widestring::U16CString::from_str(format!("O:{sid}D:P(A;;GA;;;{sid})"))
             .map_err(io::Error::other)?;
         ListenerOptions::new()
@@ -367,98 +367,6 @@ fn answer(conn: Stream, stop: &AtomicBool) {
     };
     let conn = reader.get_mut();
     let _ = conn.write_all(reply).and_then(|_| conn.flush());
-}
-
-/// This user's SID and who owns a pipe, from the Windows security API.
-#[cfg(windows)]
-mod win {
-    use std::os::windows::io::AsRawHandle;
-    use std::ptr::null_mut;
-    use std::sync::OnceLock;
-
-    use windows_sys::core::PWSTR;
-    use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE};
-    use windows_sys::Win32::Security::Authorization::{
-        ConvertSidToStringSidW, GetSecurityInfo, SE_KERNEL_OBJECT,
-    };
-    use windows_sys::Win32::Security::{
-        GetTokenInformation, TokenUser, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
-        TOKEN_QUERY, TOKEN_USER,
-    };
-    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
-
-    /// This user's SID as text, such as `S-1-5-21-…`.
-    pub fn user_sid() -> Option<&'static str> {
-        static SID: OnceLock<Option<String>> = OnceLock::new();
-        SID.get_or_init(read_user_sid).as_deref()
-    }
-
-    fn read_user_sid() -> Option<String> {
-        let mut token: HANDLE = null_mut();
-        // SAFETY: the current process's pseudo-handle; `token` gets a handle, closed below.
-        if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
-            return None;
-        }
-        let mut len = 0u32;
-        // SAFETY: asks only for the size, with no buffer.
-        unsafe { GetTokenInformation(token, TokenUser, null_mut(), 0, &mut len) };
-        // In u64s, for TOKEN_USER's alignment.
-        let mut buf = vec![0u64; (len as usize).div_ceil(8)];
-        // SAFETY: `buf` holds at least `len` bytes.
-        let read = unsafe {
-            GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), len, &mut len)
-        };
-        // SAFETY: `token` is open and closed once.
-        unsafe { CloseHandle(token) };
-        if read == 0 {
-            return None;
-        }
-        // SAFETY: on success `buf` starts with a TOKEN_USER whose SID points into `buf`.
-        unsafe { sid_text((*buf.as_ptr().cast::<TOKEN_USER>()).User.Sid) }
-    }
-
-    /// # Safety
-    /// `sid` must point to a valid SID.
-    unsafe fn sid_text(sid: PSID) -> Option<String> {
-        let mut text: PWSTR = null_mut();
-        // SAFETY: by the caller, `sid` is valid; `text` gets a LocalAlloc'd string.
-        unsafe {
-            if ConvertSidToStringSidW(sid, &mut text) == 0 {
-                return None;
-            }
-            crate::win::take_text(text)
-        }
-    }
-
-    /// Whether this user owns the pipe that `pipe` is open on.
-    pub fn owned_by_me(pipe: &std::fs::File) -> bool {
-        let Some(me) = user_sid() else {
-            return false;
-        };
-        let mut owner: PSID = null_mut();
-        let mut sd: PSECURITY_DESCRIPTOR = null_mut();
-        // SAFETY: an open handle; `owner` points into `sd`, which is freed below.
-        let err = unsafe {
-            GetSecurityInfo(
-                pipe.as_raw_handle(),
-                SE_KERNEL_OBJECT,
-                OWNER_SECURITY_INFORMATION,
-                &mut owner,
-                null_mut(),
-                null_mut(),
-                null_mut(),
-                &mut sd,
-            )
-        };
-        if err != 0 {
-            return false;
-        }
-        // SAFETY: `owner` is the valid SID GetSecurityInfo returned.
-        let mine = unsafe { sid_text(owner) }.is_some_and(|s| s == me);
-        // SAFETY: allocated by GetSecurityInfo, freed once.
-        unsafe { LocalFree(sd) };
-        mine
-    }
 }
 
 // ---------- hotkey and tray ----------

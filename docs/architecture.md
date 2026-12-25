@@ -110,7 +110,8 @@ to seek there takes up to about a second.
 - **Changes** (`watch/`). An event never says what a folder holds now, only that something
   happened. So each one becomes "list this folder again", and a listing is applied as "this folder
   holds exactly this". Events may come late, twice or merged, and a lost one is repaired by listing
-  more.
+  more. What the program itself deleted does not wait for that: the watcher is told
+  (`Engine::gone`), sees that it is off the disk, and takes it out.
 - **Restarts** (`journal.rs`). On NTFS the change journal names the folders that changed while the
   app was closed, and only those are listed. Elsewhere the folders are walked again, behind an
   index that already answers.

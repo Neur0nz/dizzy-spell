@@ -198,6 +198,14 @@ pub(crate) fn query_line(app: &App) -> El<'_> {
         .ghost(ghost.map(|g| (g.to_string(), Message::TakeGhost)))
         .on_input(Message::QueryChanged)
         .before((total > 0).then_some(Message::TakeBack))
+        // The results' own keys; what they are of is chosen without leaving the field. The disk
+        // space window's list has the focus itself.
+        .after(app.space.is_none().then_some(|shift| {
+            Message::Key(match shift {
+                true => appcore::keys::Press::ShiftDelete,
+                false => appcore::keys::Press::Delete,
+            })
+        }))
         // Each filter typed as text (`content:"my text"`) reads as one piece, apart from the
         // words around it, as the tokens before the field do.
         .marks(

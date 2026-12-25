@@ -15,9 +15,11 @@ pub fn main() -> iced::Result {
     #[cfg(windows)]
     {
         let mut a = std::env::args_os().skip(1);
-        if a.next().is_some_and(|s| s == shellmenu::SWITCH) {
+        let switch = a.next().unwrap_or_default();
+        let waits = switch == shellmenu::READY;
+        if waits || switch == shellmenu::SWITCH {
             if let Some(path) = a.next() {
-                shellmenu::helper(Path::new(&path));
+                shellmenu::helper(Path::new(&path), waits);
             }
             return Ok(());
         }

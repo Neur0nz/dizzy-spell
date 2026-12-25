@@ -23,11 +23,6 @@ pub enum Action {
     Terminal,
     /// The system's properties window.
     Properties,
-    /// Into the Recycle Bin or Trash.
-    Trash,
-    /// Gone for good, where there is no bin to take it back from (Android). Only after the
-    /// person said yes to it a second time.
-    Delete,
     /// The system file manager's own menu for it (Explorer's, with what programs add).
     MoreOptions,
 }
@@ -38,6 +33,15 @@ pub const TRASH: &str = if cfg!(windows) {
 } else {
     "Trash"
 };
+
+/// Why an entry was not taken away: it is still where it was, whole.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stays {
+    /// There is no bin that takes it, and why: it can only be deleted for good.
+    NoBin(String),
+    /// Something else, in words that follow a colon.
+    Trouble(String),
+}
 
 /// The outcome of a row action, reported back to the interface thread.
 #[derive(Debug, Clone, PartialEq, Eq)]

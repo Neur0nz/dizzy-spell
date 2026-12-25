@@ -19,6 +19,7 @@ pub struct WatchHandle {
     pub(super) stats: Arc<WatchStats>,
     pub(super) rescan_every: Arc<AtomicU64>,
     pub(super) used: Arc<Mutex<Vec<PathBuf>>>,
+    pub(super) gone: Arc<Mutex<Vec<PathBuf>>>,
     pub(super) places: Arc<Mutex<Option<PlacesRequest>>>,
     /// Wakes the watcher thread (`wake_event`).
     pub(super) wake: Mutex<Sender<notify::Result<Event>>>,
@@ -143,6 +144,16 @@ impl WatchHandle {
         if shares {
             self.wake();
         }
+    }
+
+    /// This program just deleted, or moved away, what was at each of `paths`: the watcher takes
+    /// the entries out of the index now. Its event for them would do so by listing their folder
+    /// again, which can wait seconds where the folder is large or changes often
+    /// (`WatchOptions`, `Paces`), and on a share until it is looked at next. What is still there
+    /// stays.
+    pub fn gone(&self, paths: &[PathBuf]) {
+        self.gone.lock().unwrap().extend_from_slice(paths);
+        self.wake();
     }
 
     /// Change the places (`IndexSettings::places`) the watcher follows, and the index with

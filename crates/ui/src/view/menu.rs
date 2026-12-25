@@ -609,8 +609,10 @@ fn entry_height(e: &crate::Entry, width: f32) -> f32 {
 /// the actions, as Android's overflow actions do, and the order. A long press's menu stays at the
 /// finger, and a tablet's others at their button, columns under their header.
 pub(crate) fn sheet(app: &App, menu: &Menu) -> bool {
-    let kind = matches!(menu.kind, MenuKind::Item | MenuKind::Actions | MenuKind::Order)
-        || of_table(menu.kind);
+    let kind = matches!(
+        menu.kind,
+        MenuKind::Item | MenuKind::Actions | MenuKind::Order
+    ) || of_table(menu.kind);
     crate::system::touch() && menu.anchor.is_none() && (kind || app.phone())
 }
 

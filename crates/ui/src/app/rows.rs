@@ -486,6 +486,7 @@ impl App {
         self.run.reading = self.run.handle.as_ref().and_then(|h| h.content_progress());
         self.run.error = self.run.handle.as_ref().and_then(|h| h.too_large());
         self.list.put(offset, items, asked);
+        self.forget_gone();
         if offset < ECHO_ROWS {
             self.drop_echoed_top();
         }

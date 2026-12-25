@@ -25,8 +25,8 @@ impl App {
     /// What can be done with what is selected: a file or folder, an answer, a saved filter or a
     /// running program; or the question that one of these asks first.
     fn entries_of_item(&self) -> Vec<Entry> {
-        if let Some(row) = &self.deleting {
-            return delete_entries(row);
+        if let Some(doomed) = &self.deleting {
+            return delete_entries(doomed);
         }
         // The settings screen hides the list: nothing to act on.
         if self.settings_open {
@@ -438,8 +438,9 @@ impl App {
                 Entry::new(
                     Group::Delete,
                     format!("Move to the {}", system::TRASH),
-                    Message::Act(Action::Trash),
+                    Message::ToBin,
                 )
+                .keys(if self.home() { "" } else { "Del" })
                 .with(Glyph::Trash),
             );
         }
@@ -837,9 +838,8 @@ impl App {
     /// Open the selected entry's menu from the keyboard, if anything is selected.
     pub(crate) fn open_item_menu(&mut self) -> Task<Message> {
         let program = self.procs.as_ref().map(|w| w.selected().is_some());
-        let there = program.unwrap_or_else(|| {
-            self.usage_target().is_some() || !self.entries_of_item().is_empty()
-        });
+        let there = program
+            .unwrap_or_else(|| self.usage_target().is_some() || !self.entries_of_item().is_empty());
         if self.settings_open || !there {
             return Task::none();
         }
@@ -856,6 +856,10 @@ impl App {
         // history (each still does what it says), and Forget is not offered.
         self.deleting = None;
         self.programs_menu();
+        if kind == MenuKind::Item && self.procs.is_none() {
+            let of = self.selected_item().map(|i| i.row.path.clone());
+            system::ready_more_options(of.filter(|p| !engine::apps::is_launcher(p)));
+        }
         let usage = if kind == MenuKind::Item {
             self.menu_usage = None;
             self.usage_target().map_or_else(Task::none, |path| {
@@ -970,6 +974,9 @@ impl App {
         let Some(menu) = self.menu.take() else {
             return;
         };
+        if menu.kind == MenuKind::Item {
+            system::ready_more_options(None);
+        }
         let slides = crate::motion::on() && view::sheet(self, &menu);
         self.leaving = slides.then(|| Leaving {
             entries,
@@ -1142,63 +1149,6 @@ mod tests {
     use super::*;
     use crate::testing::*;
     use crate::view::testing::{table_window, touch_window};
-
-    /// Android's Delete asks first, in the menu, with the no highlighted; only the yes
-    /// deletes, and only the file asked about.
-    #[test]
-    fn delete_asks_first_and_deletes_only_the_file_asked_about() {
-        let dir = testkit::TempDir::new();
-        let paths: Vec<PathBuf> = (0..3).map(|i| dir.join(format!("f{i}.txt"))).collect();
-        for p in &paths {
-            std::fs::write(p, b"x").unwrap();
-        }
-        let mut app = app();
-        let rows: Vec<Row> = paths
-            .iter()
-            .map(|p| row(&p.display().to_string()))
-            .collect();
-        let _ = app.update(page(&app, 0, rows.clone(), false));
-        let _ = app.update(Message::Click(1));
-        let _ = app.update(Message::OpenMenu(MenuKind::Item));
-        let _ = app.update(Message::AskDelete);
-        let names: Vec<String> = app.shown_entries().iter().map(|e| e.name.clone()).collect();
-        assert_eq!(names, ["Delete for good", "Cancel"]);
-        assert_eq!(app.menu.as_ref().map(|m| m.at), Some(1), "on the no");
-        assert_eq!(app.deleting.as_ref().map(|r| &r.path), Some(&paths[1]));
-        // Enter keeps the file and closes the menu; it opens again as it was.
-        let _ = app.update(Message::Key(Press::Enter));
-        assert!(app.menu.is_none() && app.deleting.is_none());
-        assert!(paths[1].exists());
-        let _ = app.update(Message::OpenMenu(MenuKind::Item));
-        assert!(app.shown_entries().iter().any(|e| e.name == "Open"));
-        // Esc (Android's Back) is a no as well.
-        let _ = app.update(Message::AskDelete);
-        let _ = app.update(Message::Key(Press::Esc));
-        assert!(app.menu.is_none() && app.deleting.is_none());
-        // The yes carries the file it was asked about, whatever is selected by then.
-        let _ = app.update(Message::OpenMenu(MenuKind::Item));
-        let _ = app.update(Message::AskDelete);
-        let yes = app.shown_entries().remove(0).msg;
-        let Message::Delete(r) = yes else {
-            panic!("the yes deletes");
-        };
-        assert_eq!(r.path, paths[1]);
-        assert_eq!(
-            act(Action::Delete, &r),
-            Acted::Flash("Deleted f1.txt".into())
-        );
-        assert!(!paths[1].exists() && paths[0].exists() && paths[2].exists());
-        // A folder is not deleted, nor offered.
-        let sub = dir.join("sub");
-        std::fs::create_dir(&sub).unwrap();
-        let mut folder = row(&sub.display().to_string());
-        folder.is_dir = true;
-        let Acted::Notice(Some(n)) = act(Action::Delete, &folder) else {
-            panic!("a folder is refused");
-        };
-        assert!(n.contains("Folders"), "{n}");
-        assert!(sub.exists());
-    }
 
     /// A search with few matches is a small summon window, but not while a menu is open in it.
     #[test]
@@ -2118,7 +2068,7 @@ mod tests {
     /// A picture of the window with a right-click's menu open near its bottom right, for a
     /// look. Run: `SHOT=/tmp/menu.ppm cargo test -p dizzy-ui --lib -- --ignored
     /// context_menu_shot` (`SHOT_DARK=1` for the dark theme, `SHOT_AT=x,y` for the point,
-    /// `SHOT_TOUCH=1` for the touch layout).
+    /// `SHOT_TOUCH=1` for the touch layout, `SHOT_ASK=1` for the question before deleting).
     #[test]
     #[ignore]
     fn context_menu_shot() {
@@ -2148,6 +2098,11 @@ mod tests {
         let _ = app.update(Message::RightPress(iced::Point::new(x, y)));
         let _ = app.update(Message::RowMenu(1));
         let _ = app.update(Message::Key(Press::Down));
+        if std::env::var("SHOT_ASK").is_ok() {
+            drop(app.take_away(row(names[2]), false));
+            let why = "its drive has no Recycle Bin".to_string();
+            let _ = app.ask_delete(row(names[1]), Some(why));
+        }
         crate::view::testing::shot(&mut app, 1000.0, 640.0, "/tmp/context-menu.ppm");
     }
 

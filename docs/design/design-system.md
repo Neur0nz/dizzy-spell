@@ -374,6 +374,11 @@ with a mouse and keyboard only.
 
 ## Menus
 
+There are two of actions, and no line is in both. **An entry's**, from a right-click, a long press,
+Shift+F10 or the Menu key, holds what is done with that entry, and is the same whichever of them
+opened it. **The window's**, from Ctrl+K or the Actions button, holds what does not depend on what is
+selected. "More options", which leads to Explorer's menu, is the last line of the first.
+
 An entry is 30 px high: its picture or its box, its name in `body`, then at the end, in `caption`, a
 value in `ink-muted` and its keys in `ink-faint`. The choice in use is semibold, with a 6 px dot in
 `spell`. A box is for a line that is on or off by itself, never for one of several choices: filled in
@@ -397,6 +402,18 @@ back gesture takes it down by up to 56 px as the finger moves, and lets it come 
 A line whose name does not say enough has words over it, in `caption` and `ink-muted`, and an edge of
 `border-strong` of its own, as a button has. It unfolds under the line it is about, whose arrow then
 points down. A screen reader hears the words with the line, and whether the one above is unfolded.
+
+### Deleting
+
+- **The Delete key** is of a row that was chosen, by a click or the arrows: the first result is
+  selected as results come, and nobody chose that one. It is the search field's while there is text
+  after the caret or a selection, and held down it takes no second file.
+- **The row fades** to 40% at once and stays in its place until results come without it. After
+  300 ms the bar says "Moving … to the Recycle Bin…"; most are gone sooner.
+- **Moving to the bin asks nothing**, as it can be taken back. Where no bin takes the entry, the
+  menu's place holds a question with the reason in its words, "Delete for good" and Cancel, with
+  Cancel selected. Where the person is at something else by then, the bar says that the entry is
+  still there and why. No dialog of the system asks, save the one for administrator rights.
 
 ## Elevation
 

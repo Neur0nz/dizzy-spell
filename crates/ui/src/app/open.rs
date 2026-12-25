@@ -191,21 +191,6 @@ impl App {
             Message::Acted,
         )
     }
-
-    /// Ask before the selected file is deleted for good.
-    pub(crate) fn ask_delete(&mut self) -> Task<Message> {
-        let Some(item) = self.selected_item().filter(|i| !i.row.is_dir) else {
-            return Task::none();
-        };
-        self.deleting = Some(item.row.clone());
-        if let Some(m) = &mut self.menu {
-            m.query.clear();
-            // On the no: Enter keeps the file.
-            m.at = 1;
-            m.scroll = 0.0;
-        }
-        Task::none()
-    }
 }
 
 #[cfg(test)]
