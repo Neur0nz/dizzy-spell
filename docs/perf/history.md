@@ -26,6 +26,7 @@ more than any change measured on one of them.
 - Without it the id is `<os>-<cpus>c-<6 hex digits of the host name's SHA-1>`, for example
   `linux-4c-f1d2e3`. That keeps two machines apart, but a renamed host starts a new history,
   and so does every new virtual machine. Set `DIZZY_MACHINE` wherever runs are meant to line up.
+  Such an id is good for local records only: `save` refuses it (see "What it publishes" below).
 - One machine with two disks is two ids when the disk matters (the store's disk is not
   detected).
 
@@ -96,8 +97,14 @@ never merged.
 - **How:** plain git plumbing with a private index file (`hash-object`, `update-index`,
   `write-tree`, `commit-tree`, `push`), so it needs no checkout of the branch and no worktree,
   leaves the working tree and the current branch alone, and works the same in Git for
-  Windows. The commit's author is the repository's `user.name` (`bench-history` where none
-  is set).
+  Windows.
+- **What it publishes:** anyone who can read the repository can read the branch. So the record goes
+  without its `command`, whose arguments name folders; the commit's author is `bench-history`, not
+  your `user.name`; and a machine id made from the host name is refused, because guesses can be
+  checked against it. Name the machine with `DIZZY_MACHINE` at the run or `--machine` at the save.
+  The rest goes as it is, with the suite and scenario names, which can hold the queries you typed
+  and what the benchmark printed. Don't save a run that prints your own file names
+  (`search ... --show`).
 - **Races:** it fetches the branch first and commits on top of it. A push that is rejected
   because someone pushed first is fetched and built again, up to 4 times; it never forces.
 - **Offline:** `--no-push` commits to the local branch only; the next `save` that pushes
