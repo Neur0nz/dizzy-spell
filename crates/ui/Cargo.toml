@@ -68,7 +68,7 @@ tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
 zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 # Not used here: it holds back what zbus brings in. In 1.7.0 its idle threads wake twice a second
 # for as long as the app runs, where before they ended. Drop this once a release mends that.
-blocking = "=1.6.2"
+blocking = "=1.7.0"
 # The desktop's accent colour and whether it asks for more contrast (system.rs); iced_winit has
 # it for light and dark.
 mundy = { version = "0.2", default-features = false, features = [
