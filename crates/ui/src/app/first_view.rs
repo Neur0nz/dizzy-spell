@@ -179,6 +179,23 @@ impl App {
         Task::batch([gone, self.store_saved()])
     }
 
+    /// A click on line `i` of the first view: a saved filter is used at once, a suggestion is
+    /// selected, and a second click opens it, as with a result. A tap on a touch screen, which
+    /// marks no line there, uses either at once.
+    pub(crate) fn click_home(&mut self, i: usize) -> Task<Message> {
+        self.keyed = false;
+        let again = self.clicked_again(Clicked::Home(i));
+        let on = self.first.at == i;
+        self.first.at = i;
+        if self.home_opened().is_none() || system::touch() || again && on {
+            return self.activate_home();
+        }
+        if on {
+            return Task::none();
+        }
+        self.load_home_item()
+    }
+
     /// A right-click on line `i` of the first view.
     pub(crate) fn home_menu(&mut self, i: usize) -> Task<Message> {
         self.keyed = false;
@@ -365,6 +382,68 @@ mod tests {
         let task = app.suggest();
         run(&mut app, task);
         assert!(app.recent().is_empty());
+    }
+
+    /// One click on a suggestion selects it, as with a result, and a second one opens it. A saved
+    /// filter needs one, and so does a tap.
+    #[test]
+    fn a_suggestion_opens_by_a_double_click() {
+        let dir = testkit::TempDir::new();
+        // They are not there, so that opening one says so and starts nothing.
+        let gone = |name: &str| Opened {
+            path: dir.join(name),
+            at: 0,
+            is_dir: false,
+        };
+        let suggested = || vec![gone("one.txt"), gone("two.txt")];
+        let new = || {
+            let mut app = app();
+            let _ = app.update(Message::Suggested(suggested()));
+            app
+        };
+        // Whether a click on line `i` opened it.
+        let opens = |app: &mut App, i: usize| {
+            app.notice = None;
+            let task = app.update(Message::HomeClick(i));
+            run(app, task);
+            assert_eq!(app.home_line(), Some(Home::Opened(i)));
+            app.notice.is_some()
+        };
+        let mut app = new();
+        let _ = app.update(Message::HomeClick(1));
+        assert_eq!(app.home_line(), Some(Home::Opened(1)));
+        assert!(app.notice.is_none());
+        assert!(opens(&mut app, 1));
+        // The line highlighted from the start needs both clicks too, and two lines clicked in
+        // turn are no double click.
+        let mut app = new();
+        assert!(!opens(&mut app, 0));
+        assert!(!opens(&mut app, 1));
+        assert!(!opens(&mut app, 0));
+        // Nor is a click on each side of a key, or of a change of what the line holds.
+        let _ = app.update(Message::Key(Press::Down));
+        assert!(!opens(&mut app, 0));
+        let _ = app.update(Message::Suggested(vec![gone("two.txt"), gone("one.txt")]));
+        assert!(!opens(&mut app, 0));
+        // Enter opens what one click selected.
+        let _ = app.update(Message::Suggested(suggested()));
+        assert!(!opens(&mut app, 1));
+        let task = app.update(Message::Key(Press::Enter));
+        run(&mut app, task);
+        assert!(app.notice.is_some());
+
+        let mut app = new();
+        system::set_touch_for_test(true);
+        let tapped = opens(&mut app, 1);
+        system::set_touch_for_test(false);
+        assert!(tapped);
+
+        let mut app = new();
+        store::put(&mut app.first.saved, "Invoices", "type:doc invoice", None);
+        assert_eq!(app.home_entries().last(), Some(&Home::Saved(0)));
+        let _ = app.update(Message::HomeClick(2));
+        assert!(!app.home());
+        assert_eq!(app.file_type(), Some(FileType::Documents));
     }
 
     /// A suggested or pinned entry of the first view previews and has a result's actions, by
