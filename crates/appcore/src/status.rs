@@ -756,6 +756,183 @@ mod tests {
     use super::*;
     use engine::FlightNow;
 
+    /// A window that counts its places, and the index it counts in: what `Counted` is told, and
+    /// what is so.
+    #[derive(Clone)]
+    struct Counting {
+        counted: Counted,
+        /// Of the index: its changes so far, and whether they are all in.
+        generation: u64,
+        status: Status,
+        places: Vec<PathBuf>,
+        now: Instant,
+        /// The places, the index and whether it was whole when the count under way began.
+        began: Option<(Vec<PathBuf>, u64, bool)>,
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Step {
+        /// The index is caught up with, or built again.
+        Walks,
+        Whole,
+        Grows,
+        /// A place is added, or taken away again.
+        OtherPlaces,
+        /// The open panel looks.
+        Look,
+        Counted,
+        Lost,
+        Second,
+        Hour,
+    }
+
+    impl Counting {
+        fn new() -> Counting {
+            Counting {
+                counted: Counted::default(),
+                generation: 1,
+                status: Status::Idle,
+                places: vec!["/a".into()],
+                now: Instant::now(),
+                began: None,
+            }
+        }
+
+        /// What counting gives: no two indexes and no two lists of places have the same.
+        fn count(places: &[PathBuf], generation: u64, whole: bool) -> PlaceCounts {
+            let each = |i: usize| 100 * generation + 10 * i as u64 + u64::from(whole);
+            let each = |(i, p): (usize, &PathBuf)| (p.clone(), each(i));
+            let places: Vec<_> = places.iter().enumerate().map(each).collect();
+            PlaceCounts {
+                total: places.iter().map(|p| p.1).sum(),
+                places,
+            }
+        }
+
+        fn is_whole(&self) -> bool {
+            !index_partial(&self.status)
+        }
+
+        fn step(&mut self, step: Step) {
+            match step {
+                Step::Walks => self.status = Status::CatchingUp(Progress::Starting),
+                Step::Whole => {
+                    self.status = Status::Ready {
+                        entries: 1,
+                        unsaved: None,
+                    }
+                }
+                Step::Grows => {}
+                Step::OtherPlaces if self.places.len() == 1 => self.places.push("/b".into()),
+                Step::OtherPlaces => self.places.truncate(1),
+                Step::Look => {
+                    let (places, now) = (&self.places, self.now);
+                    if self
+                        .counted
+                        .begin(places, self.generation, &self.status, now)
+                    {
+                        assert!(self.began.is_none(), "one count at a time");
+                        self.began = Some((places.clone(), self.generation, self.is_whole()));
+                    }
+                }
+                Step::Counted => {
+                    if let Some((places, generation, whole)) = self.began.take() {
+                        let counts = Counting::count(&places, generation, whole);
+                        self.counted.came(Ok(Some(counts)), self.now);
+                    }
+                }
+                Step::Lost => {
+                    self.began = None;
+                    self.counted.came(Err(()), self.now);
+                }
+                Step::Second => self.now += Duration::from_secs(1),
+                Step::Hour => self.now += Duration::from_secs(3600),
+            }
+            if matches!(
+                step,
+                Step::Walks | Step::Whole | Step::Grows | Step::OtherPlaces
+            ) {
+                self.generation += 1;
+            }
+        }
+
+        /// What the panel shows: the total, and each place's.
+        fn shown(&self) -> (Option<u64>, Vec<Count>) {
+            let of = |p: &PathBuf| self.counted.of(p, &self.status);
+            let each = self.places.iter().map(of).collect();
+            (self.counted.total(&self.status), each)
+        }
+
+        fn check(&self, after: &[Step]) {
+            let (total, each) = self.shown();
+            if let Some(total) = total {
+                assert!(total > 0);
+                // No number of an index that was not all there, once it is.
+                assert!(!self.is_whole() || total % 10 != 0, "{after:?}: {total}");
+            }
+            // The places add up to the total, when it is of the same ones.
+            let numbers: Vec<u64> = each
+                .iter()
+                .filter_map(|c| match c {
+                    Count::Entries(n) => Some(n.get()),
+                    _ => None,
+                })
+                .collect();
+            let same = self.counted.last.as_ref().map(|l| l.of.places.len());
+            if let Some(total) = total.filter(|_| same == Some(each.len())) {
+                assert_eq!(numbers.iter().sum::<u64>(), total, "{after:?}");
+            }
+
+            // From here on nothing more happens but that the panel looks: however it came to be
+            // like this, it comes to show what is so, with nothing left to count.
+            let mut end = self.clone();
+            end.step(Step::Lost);
+            let rest = end.counted.last.as_ref().map_or(EVERY, |l| l.took * 20);
+            end.now += rest.max(EVERY);
+            end.step(Step::Look);
+            end.step(Step::Counted);
+            let so = Counting::count(&end.places, end.generation, end.is_whole());
+            let (total, each) = end.shown();
+            assert_eq!(total, Some(so.total), "{after:?}");
+            let so = so.places.iter().map(|(_, n)| NonZeroU64::new(*n));
+            let so: Vec<_> = so.map(|n| Count::Entries(n.unwrap())).collect();
+            assert_eq!(each, so, "{after:?}");
+        }
+    }
+
+    /// Whatever happens to the index and to the counts, in every order of six steps, the panel
+    /// shows no number of a half-built index as the whole's, its places add up, and it never
+    /// stays at "counting" or at an old number. `Counted` keeps two things, the last count and
+    /// the one under way, and a few steps bring them to anything they can be.
+    #[test]
+    fn no_order_of_events_leaves_a_wrong_count() {
+        use Step::*;
+        fn go(at: &Counting, after: &mut Vec<Step>) {
+            at.check(after);
+            if after.len() == 6 {
+                return;
+            }
+            for step in [
+                Walks,
+                Whole,
+                Grows,
+                OtherPlaces,
+                Look,
+                Counted,
+                Lost,
+                Second,
+                Hour,
+            ] {
+                let mut next = at.clone();
+                next.step(step);
+                after.push(step);
+                go(&next, after);
+                after.pop();
+            }
+        }
+        go(&Counting::new(), &mut Vec::new());
+    }
+
     #[test]
     fn reading_a_drive_says_how_far_it_is_and_how_it_went() {
         let table = |done, total| reading_words(Reading::Table { done, total });

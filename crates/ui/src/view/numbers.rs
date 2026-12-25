@@ -335,6 +335,150 @@ fn settings_has_no_empty_number_in_any_state() {
     none(found);
 }
 
+/// What can happen to a window as far as the index's state goes.
+#[derive(Clone, Debug)]
+enum Event {
+    Says(Status),
+    Panel(bool),
+    /// The open panel is read again, as it is every so often.
+    Refresh,
+    /// The count under way comes, or is lost.
+    Counted,
+    Lost,
+    Settings(bool),
+}
+
+/// Every order of up to `long` events in one window, over an index of a folder with files. At
+/// the end of each the window says nothing empty, and nothing of a walk that is over; and once
+/// the index is ready and what was asked for has come, it says what is so.
+fn every_order(long: u32) {
+    use Event::*;
+    let dir = testkit::TempDir::new();
+    for i in 0..7 {
+        std::fs::write(dir.join(format!("file-{i}")), b"x").unwrap();
+    }
+    let engine = engine::Engine::new(vec![dir.path().to_path_buf()]);
+    engine.index_once();
+    let Status::ReadOnly(_) = engine.status() else {
+        panic!("{:?}", engine.status());
+    };
+    let says = |app: &mut App, s: Status| {
+        app.engine.set_status(s);
+        let _ = app.update(Message::EngineChanged);
+    };
+    let ready = || Status::Ready {
+        entries: 0,
+        unsaved: None,
+    };
+    let entries = engine.place_counts(&engine.roots()).unwrap().total;
+    let want = format!("Live \u{b7} {entries} entries");
+    let counted = |app: &mut App| {
+        if app.counted.under_way() {
+            let places = crate::status::listed_places(
+                &app.engine.roots(),
+                &app.status_panel.clone().unwrap_or_default().overview,
+            );
+            let counts = app.engine.place_counts(&places);
+            let _ = app.update(Message::PlaceCounts(Ok(counts)));
+        }
+    };
+    let happens = |app: &mut App, e: Event| match e {
+        Says(s) => says(app, s),
+        Panel(open) => {
+            if open != app.status_open() {
+                let _ = app.update(match open {
+                    true => Message::OpenMenu(MenuKind::Status),
+                    false => Message::CloseMenu,
+                });
+            }
+        }
+        Refresh => drop(app.update(Message::StatusRefresh)),
+        Counted => counted(app),
+        Lost => drop(app.update(Message::PlaceCounts(Err(())))),
+        Settings(open) => app.settings_open = open,
+    };
+    let all = [
+        Says(Status::CatchingUp(Progress::Starting)),
+        Says(Status::CatchingUp(Progress::listing(5, Some(9)))),
+        Says(Status::CatchingUp(Progress::Finishing)),
+        Says(ready()),
+        Says(Status::Failed("why".into())),
+        Panel(true),
+        Panel(false),
+        Refresh,
+        Counted,
+        Lost,
+        Settings(true),
+        Settings(false),
+    ];
+    // Every sequence of the length, as the digits of a number; the shorter ones are how the
+    // longer begin, and are looked at with those.
+    let mut found = Vec::new();
+    let mut drawn = std::collections::HashSet::new();
+    for n in 0..all.len().pow(long) {
+        let mut app = App::blank(engine.clone());
+        (app.width, app.height) = (1000.0, 1400.0);
+        says(&mut app, Status::CatchingUp(Progress::Starting));
+        let (mut n, mut so_far) = (n, Vec::new());
+        for _ in 0..long {
+            let e = all[n % all.len()].clone();
+            n /= all.len();
+            so_far.push(e.clone());
+            happens(&mut app, e);
+        }
+        let mut look = |app: &App, of: &str| {
+            let size = iced::Size::new(app.width, app.height);
+            // Drawing is what takes long: what looks the same is drawn once.
+            let (_, _, words, why) = crate::bar::state(app);
+            let as_shown = (
+                format!("{:?}{}", app.status, app.status_head()),
+                (
+                    app.status_open(),
+                    app.settings_open,
+                    app.counted.under_way(),
+                ),
+                (words, why),
+                app.counted.total(&app.status),
+            );
+            if !drawn.insert(as_shown) {
+                return;
+            }
+            let texts = placed(app, size);
+            for (words, _) in &texts {
+                if let Some(why) = wrong(words) {
+                    found.push(format!("{why}: {words:?} ({so_far:?}, {of})"));
+                }
+                let walk = ["Catching up", "Re-indexing", "Rebuilding"];
+                if !app.walking() && walk.iter().any(|w| words.starts_with(w)) {
+                    found.push(format!(
+                        "{words:?} of a walk that is over ({so_far:?}, {of})"
+                    ));
+                }
+            }
+        };
+        look(&app, "at the end");
+        // However it came to be like this.
+        app.settings_open = false;
+        says(&mut app, ready());
+        happens(&mut app, Panel(true));
+        happens(&mut app, Refresh);
+        counted(&mut app);
+        // One that began before the index was ready came just now.
+        happens(&mut app, Refresh);
+        counted(&mut app);
+        assert_eq!(app.status_head(), want, "{so_far:?}");
+        assert_eq!(app.counted.total(&app.status), Some(entries), "{so_far:?}");
+        look(&app, "once ready");
+        assert!(app.walk_clock.is_none() && app.reading.is_none());
+    }
+    none(found);
+}
+
+#[test]
+fn no_order_of_events_leaves_a_wrong_number() {
+    every_order(4);
+}
+
 /// What the panel says the index holds is what its places add up to, though the index grew
 /// since they were counted.
 #[test]

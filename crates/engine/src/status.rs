@@ -82,6 +82,38 @@ impl Listed {
 }
 
 impl Status {
+    /// What is told when `next` is reported after this: `next` itself, unless it would have a
+    /// client show a walk going backwards. Every status passes here (`Shared::put_status`), so
+    /// whatever the paths that build the index do, and in whatever order, this holds of what is
+    /// told:
+    ///
+    /// - a walk begins with `Starting`;
+    /// - its count never falls, and what it is expected to reach stays the same;
+    /// - nothing more is listed once it is `Finishing`, and it is only that after it began.
+    ///
+    /// It looks at one status and the next alone, and at which count is larger: so the test that
+    /// goes through every pair of them proves it for every sequence.
+    pub(crate) fn then(&self, next: Status) -> Status {
+        use Progress::*;
+        let (now, walk): (_, fn(Progress) -> Status) = match next {
+            Status::Indexing(p) => (p, Status::Indexing),
+            Status::CatchingUp(p) => (p, Status::CatchingUp),
+            _ => return next,
+        };
+        // Of the walk under way, if it is this kind.
+        let before = match (self, &next) {
+            (Status::Indexing(p), Status::Indexing(_)) => Some(*p),
+            (Status::CatchingUp(p), Status::CatchingUp(_)) => Some(*p),
+            _ => None,
+        };
+        walk(match (before, now) {
+            (_, Starting) | (None, _) => Starting,
+            (Some(Starting), _) | (Some(Listing(_) | Finishing), Finishing) => now,
+            (Some(Listing(a)), Listing(b)) if a.of == b.of && a.entries <= b.entries => now,
+            (Some(before), Listing(_)) => before,
+        })
+    }
+
     /// How far the walk is that it tells of, if it does.
     pub fn progress(&self) -> Option<Progress> {
         match self {
@@ -159,7 +191,37 @@ impl std::fmt::Display for SettingsProblem {
     }
 }
 
+/// Work that indexes, for as long as it runs. A status tells of a walk only while there is one of
+/// these: whichever way the last of them ends, by an early return or a panic too, nothing is left
+/// that says "catching up" for good.
+pub(crate) struct Job<'a>(&'a Engine);
+
+impl Drop for Job<'_> {
+    fn drop(&mut self) {
+        let shared = &self.0.shared;
+        // Counted under the lock that a status is set under: a job that begins now sets its own
+        // after this.
+        let mut at = lock(&shared.status);
+        let last = shared.jobs.fetch_sub(1, Ordering::SeqCst) == 1;
+        // (`shutdown` leaves a status of its own.)
+        if last && at.progress().is_some() && !shared.closing.load(Ordering::SeqCst) {
+            shared.put_status(&mut at, Status::Failed(CUT_SHORT.into()));
+        }
+    }
+}
+
+/// Said when indexing ended without saying how.
+pub(crate) const CUT_SHORT: &str =
+    "indexing ended before it was done; Settings can build the index again";
+
 impl Engine {
+    /// Held by whatever builds the index, or brings it up to date, from before its first status.
+    #[must_use]
+    pub(crate) fn job(&self) -> Job<'_> {
+        self.shared.jobs.fetch_add(1, Ordering::SeqCst);
+        Job(self)
+    }
+
     /// Whether an index path must stop: the one that made install `id`, or with `None` one that
     /// has not installed yet.
     pub(crate) fn must_stop(&self, id: Option<u64>) -> bool {
@@ -300,8 +362,8 @@ impl Engine {
     /// For tests: say `s`, whatever the engine is doing.
     #[doc(hidden)]
     pub fn set_status(&self, s: Status) {
-        let mut at = lock(&self.shared.status);
-        self.shared.put_status(&mut at, s);
+        *lock(&self.shared.status) = s;
+        self.shared.bump();
     }
 
     /// A number that changes whenever the data or the status changes. Cheap: a client may
