@@ -252,7 +252,9 @@ It also allows `deprecated`: upstream calls `try_next`, which newer `futures` de
   the window itself, wgpu's way, has its last frame stretched to the window's new size from each
   step of a resize until the next frame, so that all in it jumped up or down and back; a visual
   shows it as it is. The sheet is what shows in the strip that a larger size uncovers, which is
-  see-through without it.
+  see-through without it. Recorded from the screen of a PC with an RTX 2070 (2026-12-25), with the
+  bottom edge moved 8 pixels at a time: rows out of place in 348 of 782 frames wgpu's way, and in
+  none of 776 this way. With the top edge it is the footer that is a step late.
   Where the visuals cannot be made, and with `WGPU_DX12_PRESENTATION_SYSTEM=hwnd`, it is wgpu's
   way.
 - `src/window/compositor.rs`, `create_renderer`: what the renderer before it had on the card is let
