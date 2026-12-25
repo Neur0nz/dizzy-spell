@@ -13,13 +13,20 @@ download: its release was locked before the files were attached. 0.5.1 is the sa
 
 ## [0.6.0] - 2026-12-25
 
-Deleting is quick and has its keys, a file's menu holds only what is for that file, and text on the
-desktop is larger and sharper.
+Scanned PDFs can be found by the words on their pages, deleting is quick and has its keys, a file's
+menu holds only what is for that file, and text on the desktop is larger and sharper.
 
 **Heads up:** Ctrl+K no longer lists what can be done with the selected file. That is a right-click,
-Shift+F10 or the Menu key; Ctrl+K has what the window itself can do.
+Shift+F10 or the Menu key; Ctrl+K has what the window itself can do. If you keep folders ready for
+search inside files, their PDFs are read once more after the upgrade, to note which are scans.
 
 ### Added
+- **Scanned PDFs are searched too,** on Windows and Linux. Turn on "Read scanned pages" in Settings >
+  Inside files, and `content:` finds a scan by the words on its pages, in the folders you keep. It
+  happens on your computer, in the background, at about a second a page. There are 35 languages,
+  Hebrew among them; each is downloaded once, 0.4 to 8 MB (#27).
+- **The preview shows why a file was found.** After a search inside files it opens at the first match,
+  with every match marked, in text, code, Markdown, documents, spreadsheets and PDFs (#26).
 - **Delete and Shift+Delete** work in the results, on a file or folder you clicked or moved to.
   Delete moves it to the Recycle Bin (Trash on Linux); Shift+Delete asks, then deletes it for good,
   folders too (#21).
@@ -45,6 +52,9 @@ Shift+F10 or the Menu key; Ctrl+K has what the window itself can do.
   scrolls. It named six (#19).
 
 ### Fixed
+- The preview pane no longer flashes empty on the way from one file to the next (#25).
+- The content no longer jumps up and down while the window is resized (#29).
+- Every page of a long PDF can be scrolled to in the preview, not only the first 24 (#26).
 - The index status showed zeros, gaps and wrong numbers in many states. A time left and a progress
   bar now show only where they can be told, the places add up to the total, and "live" is said only
   of a place whose changes are being followed (#19, #22).
