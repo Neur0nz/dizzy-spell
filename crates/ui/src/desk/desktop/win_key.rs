@@ -188,7 +188,7 @@ mod hook {
             // A copy that is stopping shows no window: the Start menu opens again. The buttons
             // also say whether they were pressed since they were last asked about, which another
             // program's asking can hide.
-            let clicked = BUTTONS.iter().fold(false, |c, b| state(*b) != 0 || c);
+            let clicked = BUTTONS.map(state).iter().any(|s| *s != 0);
             let (taps, tap) = taps.win_up(vk, clicked);
             TAPS.set(taps);
             return tap && !crate::desk::STOPPING.load(Ordering::SeqCst);
@@ -204,7 +204,7 @@ mod hook {
             .any(|k| state(*k) < 0);
         if !was_down {
             // Every one is asked, for `clicked` to be about what comes after this.
-            others = BUTTONS.iter().fold(others, |o, b| state(*b) < 0 || o);
+            others |= BUTTONS.map(state).iter().any(|s| *s < 0);
         }
         TAPS.set(taps.win_down(vk, was_down, others));
         false
