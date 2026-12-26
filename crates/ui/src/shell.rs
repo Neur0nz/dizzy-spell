@@ -29,7 +29,7 @@ use iced::widget::operation;
 use iced::widget::scrollable::RelativeOffset;
 use iced::{event, window, Element, Event, Size, Subscription, Task, Theme};
 
-use crate::desk::{self, Cmd, Desk, Hotkey, Shortcut};
+use crate::desk::{self, Cmd, Desk, Hotkey, Shortcut, WinKey};
 use crate::{after, blocking, let_go, on_event, slow, startup, store, view};
 use crate::{Acted, App, ForShell, Message, Shows};
 
@@ -141,6 +141,8 @@ pub struct Shell {
     /// `crate::batch_runs`: whether files are on their way to the bin.
     batch_runs: fn() -> bool,
     desk: Desk,
+    /// Whether the Windows key alone summons the search too; `None` where that is not offered.
+    win_key: Option<WinKey>,
     /// Each window's size as it knows it, for `subscription` (`Known`).
     known: Known,
     /// The scale of the display each window is on, times the app's own (`system::ui_scale`).
@@ -398,7 +400,11 @@ impl Shell {
                 let search = prefs.hotkey.as_deref().unwrap_or(desk::DEFAULT_HOTKEY);
                 Desk::start(search, prefs.programs_hotkey.as_deref())
             },
+            win_key: (cfg!(windows) && desk_on).then(WinKey::default),
         };
+        if prefs.win_key {
+            shell.turn_win_key(true);
+        }
         let history = history();
         let task = if start.summon {
             // The summon window shown now is kept hidden once it goes.
@@ -942,6 +948,38 @@ impl Shell {
     fn tell_hotkey(&self, app: &mut App) {
         app.hotkey = self.desk.hotkey_shown(Shortcut::Search);
         app.programs_hotkey = self.desk.hotkey_shown(Shortcut::Processes);
+        app.win_key.clone_from(&self.win_key);
+    }
+
+    /// Have the Windows key alone summon the search too, or no longer, and tell every window. Not
+    /// kept where it could not be done.
+    fn set_win_key(&mut self, on: bool) -> Task<Msg> {
+        if self.turn_win_key(on) {
+            if let Some(dir) = &self.store_dir {
+                crate::keep_switch(dir, store::PREF_WIN_KEY, on);
+            }
+        }
+        for (_, app) in [&mut self.full, &mut self.summon, &mut self.spare]
+            .into_iter()
+            .flatten()
+        {
+            app.win_key.clone_from(&self.win_key);
+        }
+        Task::none()
+    }
+
+    /// Turn that on or off, where it is offered; whether it was done.
+    fn turn_win_key(&mut self, on: bool) -> bool {
+        let Some(now) = &mut self.win_key else {
+            return false;
+        };
+        let trouble = self.desk.set_win_key(on).err();
+        let done = trouble.is_none();
+        *now = WinKey {
+            on: on && done,
+            trouble,
+        };
+        done
     }
 
     /// Set a hotkey from a window's settings, or none, keep it, and tell every window. When it
@@ -1148,6 +1186,7 @@ impl Shell {
                 open
             }
             ForShell::SetHotkey(which, words) => self.set_hotkey(id, which, words.as_deref()),
+            ForShell::SetWinKey(on) => self.set_win_key(on),
             // `step` answers it, as it changes no window.
             ForShell::Seen(_) => Task::none(),
             ForShell::RestartToUpdate => self.restart_to_update(id),
@@ -1897,6 +1936,7 @@ mod tests {
             // Another test's batch is not this one's.
             batch_runs: || false,
             desk: Desk::none(),
+            win_key: None,
             known: Known::default(),
             scales: HashMap::new(),
         };
@@ -2393,6 +2433,27 @@ mod tests {
         );
         assert!(app.hotkey.trouble.is_some());
         assert!(sh.app(summon).unwrap().hotkey.trouble.is_none());
+    }
+
+    /// Off Windows, where turning it on always fails.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_windows_key_that_cannot_be_had_stays_off_and_every_window_says_why() {
+        let (mut sh, full, summon) = shell();
+        let set = |on| Msg::To(full, Message::Shell(ForShell::SetWinKey(on)));
+        let _ = sh.update(set(true));
+        assert_eq!(sh.app(full).unwrap().win_key, None, "not offered");
+        let dir = testkit::TempDir::new();
+        sh.store_dir = Some(dir.to_path_buf());
+        sh.win_key = Some(WinKey::default());
+        let _ = sh.update(set(true));
+        for id in [full, summon] {
+            let now = sh.app(id).unwrap().win_key.clone().unwrap();
+            assert!(!now.on && now.trouble.is_some());
+        }
+        assert!(!store::Prefs::load(Some(&dir)).win_key);
+        let _ = sh.update(set(false));
+        assert_eq!(sh.app(summon).unwrap().win_key, Some(WinKey::default()));
     }
 
     #[test]

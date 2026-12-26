@@ -7,6 +7,7 @@ They follow your own Latin layout, and work while another one, such as Hebrew, i
 | Keys | Do |
 |---|---|
 | Alt+Space | summon the window from anywhere (Settings can change it) |
+| Windows key on its own | the same on Windows, once Settings turns it on |
 | Up, Down, Page Up, Page Down | move through the results |
 | Ctrl+Home, Ctrl+End | go to the first or the last result |
 | Enter | open the selected file |

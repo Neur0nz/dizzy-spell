@@ -239,6 +239,7 @@ impl App {
                 trouble: None,
             },
             programs_hotkey: desk::Hotkey::default(),
+            win_key: None,
             start_at_login: None,
             autostart_trouble: None,
             shells_said: None,

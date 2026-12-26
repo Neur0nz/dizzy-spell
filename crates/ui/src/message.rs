@@ -475,6 +475,9 @@ pub enum ForShell {
     /// Make these words ("Alt+Space") that hotkey, or none, and keep them; then fill
     /// `App::hotkey` and `App::programs_hotkey` in.
     SetHotkey(desk::Shortcut, Option<String>),
+    /// Have the Windows key alone summon the search too, or no longer, and keep that; then fill
+    /// `App::win_key` in.
+    SetWinKey(bool),
     /// Answer with `procs::Msg::Seen` whether the window is there to be seen: not minimized.
     Seen(u64),
     /// Apply the update that is waiting, and start again.
