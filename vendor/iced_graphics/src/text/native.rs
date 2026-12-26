@@ -67,7 +67,7 @@ impl Native {
             return None;
         }
 
-        windows.draw(&opened.face, key, smoothing).ok()
+        windows.draw(&opened.face, key, smoothing).ok().flatten()
     }
 }
 
@@ -191,12 +191,14 @@ impl DirectWrite {
         })
     }
 
+    /// `None` for a glyph that DirectWrite gives no picture of: a space, one so large that it is
+    /// better filled as a shape, or now and then one that does have ink. swash tells them apart.
     fn draw(
         &self,
         face: &IDWriteFontFace3,
         key: CacheKey,
         smoothing: Smoothing,
-    ) -> Result<SwashImage> {
+    ) -> Result<Option<SwashImage>> {
         let size = f32::from_bits(key.font_size_bits);
         let slant = key.flags.contains(CacheKeyFlags::FAKE_ITALIC).then(|| {
             DWRITE_MATRIX {
@@ -241,11 +243,11 @@ impl DirectWrite {
                 &raw mut mode,
                 &raw mut fit,
             )?;
-            // Neither has a picture smoothed as asked: the one is for letters so large that they
-            // are better filled as shapes, the other for those not smoothed at all.
             if mode == DWRITE_RENDERING_MODE1_OUTLINE {
-                mode = DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC;
-            } else if mode == DWRITE_RENDERING_MODE1_ALIASED {
+                return Ok(None);
+            }
+            // Its picture is not smoothed at all.
+            if mode == DWRITE_RENDERING_MODE1_ALIASED {
                 mode = DWRITE_RENDERING_MODE1_NATURAL;
             }
 
@@ -271,16 +273,13 @@ impl DirectWrite {
             let analysis = analysis?;
 
             let bounds = analysis.GetAlphaTextureBounds(texture)?;
-            let across = (bounds.right - bounds.left).max(0) as usize;
-            let down = (bounds.bottom - bounds.top).max(0) as usize;
-            let mut data = vec![0; across * down * samples];
-            if !data.is_empty() {
-                analysis.CreateAlphaTexture(
-                    texture,
-                    &raw const bounds,
-                    &mut data,
-                )?;
+            if bounds.right <= bounds.left || bounds.bottom <= bounds.top {
+                return Ok(None);
             }
+            let across = (bounds.right - bounds.left) as usize;
+            let down = (bounds.bottom - bounds.top) as usize;
+            let mut data = vec![0; across * down * samples];
+            analysis.CreateAlphaTexture(texture, &raw const bounds, &mut data)?;
 
             (bounds, data)
         };
@@ -298,17 +297,17 @@ impl DirectWrite {
             }
         };
 
-        Ok(SwashImage {
+        Ok(Some(SwashImage {
             content,
             placement: Placement {
                 left: bounds.left,
                 top: -bounds.top,
-                width: (bounds.right - bounds.left).max(0) as u32,
-                height: (bounds.bottom - bounds.top).max(0) as u32,
+                width: (bounds.right - bounds.left) as u32,
+                height: (bounds.bottom - bounds.top) as u32,
             },
             data,
             ..SwashImage::new()
-        })
+        }))
     }
 }
 
@@ -316,6 +315,7 @@ impl DirectWrite {
 mod tests {
     use super::*;
     use crate::text::fitted::Fitter;
+    use crate::text::glyph::Rasterizer;
     use cosmic_text::{SubpixelBin, Weight};
 
     const SANS: &[u8] =
@@ -412,9 +412,23 @@ mod tests {
         assert!(first(&italic, 1) >= first(&italic, last) + 4);
     }
 
+    /// Whoever draws it, a letter is there at any size, and a space has a picture with nothing
+    /// in it.
     #[test]
-    fn a_space_has_an_empty_picture() {
-        let key = key(&plex(), ' ', 14.0);
-        assert!(drawn(key, false, Smoothing::Rgb).data.is_empty());
+    fn letters_of_any_size_have_ink() {
+        let mut fonts = plex();
+        let mut pictures = Rasterizer::new();
+        for size in [9.0, 16.0, 60.0, 100.0, 150.0, 300.0, 600.0] {
+            let mut picture = |letter| {
+                let key = key(&fonts, letter, size);
+                pictures.image(&mut fonts, key).unwrap()
+            };
+            let (o, dot) = (picture('o'), picture('.'));
+            let height = o.placement.height as f32 / size;
+            assert!((0.4..0.8).contains(&height), "{size}: {:?}", o.placement);
+            assert!(o.data.contains(&255) || size < 16.0, "{size}");
+            assert!(ink(&dot) > 0, "{size}");
+            assert!(picture(' ').data.is_empty(), "{size}");
+        }
     }
 }

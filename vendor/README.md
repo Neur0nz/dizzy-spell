@@ -66,11 +66,11 @@ Two more are not crates and are not changed: [`tesseract`](#tesseract-and-lepton
     moving each letter opened gaps in the joins.
   - A line's baseline depends only on where it ends up. Upstream rounded two parts of it in two
     ways, so the same height could give two rows of pixels.
-  - Bold text in a font with no bold face is thickened: of a system font for some script the app
-    loads only the regular file.
-- `src/text/native.rs` (new, Windows only): DirectWrite makes the picture of each glyph, and what
-  follows is for other systems, for glyphs with colours of their own and for Windows before 10
-  version 1803. Against text that Windows paints itself, in twelve fonts at 14 to 32 pixels, the
+  - Bold text in a font with no bold face is thickened (on Windows by DirectWrite): of a system
+    font for some script the app loads only the regular file.
+- `src/text/native.rs` (new, Windows only): DirectWrite makes the picture of each glyph. swash
+  and `src/text/fitted.rs` still do on other systems, for glyphs with colours of their own, for
+  those it has no picture of and on Windows before 10 version 1803. Against text that Windows paints itself, in twelve fonts at 14 to 32 pixels, the
   mean difference went from 8.5 to 1.5 of 255 with stripes and from 6.8 to 0.2 in shades of grey,
   and a new glyph takes 2 to 3 µs instead of 5 to 17. It mattered most for Chinese at 150% and
   200%, where swash's fitting of Microsoft YaHei runs strokes together. Starting it takes 2 ms.
