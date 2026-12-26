@@ -42,13 +42,11 @@ unsafe impl Sync for Opened {}
 
 impl Native {
     /// The picture of the glyph `key` names, as [`super::glyph::Rasterizer::image`] describes it.
-    /// `None` for one with colours of its own, or that DirectWrite cannot draw. `bolder` thickens
-    /// it, for a font that has no letters of the weight asked for.
+    /// `None` for one with colours of its own, or that DirectWrite cannot draw.
     pub fn image(
         &mut self,
         fonts: &mut FontSystem,
         key: CacheKey,
-        bolder: bool,
         smoothing: Smoothing,
     ) -> Option<SwashImage> {
         let windows = DirectWrite::get()?;
@@ -57,7 +55,7 @@ impl Native {
         let place = match self.fonts.iter().position(|(kept, _)| *kept == at) {
             Some(place) => place,
             None => {
-                self.fonts.push((at, windows.open(fonts, key, bolder)));
+                self.fonts.push((at, windows.open(fonts, key)));
                 self.fonts.len() - 1
             }
         };
@@ -130,12 +128,7 @@ impl DirectWrite {
     }
 
     /// Opens the font `key` names, at its weight.
-    fn open(
-        &self,
-        fonts: &mut FontSystem,
-        key: CacheKey,
-        bolder: bool,
-    ) -> Option<Opened> {
+    fn open(&self, fonts: &mut FontSystem, key: CacheKey) -> Option<Opened> {
         let info = fonts.db().face(key.font_id)?;
         let (index, source) = (info.index, info.source.clone());
         let bytes = fonts.get_font(key.font_id, key.font_weight)?;
@@ -174,11 +167,7 @@ impl DirectWrite {
                 .CreateFontFaceReference(
                     &file,
                     index,
-                    if bolder {
-                        DWRITE_FONT_SIMULATIONS_BOLD
-                    } else {
-                        DWRITE_FONT_SIMULATIONS_NONE
-                    },
+                    DWRITE_FONT_SIMULATIONS_NONE,
                     if has_weights { &weight } else { &[] },
                 )
                 .and_then(|font| font.CreateFontFace())
@@ -342,10 +331,10 @@ mod tests {
         }
     }
 
-    fn drawn(key: CacheKey, bolder: bool, smoothing: Smoothing) -> SwashImage {
+    fn drawn(key: CacheKey, smoothing: Smoothing) -> SwashImage {
         // The key's font is the only one there is, in each font system alike.
         Native::default()
-            .image(&mut plex(), key, bolder, smoothing)
+            .image(&mut plex(), key, smoothing)
             .expect("DirectWrite draws it")
     }
 
@@ -359,7 +348,7 @@ mod tests {
         for smoothing in [Smoothing::Grey, Smoothing::Rgb, Smoothing::Bgr] {
             for letter in ['e', 'g', 'M', '1', '.'] {
                 let key = key(&plex(), letter, 14.0);
-                let native = drawn(key, false, smoothing);
+                let native = drawn(key, smoothing);
                 let fitted =
                     Fitter::default().image(SANS, 0, key, smoothing).unwrap();
 
@@ -383,7 +372,7 @@ mod tests {
     fn blue_first_is_red_first_swapped() {
         let key = key(&plex(), 'g', 14.0);
         let (rgb, bgr) =
-            (drawn(key, false, Smoothing::Rgb), drawn(key, false, Smoothing::Bgr));
+            (drawn(key, Smoothing::Rgb), drawn(key, Smoothing::Bgr));
         assert_eq!(rgb.placement.left, bgr.placement.left);
         assert_eq!(rgb.data.len(), bgr.data.len());
         for (rgb, bgr) in rgb.data.chunks_exact(4).zip(bgr.data.chunks_exact(4)) {
@@ -391,19 +380,14 @@ mod tests {
         }
     }
 
-    /// Bold letters made of regular ones are heavier, and italics lean to the right.
     #[test]
-    fn a_font_makes_do_for_bold_and_italic() {
+    fn italics_lean_to_the_right() {
         let upright = key(&plex(), 'l', 40.0);
-        let regular = drawn(upright, false, Smoothing::Grey);
-        let bold = drawn(upright, true, Smoothing::Grey);
-        assert!(ink(&bold) > ink(&regular) * 11 / 10);
-
         let italic = CacheKey {
             flags: CacheKeyFlags::FAKE_ITALIC,
             ..upright
         };
-        let italic = drawn(italic, false, Smoothing::Grey);
+        let italic = drawn(italic, Smoothing::Grey);
         let first = |image: &SwashImage, row: usize| {
             let width = image.placement.width as usize;
             let row = &image.data[row * width..][..width];
