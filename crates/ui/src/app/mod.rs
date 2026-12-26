@@ -16,6 +16,7 @@ mod photos;
 pub(crate) mod removal;
 mod rows;
 mod search;
+pub(crate) mod seen;
 mod settings_page;
 mod table;
 
@@ -200,6 +201,8 @@ impl App {
             memory_writes: 0,
             behind: false,
             owes_frame: false,
+            drawn: None,
+            comparing: false,
             rerun_began: None,
             rerun_took: Duration::ZERO,
             preview: None,
@@ -340,16 +343,28 @@ impl App {
     /// Takes `message`, and notes in `changed` where what it changed shows.
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let shows = message.shows();
+        let old = self.is_old_news(&message);
         // One message may have others handled in turn, each of which speaks for itself.
         let around = std::mem::take(&mut self.same);
+        let before = self.seen_before(&message);
+        let within = self.comparing;
+        self.comparing |= before.is_some();
         let mut task = self.handle(message);
         if let Some(preview) = self.fit_top() {
             task = Task::batch([task, preview]);
         }
         self.fit_list();
         self.ask_photos();
-        if !std::mem::replace(&mut self.same, around) {
+        self.comparing = within;
+        if let Some(before) = before {
+            self.same = self.seen_again(&before);
+        }
+        // What was owed stays so until a message is drawn.
+        let same = std::mem::replace(&mut self.same, around) || old;
+        if !same && !within {
             self.changed = self.changed.max(shows);
+            self.owes_frame = false;
+            self.drawn = None;
         }
         task
     }
@@ -757,6 +772,7 @@ impl App {
             }
             Message::EngineChanged => {
                 let said = crate::bar::state(self).2;
+                let drawn = self.drawn.take().unwrap_or_else(|| self.seen());
                 let task = self.engine_changed();
                 // The window runs its query again and shows what changed, the status with it, when
                 // the results come (one message, `App::rerun_quietly`): drawing now too would draw
@@ -767,6 +783,7 @@ impl App {
                     // Minimized, it draws all it missed as it comes back.
                     None => task.units() > 0 || self.away,
                 };
+                self.drawn = self.same.then_some(drawn);
                 return task;
             }
             Message::Wheel(delta) => return self.wheel(delta, Instant::now()),

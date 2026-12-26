@@ -83,6 +83,7 @@ where
                 pace: Pace::default(),
                 refresh: Refresh::default(),
                 undrawn: false,
+                drawn_with: mouse::Cursor::Unavailable,
                 hidden: false,
                 blank: true,
                 preedit: None,
@@ -182,6 +183,8 @@ where
     /// Whether messages were handled since the last frame that did not ask for one here
     /// (`crate::only`): the interface was built again since, or will be before it is used.
     pub undrawn: bool,
+    /// Where the pointer was in the last frame.
+    pub drawn_with: mouse::Cursor,
     /// What `pace` goes by.
     refresh: Refresh,
     /// Whether the program hid the window (`window::set_mode` with `Mode::Hidden`) and has
@@ -492,6 +495,7 @@ where
             })
         });
         self.undrawn = false;
+        self.drawn_with = self.state.cursor();
         self.pace.begin(now, frame);
     }
 

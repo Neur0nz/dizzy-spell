@@ -14,7 +14,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::columns::Column;
 
 /// One result as the interface shows it. Acts on `row.path`, never on `name`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Item {
     pub row: Row,
     pub kind: FileType,

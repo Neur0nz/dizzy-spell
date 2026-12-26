@@ -8,6 +8,11 @@ use std::sync::{mpsc, Condvar, LazyLock, Mutex, PoisonError};
 /// How long `gather` waits after a result for others to join it: one frame at 60 Hz.
 const GATHER: Duration = Duration::from_millis(16);
 
+/// How long the first rows wait for the top hits, which stand over them: shown without, the rows
+/// would be pushed down a moment later. Only a first search takes the top hits longer than a
+/// frame.
+const TOP_WAIT: Duration = Duration::from_millis(50);
+
 /// How long `gather` lets a run's first rows have the processor to themselves: then what is
 /// beside the rows begins too, and top hits show without them. Rows that take much longer are
 /// read from a disk or out of files, and may take seconds.
@@ -169,6 +174,9 @@ impl Gather {
                 Part::Aside => {}
             }
             let at = goes.get_or_insert(now + GATHER);
+            if part == Part::Rows && self.top > 0 {
+                *at = now + TOP_WAIT;
+            }
             if part == Part::Aside || self.top > 0 {
                 continue;
             }
@@ -488,6 +496,18 @@ mod tests {
         let groups: Vec<_> = out.iter().map(seqs).collect();
         assert_eq!(groups[0], [1, 2]);
         assert_eq!(out.len(), 2, "{groups:?}");
+    }
+
+    /// Top hits a frame or two late still come with the rows, which they would push down.
+    #[test]
+    fn rows_wait_a_moment_for_the_top_hits() {
+        let results = |ms| Results {
+            rows: vec![kept_after(1, 0)],
+            top: vec![kept_after(2, ms)],
+            aside: vec![],
+        };
+        assert_eq!(gathered(results(20), None).len(), 1);
+        assert_eq!(gathered(results(1000), None).len(), 2);
     }
 
     /// A search with no rows waits a moment for its similar names, rather than say "No

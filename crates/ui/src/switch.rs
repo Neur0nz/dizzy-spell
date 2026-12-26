@@ -98,13 +98,14 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Switch<'_> {
     ) {
         let state = tree.state.downcast_mut::<State>();
         // The setting may change from elsewhere too (Reset settings): the knob follows.
-        if state.knob.head(self.end(), SLIDE, Instant::now()) {
-            shell.request_redraw();
-        }
+        state.knob.follow(self.end(), SLIDE, event, shell);
         let over = cursor.is_over(layout.bounds());
         if over != state.hovered {
             state.hovered = over;
-            shell.request_redraw();
+            // Found as a frame is being drawn, it shows in that one.
+            if !matches!(event, Event::Window(window::Event::RedrawRequested(_))) {
+                shell.request_redraw();
+            }
         }
         match event {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
@@ -113,9 +114,6 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Switch<'_> {
             {
                 shell.publish((self.msg)(!self.on));
                 shell.capture_event();
-            }
-            Event::Window(window::Event::RedrawRequested(at)) if state.knob.moving(*at) => {
-                shell.request_redraw();
             }
             _ => {}
         }

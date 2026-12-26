@@ -97,7 +97,7 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Fading<'_> {
             (event, state.since)
         {
             let open = since + self.after;
-            if *now >= open && *now < open + FADE {
+            if crate::motion::on() && *now >= open && *now < open + FADE {
                 shell.request_redraw();
             }
         }

@@ -193,15 +193,14 @@ impl App {
     /// Whether `m`, what is read again after a change to the index, is what shows already: what
     /// the first view shows (`fall_behind`), or the group of files (`follow_known`). Then
     /// nothing is drawn for it, unless a frame is owed for what changed before it.
-    pub(crate) fn is_old_news(&mut self, m: &Message) -> bool {
+    pub(crate) fn is_old_news(&self, m: &Message) -> bool {
         let all = match m {
             Message::Together(all) => all,
             Message::Known { look, found, .. } => return self.shows_known(*look, found.as_ref()),
             Message::FollowKnown(_) | Message::Noop => return true,
             _ => return false,
         };
-        let owed = std::mem::take(&mut self.owes_frame);
-        !owed
+        !self.owes_frame
             && self.home()
             && !self.settings_open
             && all.iter().all(|m| match m {
@@ -316,6 +315,25 @@ impl App {
             .is_some_and(|p| !p.done && !(p.held && p.listed))
     }
 
+    /// Whether the search inside files has read for long enough to say how far it is, and to be
+    /// stopped. Most are done before a person could read either: shown at once, they would come
+    /// and go with every key typed.
+    pub(crate) fn reads_on(&self) -> bool {
+        self.run.reads_long && self.run.reading.is_some_and(|p| !p.done && !p.held)
+    }
+
+    /// How far the search inside files got, as the bottom bar says it: until this one is done or
+    /// takes long, what the one before it said.
+    pub(crate) fn reading_said(&self) -> Option<engine::ContentProgress> {
+        let now = self.run.reading?;
+        let said = now.done || now.held || now.unavailable || self.run.reads_long;
+        if said {
+            Some(now)
+        } else {
+            self.run.read_before
+        }
+    }
+
     /// Whether the first rows of the current run are being read.
     pub fn waiting(&self) -> bool {
         if let Some(w) = &self.space {
@@ -345,7 +363,10 @@ impl App {
         }
         self.behind = false;
         self.stop_run();
-        self.run = Run::default();
+        self.run = Run {
+            read_before: self.reading_said(),
+            ..Run::default()
+        };
         self.next_seq();
         let seq = self.seq;
         match self.line.query() {
@@ -355,7 +376,7 @@ impl App {
                 self.waiting = None;
                 self.look_inside = None;
                 self.list.set_offer(false);
-                self.list.quotes = false;
+                self.list.expect_quotes(false);
                 self.list.growing = false;
                 self.top.clear();
                 self.set_top_at(None);
@@ -527,7 +548,7 @@ impl App {
         // text under it, in the list's order (no top hits).
         self.run.reading = h.content_progress();
         let inside = self.run.reading.is_some();
-        self.list.quotes = inside;
+        self.list.expect_quotes(inside);
         self.list.growing = inside;
         self.run.inside_early = inside && status::index_partial(&self.status);
         if inside && self.consented.as_ref() == Some(h.query()) {
@@ -784,8 +805,11 @@ impl App {
         let searching = handle.filter(|_| self.waiting());
         let searching = searching.and_then(|h| h.progress());
         let reading = handle.and_then(|h| h.content_progress());
-        let changed = (searching, reading) != (self.run.searching, self.run.reading);
-        (self.run.searching, self.run.reading) = (searching, reading);
+        let long = reading.is_some_and(|p| !p.done);
+        let now = (searching, reading, long);
+        let run = &mut self.run;
+        let changed = now != (run.searching, run.reading, run.reads_long);
+        (run.searching, run.reading, run.reads_long) = now;
         changed
     }
 
@@ -1094,9 +1118,11 @@ mod tests {
         assert!(!app.reading_files());
         // No similar names or top hits: the rows the files gave, in order.
         assert!(app.top.is_empty());
-        // A plain search again: rows of one line.
+        // A plain search again: rows of one line, once they are here.
         let _ = app.update(Message::QueryChanged("budget".into()));
-        assert!(!app.list.quotes && app.run.reading.is_none());
+        assert!(app.list.quotes && app.run.reading.is_none());
+        answer_fetches(&mut app);
+        assert!(!app.list.quotes);
     }
 
     /// A type written in the query counts as one chosen from the menu does.
@@ -1175,6 +1201,7 @@ mod tests {
         type_and_settle(&mut app, "budget");
         let _ = app.update(Message::Click(1));
         assert_eq!(app.run.handle.as_ref().unwrap().query().content, ["budget"]);
+        answer_fetches(&mut app);
         assert!(app.list.quotes);
     }
 
@@ -1624,6 +1651,7 @@ mod tests {
             .set_status(Status::CatchingUp(Progress::listing(7, None)));
         let _ = app.update(Message::EngineChanged);
         assert!(!app.is_old_news(&same), "the status is new");
+        let _ = app.update(again(&app));
         assert!(app.is_old_news(&same), "and drawn once");
     }
 

@@ -94,15 +94,14 @@ fn footer_parts(app: &App) -> FooterParts {
     if let Some(words) = inside_count(app) {
         progress.push(button + sans_width(&words, c));
     }
-    let read = app.run.reading.and_then(|p| {
+    let read = app.reading_said().and_then(|p| {
         let wide = |how: Read| how.words(&p).map_or(0.0, |words| sans_width(&words, c));
         read_so_far(&p).map(|_| (wide(Read::Whole), wide(Read::Short)))
     });
-    if let Some(p) = app.run.reading {
-        if !p.done && !p.held {
-            progress.push(button + sans_width("Stop", c));
-        }
-    } else if let Some(p) = app.run.searching.filter(|_| app.waiting()) {
+    if app.reads_on() {
+        progress.push(button + sans_width("Stop", c));
+    }
+    if let Some(p) = slow_start(app) {
         progress.push(sans_width(&format!("searching… {}%", p / 10), c));
     }
     let order = button + sans_width(app.order.label(), c) + tk::SPACE_XS + bar::mark();
@@ -132,6 +131,14 @@ fn footer_parts(app: &App) -> FooterParts {
         other,
         actions,
     }
+}
+
+/// How far a slow first screen (the tiny profile reading from disk) is, in thousandths. A search
+/// inside files says that otherwise.
+fn slow_start(app: &App) -> Option<u32> {
+    let run = &app.run;
+    run.searching
+        .filter(|_| run.reading.is_none() && app.waiting())
 }
 
 /// How many results the bottom bar counts. None with nothing typed, which lists saved filters
@@ -255,19 +262,11 @@ fn footer_fit_of(app: &App, p: &FooterParts) -> FooterFit {
 /// `the_order_menu_opens_over_its_button` holds it to the laid-out bar.
 pub(crate) fn order_left(app: &App) -> f32 {
     let p = footer_parts(app);
-    let fit = footer_fit_of(app, &p);
-    let gap = footer_gap(app);
-    let mut x = crate::bar::edge(app) - tk::SPACE_MD;
-    x += if fit.status_words {
-        p.status_words
-    } else {
-        p.status
-    } + gap;
-    if let Some((bare, worded)) = p.count.filter(|_| fit.count) {
-        x += if fit.count_word { worded } else { bare } + gap;
-    }
-    let progress = p.progress.iter().copied().chain(p.read_width(fit.read));
-    x + progress.map(|w| w + gap).sum::<f32>()
+    let status = match footer_fit_of(app, &p).status_words {
+        true => p.status_words,
+        false => p.status,
+    };
+    crate::bar::edge(app) - tk::SPACE_MD + status + footer_gap(app)
 }
 /// The bottom bar shows its key hints from this width: under it, a phone's 360 to 430
 /// points, the status, count, order and the two actions fill the bar without them, or as
@@ -312,6 +311,21 @@ pub(crate) fn footer(app: &App) -> El<'_> {
         app,
         fit.status_words.then_some(parts.said),
     )];
+    // Before what changes with each key typed, so that it stays where it is.
+    let order_open = app.menu.as_ref().is_some_and(|m| m.kind == MenuKind::Order);
+    if fit.order {
+        lead.push(crate::bar::button(
+            t,
+            row![
+                label(app.order.label(), c, t.ink_muted),
+                icon(icons::chevron(t.ink_muted), crate::bar::mark())
+            ]
+            .spacing(tk::SPACE_XS)
+            .align_y(Alignment::Center),
+            order_open,
+            Message::OpenMenu(MenuKind::Order),
+        ));
+    }
     if let Some(n) = result_count(app).filter(|_| fit.count) {
         // The narrowest phones, or large text on one, keep the number alone.
         let word = fit
@@ -333,36 +347,21 @@ pub(crate) fn footer(app: &App) -> El<'_> {
             Message::ShowKnown,
         ));
     }
-    // A search inside files says how far its reading got, with a way to stop it.
-    if let Some(p) = app.run.reading {
-        if let Some(words) = fit.read.words(&p) {
-            lead.push(label(words, c, t.ink_muted).into());
-        }
-        if !p.done && !p.held {
-            lead.push(crate::bar::button(
-                t,
-                label("Stop", c, t.ink),
-                false,
-                Message::StopReading,
-            ));
-        }
-    } else if let Some(p) = app.run.searching.filter(|_| app.waiting()) {
-        // A slow first screen (the tiny profile reading from disk) says how far it got.
-        lead.push(label(format!("searching… {}%", p / 10), c, t.ink_muted).into());
-    }
-    let order_open = app.menu.as_ref().is_some_and(|m| m.kind == MenuKind::Order);
-    if fit.order {
+    // A search inside files can be stopped, and says how far its reading got. The button is
+    // first: the words change as it reads.
+    if app.reads_on() {
         lead.push(crate::bar::button(
             t,
-            row![
-                label(app.order.label(), c, t.ink_muted),
-                icon(icons::chevron(t.ink_muted), crate::bar::mark())
-            ]
-            .spacing(tk::SPACE_XS)
-            .align_y(Alignment::Center),
-            order_open,
-            Message::OpenMenu(MenuKind::Order),
+            label("Stop", c, t.ink),
+            false,
+            Message::StopReading,
         ));
+    }
+    if let Some(p) = app.reading_said() {
+        lead.extend(fit.read.words(&p).map(|w| label(w, c, t.ink_muted).into()));
+    }
+    if let Some(p) = slow_start(app) {
+        lead.push(label(format!("searching… {}%", p / 10), c, t.ink_muted).into());
     }
     // A refused query says which word and why, without covering the results, in at most
     // `cap`, and the bar cuts it to the room the buttons after it leave.
@@ -608,6 +607,62 @@ mod tests {
         app.engine.set_speed(engine::Speed::Auto);
     }
 
+    /// What comes and goes as a query is typed, and as files are read, moves no button: the count
+    /// and how far the reading is come after them.
+    #[test]
+    fn the_bars_buttons_stay_in_place_as_results_come() {
+        let mut app = App::blank(engine::Engine::new(Vec::new()));
+        app.width = 1280.0;
+        app.line.text = "q".into();
+        let at = |app: &App, what: &str| {
+            let foot = placed_in(footer(app), Size::new(app.width, 40.0));
+            foot.iter().find(|(s, _)| s == what).map(|(_, at)| at.x)
+        };
+        let order = at(&app, "Newest");
+        assert!(order.is_some());
+        let mut reading = engine::ContentProgress {
+            candidates: 1_200,
+            ..Default::default()
+        };
+        for all in [7, 1_234_567] {
+            app.counts = Some(engine::TypeCounts {
+                all,
+                ..Default::default()
+            });
+            (app.run.reading, app.run.reads_long) = (None, false);
+            assert_eq!(at(&app, "Newest"), order, "{all}");
+            // A reading that has just begun offers no stop: most end at once.
+            app.run.reading = Some(reading);
+            assert_eq!(at(&app, "Stop"), None);
+            app.run.reads_long = true;
+            let stop = at(&app, "Stop");
+            assert!(stop.is_some());
+            reading.listed = true;
+            reading.read = 900;
+            app.run.reading = Some(reading);
+            assert_eq!((at(&app, "Newest"), at(&app, "Stop")), (order, stop));
+        }
+    }
+
+    /// The next search inside files, a key later, leaves the words of the one before until it is
+    /// done or takes long.
+    #[test]
+    fn what_was_read_stays_in_the_bar_while_the_next_search_begins() {
+        let mut app = App::blank(engine::Engine::new(Vec::new()));
+        let done = engine::ContentProgress {
+            done: true,
+            read: 40,
+            ..Default::default()
+        };
+        app.run.read_before = Some(done);
+        app.run.reading = Some(engine::ContentProgress::default());
+        assert_eq!(app.reading_said(), Some(done));
+        app.run.reads_long = true;
+        assert_eq!(app.reading_said(), app.run.reading);
+        app.run.reading = None;
+        assert_eq!(app.reading_said(), None, "not a search inside files");
+    }
+
     /// With text at twice its size on a phone, the bottom bar lets go of what it can do without,
     /// in the order `FooterFit` says, until Actions fits whole; the order menu still opens over
     /// its button.
@@ -654,6 +709,7 @@ mod tests {
                 unread: 67,
                 ..Default::default()
             });
+            app.run.reads_long = busy;
             app.engine.set_speed(if busy {
                 engine::Speed::Background
             } else {
@@ -677,16 +733,10 @@ mod tests {
                     actions.height >= tk::line(tk::sizes().caption),
                     "{at}: {actions:?}"
                 );
-                let fit = footer_fit(&app);
-                // After the status, the count, what is read and the button that stops that.
-                let read = busy && fit.read != Read::Gone;
-                let before = 1 + [fit.count, read, busy]
-                    .map(usize::from)
-                    .iter()
-                    .sum::<usize>();
-                let laid = bar[before].bounds().x + crate::bar::edge(&app) - tk::SPACE_MD;
+                // After the status.
+                let laid = bar[1].bounds().x + crate::bar::edge(&app) - tk::SPACE_MD;
                 assert!(
-                    !fit.order || (order_left(&app) - laid).abs() <= 12.0,
+                    !footer_fit(&app).order || (order_left(&app) - laid).abs() <= 12.0,
                     "{at}: guessed {}, laid out at {laid}",
                     order_left(&app)
                 );
@@ -768,6 +818,7 @@ mod tests {
                 read: 300,
                 ..Default::default()
             });
+            app.run.reads_long = true;
             assert!(app.entry_bar(), "{case}");
             let foot = placed_in(footer(&app), Size::new(width, height));
             let has = |what: &str| foot.iter().any(|(s, _)| s == what);
