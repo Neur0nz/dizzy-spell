@@ -20,7 +20,8 @@
 //! When some text has a character no loaded font draws (a Chinese or Arabic name, an emoji),
 //! the text library says which ([`text::on_missing`]); a thread of its own asks the system
 //! which font draws it (DirectWrite on Windows, fontconfig on Linux, the font folders on
-//! Android), loads only that file (and, the first time, the emoji font), and the windows lay their text out again ([`arrivals`]).
+//! Android), loads only that file (on Windows the bold one of its family too, for matches; and, the first
+//! time, the emoji font), and the windows lay their text out again ([`arrivals`]).
 //! Each character is asked for once a run. Until its font is in, it shows as a box: one
 //! frame, or a few on a slow disk. iced's own text notices the load (the font system's
 //! version); a cache of laid-out text of the window's own must check
@@ -188,9 +189,10 @@ fn find_fonts() {
             missing.insert(0, '\u{1f600}');
         }
         for c in missing {
-            let found = finder.as_mut().and_then(|f| f.file_for(c));
-            if let Some(file) = found.filter(|f| !files.contains(f)) {
-                files.push(file);
+            for file in finder.iter_mut().flat_map(|f| f.files_for(c)) {
+                if !files.contains(&file) {
+                    files.push(file);
+                }
             }
         }
         if files.is_empty() {

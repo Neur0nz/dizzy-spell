@@ -41,7 +41,7 @@ impl Finder {
     }
 
     /// The file of a font that draws `c`, if any installed font has it.
-    pub fn file_for(&mut self, c: char) -> Option<PathBuf> {
+    pub fn files_for(&mut self, c: char) -> Option<PathBuf> {
         #[cfg(not(target_os = "android"))]
         {
             let point = u32::from(c);

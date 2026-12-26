@@ -20,11 +20,6 @@ use windows::core::{HSTRING, Interface, Result};
 
 use super::glyph::{SLANT, Smoothing};
 
-/// How much wider DirectWrite's bold strokes are made, as a share of the font's size: by itself
-/// it thickens a font's regular letters by less than a bold font's have over them, and less the
-/// larger they are, so that a match in a Chinese name hardly stood out.
-const BOLDER: f32 = 1.0 / 48.0;
-
 /// Draws glyphs with DirectWrite, and keeps the fonts it opened for that.
 #[derive(Default)]
 pub struct Native {
@@ -72,54 +67,7 @@ impl Native {
             return None;
         }
 
-        let draw = |aside: f32| {
-            windows.draw(&opened.face, key, aside, smoothing).ok().flatten()
-        };
-        if bolder {
-            let more = f32::from_bits(key.font_size_bits) * BOLDER / 2.0;
-            Some(both(&draw(-more)?, &draw(more)?))
-        } else {
-            draw(0.0)
-        }
-    }
-}
-
-/// One picture of two of the same glyph, a little apart.
-fn both(a: &SwashImage, b: &SwashImage) -> SwashImage {
-    let (p, q) = (a.placement, b.placement);
-    let left = p.left.min(q.left);
-    let top = p.top.max(q.top);
-    let right = (p.left + p.width as i32).max(q.left + q.width as i32);
-    let bottom = (p.top - p.height as i32).min(q.top - q.height as i32);
-
-    let samples = if a.content == SwashContent::Mask { 1 } else { 4 };
-    let width = (right - left) as usize * samples;
-    let mut data = vec![0; width * (top - bottom) as usize];
-
-    for image in [a, b] {
-        let at = &image.placement;
-        let across = (at.left - left) as usize * samples;
-        let rows = image.data.chunks_exact(at.width as usize * samples);
-
-        for (row, to) in
-            rows.zip(data.chunks_exact_mut(width).skip((top - at.top) as usize))
-        {
-            for (to, from) in to[across..].iter_mut().zip(row) {
-                *to = (*to).max(*from);
-            }
-        }
-    }
-
-    SwashImage {
-        content: a.content,
-        placement: Placement {
-            left,
-            top,
-            width: (right - left) as u32,
-            height: (top - bottom) as u32,
-        },
-        data,
-        ..SwashImage::new()
+        windows.draw(&opened.face, key, smoothing).ok().flatten()
     }
 }
 
@@ -243,7 +191,7 @@ impl DirectWrite {
         })
     }
 
-    /// The picture of the glyph `key` names, moved `aside` by a part of a pixel.
+    /// The picture of the glyph `key` names.
     ///
     /// `None` for a glyph that DirectWrite gives no picture of: a space, one so large that it is
     /// better filled as a shape, or now and then one that does have ink. swash tells them apart.
@@ -251,7 +199,6 @@ impl DirectWrite {
         &self,
         face: &IDWriteFontFace3,
         key: CacheKey,
-        aside: f32,
         smoothing: Smoothing,
     ) -> Result<Option<SwashImage>> {
         let size = f32::from_bits(key.font_size_bits);
@@ -321,7 +268,7 @@ impl DirectWrite {
                 DWRITE_MEASURING_MODE_NATURAL,
                 fit,
                 smoothed,
-                key.x_bin.as_float() + aside,
+                key.x_bin.as_float(),
                 0.0,
             );
             ManuallyDrop::drop(&mut run.fontFace);
@@ -450,7 +397,7 @@ mod tests {
         let upright = key(&plex(), 'l', 40.0);
         let regular = drawn(upright, false, Smoothing::Grey);
         let bold = drawn(upright, true, Smoothing::Grey);
-        assert!(ink(&bold) > ink(&regular) * 5 / 4);
+        assert!(ink(&bold) > ink(&regular) * 11 / 10);
 
         let italic = CacheKey {
             flags: CacheKeyFlags::FAKE_ITALIC,

@@ -67,7 +67,7 @@ Two more are not crates and are not changed: [`tesseract`](#tesseract-and-lepton
   - A line's baseline depends only on where it ends up. Upstream rounded two parts of it in two
     ways, so the same height could give two rows of pixels.
   - Bold text in a font with no bold face is thickened (on Windows by DirectWrite): of a system
-    font for some script the app loads only the regular file.
+    font for some script the app loads only the regular file, elsewhere than on Windows.
 - `src/text/native.rs` (new, Windows only): DirectWrite makes the picture of each glyph. swash
   and `src/text/fitted.rs` still do on other systems, for glyphs with colours of their own, for
   those it has no picture of and on Windows before 10 version 1803. Against text that Windows paints itself, in twelve fonts at 14 to 32 pixels, the

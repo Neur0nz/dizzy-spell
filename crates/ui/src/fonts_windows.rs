@@ -10,8 +10,8 @@ use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory2, IDWriteFont, IDWriteFontCollection, IDWriteFontFallback,
     IDWriteLocalFontFileLoader, IDWriteNumberSubstitution, IDWriteTextAnalysisSource,
     IDWriteTextAnalysisSource_Impl, DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL,
-    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_READING_DIRECTION,
-    DWRITE_READING_DIRECTION_LEFT_TO_RIGHT,
+    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL,
+    DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_READING_DIRECTION, DWRITE_READING_DIRECTION_LEFT_TO_RIGHT,
 };
 
 /// DirectWrite's system fallback and font collection, made on the thread that asks.
@@ -41,8 +41,19 @@ impl Finder {
         }
     }
 
-    /// The file of the font Windows draws `c` with, if any has it.
-    pub fn file_for(&self, c: char) -> Option<PathBuf> {
+    /// The files of the fonts Windows draws `c` with, if any has it: in regular text, and in the
+    /// semibold of a match where that is another file. Made bolder, the regular letters of some
+    /// scripts hardly stand out (Chinese, whose strokes lie flat).
+    pub fn files_for(&self, c: char) -> Vec<PathBuf> {
+        let mut files: Vec<PathBuf> = Vec::new();
+        for weight in [DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD] {
+            let file = self.file_for(c, weight);
+            files.extend(file.filter(|f| !files.contains(f)));
+        }
+        files
+    }
+
+    fn file_for(&self, c: char, weight: DWRITE_FONT_WEIGHT) -> Option<PathBuf> {
         let mut text = [0u16; 2];
         let len = c.encode_utf16(&mut text).len() as u32;
         let source: IDWriteTextAnalysisSource = Source {
@@ -62,7 +73,7 @@ impl Finder {
                     len,
                     &self.collection,
                     PCWSTR::null(),
-                    DWRITE_FONT_WEIGHT_NORMAL,
+                    weight,
                     DWRITE_FONT_STYLE_NORMAL,
                     DWRITE_FONT_STRETCH_NORMAL,
                     &mut mapped,
@@ -159,5 +170,37 @@ impl IDWriteTextAnalysisSource_Impl for Source_Impl {
             *len = (self.text.len() as u32).saturating_sub(at);
         }
         substitution.write(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced::advanced::graphics::text::cosmic_text as ct;
+
+    /// A match in a Chinese name is drawn with the bold font of the family the rest of it is in.
+    #[test]
+    fn a_match_takes_the_familys_own_bold_letters() {
+        let files = Finder::new("zh-CN").unwrap().files_for('报');
+        let bold = std::path::Path::new(r"C:\Windows\Fonts\msyhbd.ttc");
+        if !bold.exists() {
+            return;
+        }
+        let mut db = ct::fontdb::Database::new();
+        for file in files {
+            db.load_font_file(file).unwrap();
+        }
+        let mut fonts = ct::FontSystem::new_with_locale_and_db("zh-CN".into(), db);
+        for (asked, drawn) in [(400, 400), (450, 400), (600, 700), (700, 700)] {
+            let attrs = ct::Attrs::new().weight(ct::Weight(asked));
+            let attrs = ct::AttrsList::new(&attrs);
+            let line = ct::ShapeLine::new(&mut fonts, "报告", &attrs, ct::Shaping::Advanced, 8);
+            let glyphs = line.spans.iter().flat_map(|s| &s.words);
+            for glyph in glyphs.flat_map(|w| &w.glyphs) {
+                let face = fonts.db().face(glyph.font_id).unwrap();
+                assert!(glyph.glyph_id != 0);
+                assert_eq!(face.weight.0, drawn, "asked for {asked}");
+            }
+        }
     }
 }
