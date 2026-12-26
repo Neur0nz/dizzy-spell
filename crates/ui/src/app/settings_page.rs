@@ -835,14 +835,25 @@ mod tests {
     }
 
     #[test]
-    fn the_summon_window_has_no_settings_to_open() {
+    fn settings_asked_for_in_the_summon_window_are_the_full_window_s() {
         let mut app = app();
         app.summon = true;
-        let _ = app.update(page(&app, 0, rows(3), false));
-        let _ = app.update(Message::Key(Press::CtrlComma));
-        assert!(!app.settings_open);
-        let _ = app.update(Message::Key(Press::Down));
-        assert_eq!(app.list.selected, 1, "the keys still move the list");
+        let _ = app.update(Message::Key(Press::CtrlK));
+        let entries = app.shown_entries();
+        assert!(entries.iter().any(|e| e.name == "Open settings"));
+        for m in [
+            Message::Key(Press::CtrlComma),
+            Message::OpenSettings,
+            Message::OpenSettingsAt(settings::Section::Inside),
+        ] {
+            let asked = messages(app.update(m));
+            assert!(
+                matches!(&asked[..], [Message::Shell(ForShell::InFull(m))]
+                    if matches!(**m, Message::OpenSettings | Message::OpenSettingsAt(_))),
+                "{asked:?}"
+            );
+            assert!(!app.settings_open);
+        }
     }
 
     #[test]

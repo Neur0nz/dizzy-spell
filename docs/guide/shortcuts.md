@@ -24,7 +24,7 @@ They follow your own Latin layout, and work while another one, such as Hebrew, i
 | Ctrl+O | in the small summoned window: go on in the full one |
 | Ctrl+Shift+D | [disk space](disk-space.md) |
 | Ctrl+Shift+P | [what is running](processes.md) |
-| Ctrl+, | settings |
+| Ctrl+, | settings, which open in the full window |
 | F12 | switch between light and dark |
 | Esc | clear the search |
 

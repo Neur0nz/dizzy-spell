@@ -3,7 +3,8 @@
 Start `dizzy-spell`. The first start reads your home folder, and you can search while it reads.
 Type, then press Enter to open the selected result; every other action is a labelled button.
 Alt+Space summons the window from anywhere. On Wayland, bind `dizzy-spell --summon` to a key in
-your desktop's shortcut settings.
+your desktop's shortcut settings. The small window that comes has the same menu (Ctrl+K) and keys;
+Ctrl+, or "Open settings" there opens the full window at Settings.
 
 - **Settings > Folders** chooses what is indexed: add folders or drives, leave folders out (and
   bring back one inside a left-out folder), and pick which network shares to index.
