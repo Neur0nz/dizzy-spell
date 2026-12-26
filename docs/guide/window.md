@@ -5,6 +5,13 @@ Type, then press Enter to open the selected result; every other action is a labe
 Alt+Space summons the window from anywhere. On Wayland, bind `dizzy-spell --summon` to a key in
 your desktop's shortcut settings.
 
+On Windows, **Settings > Open search with the Windows key** makes a tap of that key open search
+instead of the Start menu. It is off until you turn it on. Win+E, Win+L and the other combinations
+work as before, Alt+Space still works, and the Start button and Ctrl+Esc still open the Start menu.
+While a program running as administrator is in front, Windows keeps the key from Dizzy Spell, and it
+opens the Start menu. Should it open the Start menu elsewhere too, turn the setting off and on:
+Windows can drop what listens for the key without saying so.
+
 - **Settings > Folders** chooses what is indexed: add folders or drives, leave folders out (and
   bring back one inside a left-out folder), and pick which network shares to index.
 - **Settings > Memory** sets how much RAM the index may use (Auto, 512 MB, 1, 2, 4 or 8 GB) and

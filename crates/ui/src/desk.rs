@@ -16,6 +16,8 @@
 //!   own waits for it (`desk/desktop/x11.rs`), so a press is heard at once; global-hotkey, which
 //!   looks every 50 ms there, is the fallback when that cannot start, and what Windows and
 //!   macOS use. A second one, for the running programs, is off until it is set in Settings.
+//! - **The Windows key**, tapped on its own, on Windows: off until it is turned on in Settings,
+//!   and beside the hotkey, not in its place (`desk/desktop/win_key.rs`).
 //! - **The tray icon**: a click summons the search; its menu opens the full window or quits.
 //!   With a tray icon, closing the windows leaves the program running there.
 //!
@@ -71,6 +73,14 @@ pub struct Hotkey {
     /// The one set, or the one asked for when it could not be set; empty for none.
     pub words: String,
     /// Why it is not set, when it should have been.
+    pub trouble: Option<String>,
+}
+
+/// Whether a tap of the Windows key alone summons the search too.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WinKey {
+    pub on: bool,
+    /// Why it could not be turned on.
     pub trouble: Option<String>,
 }
 

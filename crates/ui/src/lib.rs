@@ -483,6 +483,9 @@ pub struct App {
     /// not set, or why the last one asked for could not be.
     pub hotkey: desk::Hotkey,
     pub programs_hotkey: desk::Hotkey,
+    /// Whether the Windows key alone summons the search too, as the shell set it; `None` where
+    /// that is not offered.
+    pub win_key: Option<desk::WinKey>,
     /// Whether the program starts in the tray at sign-in, as the system said when Settings
     /// opened; `None` where that is not offered (`autostart`).
     pub start_at_login: Option<bool>,

@@ -50,6 +50,13 @@ impl Desk {
         Err(NO_HOTKEY.into())
     }
 
+    pub fn set_win_key(&mut self, on: bool) -> Result<(), String> {
+        if on {
+            return Err(NO_HOTKEY.into());
+        }
+        Ok(())
+    }
+
     pub fn hotkey(&self, which: Shortcut) -> &Hotkey {
         &self.hotkeys[which as usize]
     }
