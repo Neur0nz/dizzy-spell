@@ -477,7 +477,10 @@ impl App {
                     |which, words| Task::done(Message::Shell(ForShell::SetHotkey(which, words)));
                 // First, as it may have the search's keys.
                 let off = set(desk::Shortcut::Processes, None);
-                return off.chain(set(desk::Shortcut::Search, search));
+                let win_key = Task::done(Message::Shell(ForShell::SetWinKey(false)));
+                return off
+                    .chain(set(desk::Shortcut::Search, search))
+                    .chain(win_key);
             }
             settings::Msg::Applied(answer) => {
                 let follows = self.engine.follows_settings();
@@ -585,6 +588,7 @@ mod tests {
                 ForShell::ChooseLook(look),
                 ForShell::SetHotkey(desk::Shortcut::Processes, None),
                 ForShell::SetHotkey(desk::Shortcut::Search, Some(k)),
+                ForShell::SetWinKey(false),
             ] if *look == Look::default() && k == desk::DEFAULT_HOTKEY),
             "{up:?}"
         );

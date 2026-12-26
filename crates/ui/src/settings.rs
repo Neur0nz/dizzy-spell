@@ -1168,6 +1168,20 @@ fn shortcut_row(app: &App, which: Shortcut) -> El<'_> {
 fn hotkey(app: &App) -> El<'_> {
     let t = app.tokens;
     let mut rows = vec![shortcut_row(app, Shortcut::Search)];
+    if let Some(now) = &app.win_key {
+        rows.push(switch_row(
+            t,
+            "Open search with the Windows key",
+            "Tap the key on its own and search opens instead of the Start menu, which Ctrl+Esc \
+             still opens. Win+E and other combinations work as before, and so does the shortcut \
+             above.",
+            now.trouble
+                .as_ref()
+                .map_or_else(String::new, |why| format!("Could not turn it on: {why}")),
+            now.on,
+            |on| Message::Shell(ForShell::SetWinKey(on)),
+        ));
+    }
     if crate::procs::offered() {
         rows.push(shortcut_row(app, Shortcut::Processes));
     }
@@ -2517,6 +2531,10 @@ mod tests {
         app.width = width;
         app.hotkey.words = "Ctrl+Alt+Shift+Super+Backspace".into();
         app.hotkey.trouble = Some(format!("Another program holds it: /opt/{long}{long}/bin"));
+        app.win_key = Some(crate::desk::WinKey {
+            on: false,
+            trouble: Some(format!("no hook: {long}{long}")),
+        });
         app.start_at_login = Some(true);
         app.autostart_trouble = Some(format!(
             "permission denied: /home/ada/{long}/{long}.desktop"

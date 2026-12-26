@@ -16,6 +16,8 @@ use interprocess::local_socket::GenericFilePath;
 use interprocess::local_socket::GenericNamespaced;
 use interprocess::local_socket::{prelude::*, Listener, ListenerOptions, Stream};
 
+#[cfg(any(windows, test))]
+mod win_key;
 #[cfg(target_os = "linux")]
 mod x11;
 
@@ -280,6 +282,9 @@ pub struct Desk {
     /// expected (Wayland); `hotkey` gives the settings that advice too.
     keys: [Option<HotKey>; 2],
     hotkeys: [Hotkey; 2],
+    /// Watches for a tap of the Windows key, while that is on.
+    #[cfg(windows)]
+    win_key: Option<win_key::Hook>,
     /// The tray menu's Search line, which names the hotkey.
     search_item: Option<tray_icon::menu::MenuItem>,
     _tray: Option<tray_icon::TrayIcon>,
@@ -352,6 +357,8 @@ impl Desk {
             no_manager,
             keys: [None; 2],
             hotkeys: [Hotkey { words, trouble }, Hotkey::default()],
+            #[cfg(windows)]
+            win_key: None,
             search_item: None,
             _tray: None,
             tray: false,
@@ -420,6 +427,27 @@ impl Desk {
             words,
             trouble: trouble.or_else(why),
         }
+    }
+
+    /// Have a tap of the Windows key alone summon the search instead of opening the Start menu,
+    /// beside the hotkey, or no longer; or why it cannot.
+    #[cfg(windows)]
+    pub fn set_win_key(&mut self, on: bool) -> Result<(), String> {
+        if !on {
+            self.win_key = None;
+        } else if self.win_key.is_none() {
+            self.win_key = Some(win_key::Hook::start(|| send(Cmd::Summon))?);
+        }
+        Ok(())
+    }
+
+    /// Elsewhere the desktop's own settings give that key away.
+    #[cfg(not(windows))]
+    pub fn set_win_key(&mut self, on: bool) -> Result<(), String> {
+        if on {
+            return Err("Only on Windows".into());
+        }
+        Ok(())
     }
 
     /// The tray menu's Search line names the hotkey while one is set.
