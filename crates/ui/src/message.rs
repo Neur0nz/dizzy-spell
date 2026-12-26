@@ -469,7 +469,8 @@ pub enum ForShell {
     /// Open the disk space window, at this folder if there is one, with only what this search
     /// matches weighed.
     OpenSpace(Option<PathBuf>, String),
-    /// From the disk space window: this is for the full window, which opens or comes forward.
+    /// From the summon window, which is put away, or the disk space window: this is for the full
+    /// window, which opens or comes forward.
     InFull(Box<Message>),
     /// Make these words ("Alt+Space") that hotkey, or none, and keep them; then fill
     /// `App::hotkey` and `App::programs_hotkey` in.

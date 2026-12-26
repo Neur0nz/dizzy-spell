@@ -536,8 +536,8 @@ impl Shell {
             .chain(first.map(move |m| Msg::To(id, m)))
     }
 
-    /// The disk space window's messages that are for the full window: it opens or comes
-    /// forward, and takes them.
+    /// Another window's message that is for the full window: it opens or comes forward, and
+    /// takes it.
     fn in_full(&mut self, m: Message) -> Task<Msg> {
         let open = self.open_full();
         let Some((id, full)) = &mut self.full else {
@@ -1176,7 +1176,15 @@ impl Shell {
                 }
                 open
             }
-            ForShell::InFull(m) => self.in_full(*m),
+            ForShell::InFull(m) => {
+                let summoned = self.role(id) == Some(Role::Summon);
+                // First, as for the disk space window.
+                let open = self.in_full(*m);
+                if summoned {
+                    return Task::batch([self.close_summon(), open]);
+                }
+                open
+            }
             ForShell::SetHotkey(which, words) => self.set_hotkey(id, which, words.as_deref()),
             ForShell::SetWinKey(on) => self.set_win_key(on),
             // `step` answers it, as it changes no window.
@@ -2865,6 +2873,24 @@ mod tests {
         assert!(!full.settings_open);
         assert_eq!(full.line.scope, Some("/a/films".into()));
         assert_eq!(space(&sh), Some(id));
+    }
+
+    #[test]
+    fn settings_open_from_the_summon_window_in_the_full_one() {
+        for had_full in [true, false] {
+            let (mut sh, _, summon) = keeping();
+            if !had_full {
+                sh.full = None;
+            }
+            sh.summon.as_mut().unwrap().1.line.text = "report".into();
+            let ask = ForShell::InFull(Box::new(Message::OpenSettings));
+            let _ = sh.update(Msg::To(summon, Message::Shell(ask)));
+            let (_, full) = sh.full.as_ref().unwrap();
+            assert!(full.settings_open, "had a full window: {had_full}");
+            assert_eq!(full.line.text, "", "its own search stays");
+            assert!(sh.summon.is_none() && !sh.quitting);
+            assert_eq!(spare(&sh), Some(summon));
+        }
     }
 
     #[test]

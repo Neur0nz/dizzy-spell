@@ -179,7 +179,8 @@ phone's row of one line, the name gets at most `name-share` (60%); in the latter
   results with the lines over and under them. It has its full height while a menu is open, and
   while the preview is on and anything listed has one, whichever line is selected. While a row's
   edge is dragged it stays as it is. Hidden, it already takes the height it opens with
-  (`fit_summon` in `crates/ui/src/shell.rs`).
+  (`fit_summon` in `crates/ui/src/shell.rs`). Settings asked for in it open in the full window, and
+  it goes away.
 - **"Search inside N files"** is a line like the others: selected, it has the same mark at its left,
   and the bar's first action is "Search inside".
 - **The answer to a sum** is one line over the results, under their header, as high as a two-line
