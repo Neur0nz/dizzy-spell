@@ -289,7 +289,8 @@ const THICKER: f32 = 1.0 / 48.0;
 
 /// Makes the pictures of glyphs, and keeps what it knows of their fonts.
 ///
-/// As cosmic-text's own `SwashCache` does, which makes none for an LCD's stripes.
+/// As cosmic-text's own `SwashCache` does, which makes none for an LCD's stripes. On Windows
+/// DirectWrite makes them, all but those with colours of their own.
 #[derive(Default)]
 pub struct Rasterizer {
     context: ScaleContext,
@@ -338,12 +339,6 @@ impl Rasterizer {
         } else {
             Smoothing::Grey
         };
-        #[cfg(windows)]
-        if super::native::on()
-            && let Some(image) = self.native.image(font_system, key, smoothing)
-        {
-            return Some(image);
-        }
         let data = font.data();
         let font = font.as_swash();
 
@@ -352,16 +347,19 @@ impl Rasterizer {
         // Bold letters of a font that has none are the regular ones, thickened: of a system
         // font for some script only the regular file is loaded, and upstream drew a match
         // in a Chinese name no bolder than the rest.
-        let thicker = if axis.is_none()
+        let bolder = axis.is_none()
             && key.font_weight >= Weight::SEMIBOLD
-            && weight < Weight(550)
-        {
-            f32::from_bits(key.font_size_bits) * THICKER
-        } else {
-            0.0
-        };
+            && weight < Weight(550);
 
-        if thicker == 0.0
+        // On Windows the rest of this is for what DirectWrite does not draw.
+        #[cfg(windows)]
+        if let Some(image) =
+            self.native.image(font_system, key, bolder, smoothing)
+        {
+            return Some(image);
+        }
+
+        if !bolder
             && let Some(image) = self.fitter.image(data, index, key, smoothing)
         {
             return Some(image);
@@ -383,6 +381,11 @@ impl Rasterizer {
             }]);
         }
 
+        let thicker = if bolder {
+            f32::from_bits(key.font_size_bits) * THICKER
+        } else {
+            0.0
+        };
         let slant = key.flags.contains(CacheKeyFlags::FAKE_ITALIC).then(|| {
             Transform::skew(Angle::from_degrees(SLANT), Angle::ZERO)
         });
