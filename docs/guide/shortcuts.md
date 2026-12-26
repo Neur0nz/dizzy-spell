@@ -7,6 +7,7 @@ They follow your own Latin layout, and work while another one, such as Hebrew, i
 | Keys | Do |
 |---|---|
 | Alt+Space | summon the window from anywhere (Settings can change it) |
+| Windows key on its own | the same on Windows, once Settings turns it on |
 | Up, Down, Page Up, Page Down | move through the results |
 | Ctrl+Home, Ctrl+End | go to the first or the last result |
 | Enter | open the selected file |
@@ -24,7 +25,7 @@ They follow your own Latin layout, and work while another one, such as Hebrew, i
 | Ctrl+O | in the small summoned window: go on in the full one |
 | Ctrl+Shift+D | [disk space](disk-space.md) |
 | Ctrl+Shift+P | [what is running](processes.md) |
-| Ctrl+, | settings |
+| Ctrl+, | settings, which open in the full window |
 | F12 | switch between light and dark |
 | Esc | clear the search |
 

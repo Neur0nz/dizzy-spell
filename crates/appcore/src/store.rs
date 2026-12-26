@@ -72,6 +72,9 @@ const LEFT_FILE: &str = "not-deleted.txt";
 pub const PREF_HOTKEY: &str = "hotkey";
 /// The same for the running programs; none unless set.
 pub const PREF_PROGRAMS_HOTKEY: &str = "hotkey_processes";
+/// Whether a tap of the Windows key alone summons the search too, on Windows: `on` or `off` (the
+/// default).
+pub const PREF_WIN_KEY: &str = "win_key";
 /// The preview pane's width in pixels, as last dragged.
 pub const PREF_PANE_WIDTH: &str = "pane_width";
 /// Whether accents count in searches: `on` or `off` (the default).
@@ -126,6 +129,7 @@ pub const PREF_TABLE_HEADER: &str = "table_header";
 pub struct Prefs {
     pub hotkey: Option<String>,
     pub programs_hotkey: Option<String>,
+    pub win_key: bool,
     pub pane_width: Option<f32>,
     pub accents: bool,
     pub merge_copies: bool,
@@ -148,6 +152,7 @@ impl Prefs {
         let mut said = dir.map(load_prefs).unwrap_or_default();
         let is = |key, value: &str| said.get(key).is_some_and(|v| v == value);
         Prefs {
+            win_key: is(PREF_WIN_KEY, "on"),
             accents: is(PREF_ACCENTS, "on"),
             merge_copies: is(PREF_MERGE_COPIES, "on"),
             answer_sums: !is(PREF_ANSWER_SUMS, "off"),
@@ -499,7 +504,9 @@ mod tests {
         let d = testkit::TempDir::new();
         let none = Prefs::load(Some(&d));
         assert_eq!(none, Prefs::load(None));
-        assert!(none.animations && !none.show_usage && !none.accents && !none.welcomed);
+        assert!(
+            none.animations && !none.show_usage && !none.accents && !none.welcomed && !none.win_key
+        );
         assert_eq!(none.table, Table::default());
         let odd = "pane_width\twide\nshow_usage\tperhaps\nfrom_later\t1\ntable_row\ttall\n\
                    table_columns\t\ntable_header\t\ntable_widths\tname:wide,from_later:9\n";
@@ -508,6 +515,7 @@ mod tests {
         for (key, value) in [
             (PREF_HOTKEY, "Alt+Space"),
             (PREF_PROGRAMS_HOTKEY, "Ctrl+Alt+P"),
+            (PREF_WIN_KEY, "on"),
             (PREF_PANE_WIDTH, "420.5"),
             (PREF_LAYOUTS, "us,il"),
             (PREF_THEME, "dark"),
@@ -526,6 +534,7 @@ mod tests {
         let set = Prefs {
             hotkey: Some("Alt+Space".into()),
             programs_hotkey: Some("Ctrl+Alt+P".into()),
+            win_key: true,
             pane_width: Some(420.5),
             accents: true,
             merge_copies: true,

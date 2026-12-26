@@ -599,14 +599,12 @@ impl App {
                 .keys("F12")
                 .with(theme_glyph),
         );
-        if !self.summon {
-            v.push(
-                Entry::new(Group::Settings, "Open settings", Message::OpenSettings)
-                    .keys("Ctrl ,")
-                    .on(self.settings_open)
-                    .with(Glyph::Settings),
-            );
-        }
+        v.push(
+            Entry::new(Group::Settings, "Open settings", Message::OpenSettings)
+                .keys("Ctrl ,")
+                .on(self.settings_open)
+                .with(Glyph::Settings),
+        );
         v
     }
 

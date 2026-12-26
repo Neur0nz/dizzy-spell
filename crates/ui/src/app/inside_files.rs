@@ -165,13 +165,7 @@ impl App {
         let asks = page.is_some_and(|p| !p.asking.is_empty() || p.problem.is_some());
         let then = match asks {
             // It says there what reading the share takes, or why the folder cannot be kept.
-            true => {
-                let open = Message::OpenSettingsAt(settings::Section::Inside);
-                match self.summon {
-                    true => Task::done(Message::Shell(ForShell::InFull(Box::new(open)))),
-                    false => self.update(open),
-                }
-            }
+            true => self.update(Message::OpenSettingsAt(settings::Section::Inside)),
             false => self.flash(format!("Reading the files of {name}, to keep them ready")),
         };
         Task::batch([change, then])

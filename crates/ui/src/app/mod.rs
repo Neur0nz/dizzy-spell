@@ -242,6 +242,7 @@ impl App {
                 trouble: None,
             },
             programs_hotkey: desk::Hotkey::default(),
+            win_key: None,
             start_at_login: None,
             autostart_trouble: None,
             shells_said: None,
@@ -495,6 +496,12 @@ impl App {
                     keep_pref(dir, store::PREF_WELCOMED, "done");
                 }
             }
+            // Settings is a page of the full window.
+            Message::OpenSettings | Message::OpenSettingsAt(_)
+                if self.summon || self.space.is_some() =>
+            {
+                return Task::done(Message::Shell(ForShell::InFull(Box::new(message))))
+            }
             Message::OpenSettingsAt(section) => {
                 let open = self.update(Message::OpenSettings);
                 let jump = self.update(Message::Settings(settings::Msg::Page(
@@ -606,7 +613,7 @@ impl App {
             Message::NoticeGone(seq) => return self.notice_gone(seq),
             // Chosen in a menu or by a key: up to the shell.
             Message::Shell(_) => return Task::done(message),
-            Message::SearchIn(_) | Message::OpenSettings if self.space.is_some() => {
+            Message::SearchIn(_) if self.space.is_some() => {
                 return Task::done(Message::Shell(ForShell::InFull(Box::new(message))))
             }
             Message::Space(m) => return self.space_update(m),
@@ -797,8 +804,6 @@ impl App {
                 return self.fetch();
             }
             Message::BarRelease => return self.bar_release(),
-            // The summon window has no settings screen.
-            Message::OpenSettings if self.summon => {}
             Message::OpenSettings => return self.open_settings(),
             Message::IndexDisk(bytes, need) => return self.index_disk_came(bytes, need),
             Message::SharesRead(shares) => self.settings.shares = Some(shares),
