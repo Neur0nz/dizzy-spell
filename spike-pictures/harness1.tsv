@@ -1,0 +1,224 @@
+start	layout_ms	0.72
+start	native=false	first_letter_ms	0.22	line_ms	0.63	private_mib	0.01
+start	native=true	first_letter_ms	1.87	line_ms	2.37	private_mib	0.56
+start	private_mib_in_all	0.61
+params	gamma	1.8	contrast	0.5	grey_contrast	1	cleartype_level	1
+letters	font	size	scale	smoothing	theme	now_mean	now_max	native_mean	native_max
+letters	Plex	14	1	stripes	light	10.53	134	1.70	7
+letters	Plex	16	1	stripes	light	11.01	134	1.62	7
+letters	Plex	20	1	stripes	light	8.57	51	2.17	9
+letters	Plex	16	1.25	stripes	light	8.57	51	2.17	9
+letters	Plex	16	1.5	stripes	light	7.54	55	2.04	9
+letters	Plex	16	2	grey	light	5.45	38	0.05	1
+letters	Plex	14	1	grey	light	7.00	139	0.06	1
+letters	Plex	16	1	grey	light	4.51	133	0.13	1
+letters	Plex	14	1	stripes	dark	9.18	129	1.13	6
+letters	Plex	16	1	stripes	dark	9.44	129	1.02	3
+letters	Plex	20	1	stripes	dark	7.61	59	1.23	5
+letters	Plex	16	1.25	stripes	dark	7.61	59	1.23	5
+letters	Plex	16	1.5	stripes	dark	6.57	57	1.09	5
+letters	Plex	16	2	grey	dark	4.79	48	0.23	1
+letters	Plex	14	1	grey	dark	6.44	91	0.33	1
+letters	Plex	16	1	grey	dark	3.95	131	0.27	1
+letters	Plex Text	14	1	stripes	light	9.73	188	1.53	7
+letters	Plex Text	16	1	stripes	light	10.72	188	1.60	7
+letters	Plex Text	20	1	stripes	light	7.58	49	1.95	9
+letters	Plex Text	16	1.25	stripes	light	7.58	49	1.95	9
+letters	Plex Text	16	1.5	stripes	light	7.05	55	1.93	9
+letters	Plex Text	16	2	grey	light	6.03	36	0.04	1
+letters	Plex Text	14	1	grey	light	4.42	113	0.06	1
+letters	Plex Text	16	1	grey	light	5.19	164	0.07	1
+letters	Plex Text	14	1	stripes	dark	8.41	155	0.95	6
+letters	Plex Text	16	1	stripes	dark	9.12	155	0.99	3
+letters	Plex Text	20	1	stripes	dark	6.51	61	1.02	5
+letters	Plex Text	16	1.25	stripes	dark	6.51	61	1.02	5
+letters	Plex Text	16	1.5	stripes	dark	5.88	61	0.98	5
+letters	Plex Text	16	2	grey	dark	5.33	46	0.22	1
+letters	Plex Text	14	1	grey	dark	4.07	81	0.41	1
+letters	Plex Text	16	1	grey	dark	4.30	131	0.21	1
+letters	Plex SemiBold	14	1	stripes	light	8.94	158	1.55	7
+letters	Plex SemiBold	16	1	stripes	light	6.82	172	1.54	7
+letters	Plex SemiBold	20	1	stripes	light	6.80	52	1.86	9
+letters	Plex SemiBold	16	1.25	stripes	light	6.80	52	1.86	9
+letters	Plex SemiBold	16	1.5	stripes	light	6.42	55	1.82	9
+letters	Plex SemiBold	16	2	grey	light	4.51	36	0.03	1
+letters	Plex SemiBold	14	1	grey	light	4.19	169	0.06	1
+letters	Plex SemiBold	16	1	grey	light	4.66	141	0.05	1
+letters	Plex SemiBold	14	1	stripes	dark	7.57	155	0.90	6
+letters	Plex SemiBold	16	1	stripes	dark	5.78	179	0.87	10
+letters	Plex SemiBold	20	1	stripes	dark	5.59	61	0.88	6
+letters	Plex SemiBold	16	1.25	stripes	dark	5.59	61	0.88	6
+letters	Plex SemiBold	16	1.5	stripes	dark	5.28	59	0.84	5
+letters	Plex SemiBold	16	2	grey	dark	3.98	45	0.17	1
+letters	Plex SemiBold	14	1	grey	dark	3.93	166	0.23	1
+letters	Plex SemiBold	16	1	grey	dark	3.86	150	0.19	1
+letters	Plex Mono	14	1	stripes	light	11.86	158	1.63	7
+letters	Plex Mono	16	1	stripes	light	10.72	172	1.65	7
+letters	Plex Mono	20	1	stripes	light	5.73	32	2.13	9
+letters	Plex Mono	16	1.25	stripes	light	5.73	32	2.13	9
+letters	Plex Mono	16	1.5	stripes	light	7.22	55	1.81	9
+letters	Plex Mono	16	2	grey	light	5.28	36	0.04	1
+letters	Plex Mono	14	1	grey	light	7.75	164	0.11	1
+letters	Plex Mono	16	1	grey	light	5.89	198	0.06	1
+letters	Plex Mono	14	1	stripes	dark	10.09	155	1.00	3
+letters	Plex Mono	16	1	stripes	dark	9.36	179	1.01	3
+letters	Plex Mono	20	1	stripes	dark	5.30	35	1.27	5
+letters	Plex Mono	16	1.25	stripes	dark	5.30	35	1.27	5
+letters	Plex Mono	16	1.5	stripes	dark	6.00	65	0.89	5
+letters	Plex Mono	16	2	grey	dark	4.77	44	0.21	1
+letters	Plex Mono	14	1	grey	dark	7.11	131	0.28	1
+letters	Plex Mono	16	1	grey	dark	4.91	182	0.29	1
+letters	Plex Hebrew	14	1	stripes	light	9.85	73	1.77	7
+letters	Plex Hebrew	16	1	stripes	light	11.90	73	1.64	7
+letters	Plex Hebrew	20	1	stripes	light	7.41	47	1.83	9
+letters	Plex Hebrew	16	1.25	stripes	light	7.41	47	1.83	9
+letters	Plex Hebrew	16	1.5	stripes	light	7.57	50	1.67	9
+letters	Plex Hebrew	16	2	grey	light	5.63	33	0.03	1
+letters	Plex Hebrew	14	1	grey	light	3.80	55	0.11	1
+letters	Plex Hebrew	16	1	grey	light	2.23	51	0.10	1
+letters	Plex Hebrew	14	1	stripes	dark	8.04	98	1.18	3
+letters	Plex Hebrew	16	1	stripes	dark	10.25	98	1.06	3
+letters	Plex Hebrew	20	1	stripes	dark	6.32	59	1.07	5
+letters	Plex Hebrew	16	1.25	stripes	dark	6.32	59	1.07	5
+letters	Plex Hebrew	16	1.5	stripes	dark	6.40	56	0.86	5
+letters	Plex Hebrew	16	2	grey	dark	5.09	40	0.18	1
+letters	Plex Hebrew	14	1	grey	dark	3.65	50	0.23	1
+letters	Plex Hebrew	16	1	grey	dark	2.39	50	0.22	1
+letters	Segoe UI	14	1	stripes	light	10.49	158	1.64	7
+letters	Segoe UI	16	1	stripes	light	10.16	134	1.61	7
+letters	Segoe UI	20	1	stripes	light	7.80	54	2.12	9
+letters	Segoe UI	16	1.25	stripes	light	7.80	54	2.12	9
+letters	Segoe UI	16	1.5	stripes	light	8.10	61	2.15	9
+letters	Segoe UI	16	2	grey	light	6.28	46	0.04	1
+letters	Segoe UI	14	1	grey	light	5.51	141	0.08	1
+letters	Segoe UI	16	1	grey	light	4.77	113	0.09	1
+letters	Segoe UI	14	1	stripes	dark	9.23	155	1.09	10
+letters	Segoe UI	16	1	stripes	dark	8.63	129	1.02	10
+letters	Segoe UI	20	1	stripes	dark	6.66	57	1.28	5
+letters	Segoe UI	16	1.25	stripes	dark	6.66	57	1.28	5
+letters	Segoe UI	16	1.5	stripes	dark	6.79	65	1.07	10
+letters	Segoe UI	16	2	grey	dark	5.72	58	0.24	1
+letters	Segoe UI	14	1	grey	dark	5.12	150	0.33	1
+letters	Segoe UI	16	1	grey	dark	4.36	81	0.21	1
+letters	Segoe Cyrillic	14	1	stripes	light	13.48	128	1.65	7
+letters	Segoe Cyrillic	16	1	stripes	light	10.87	94	1.69	7
+letters	Segoe Cyrillic	20	1	stripes	light	9.99	94	2.04	9
+letters	Segoe Cyrillic	16	1.25	stripes	light	9.99	94	2.04	9
+letters	Segoe Cyrillic	16	1.5	stripes	light	9.31	95	2.08	9
+letters	Segoe Cyrillic	16	2	grey	light	7.37	89	0.03	1
+letters	Segoe Cyrillic	14	1	grey	light	6.42	86	0.04	1
+letters	Segoe Cyrillic	16	1	grey	light	5.29	105	0.10	1
+letters	Segoe Cyrillic	14	1	stripes	dark	11.47	129	1.06	3
+letters	Segoe Cyrillic	16	1	stripes	dark	9.44	100	1.10	3
+letters	Segoe Cyrillic	20	1	stripes	dark	8.57	100	1.28	5
+letters	Segoe Cyrillic	16	1.25	stripes	dark	8.57	100	1.28	5
+letters	Segoe Cyrillic	16	1.5	stripes	dark	7.67	94	1.06	5
+letters	Segoe Cyrillic	16	2	grey	dark	6.73	105	0.20	1
+letters	Segoe Cyrillic	14	1	grey	dark	5.85	81	0.31	1
+letters	Segoe Cyrillic	16	1	grey	dark	4.92	105	0.25	1
+letters	Segoe Arabic	14	1	stripes	light	10.50	91	1.69	7
+letters	Segoe Arabic	16	1	stripes	light	12.44	91	1.64	7
+letters	Segoe Arabic	20	1	stripes	light	10.69	68	1.99	9
+letters	Segoe Arabic	16	1.25	stripes	light	10.69	68	1.99	9
+letters	Segoe Arabic	16	1.5	stripes	light	6.26	50	1.93	9
+letters	Segoe Arabic	16	2	grey	light	6.65	43	0.03	1
+letters	Segoe Arabic	14	1	grey	light	5.80	37	0.10	1
+letters	Segoe Arabic	16	1	grey	light	7.98	37	0.12	1
+letters	Segoe Arabic	14	1	stripes	dark	9.26	98	1.12	4
+letters	Segoe Arabic	16	1	stripes	dark	10.74	98	1.04	4
+letters	Segoe Arabic	20	1	stripes	dark	9.31	66	1.04	5
+letters	Segoe Arabic	16	1.25	stripes	dark	9.31	66	1.04	5
+letters	Segoe Arabic	16	1.5	stripes	dark	5.00	61	0.97	5
+letters	Segoe Arabic	16	2	grey	dark	5.65	57	0.20	1
+letters	Segoe Arabic	14	1	grey	dark	4.73	44	0.33	1
+letters	Segoe Arabic	16	1	grey	dark	7.11	45	0.27	1
+letters	YaHei	14	1	stripes	light	9.29	188	1.51	7
+letters	YaHei	16	1	stripes	light	9.20	188	1.57	7
+letters	YaHei	20	1	stripes	light	8.12	158	1.50	7
+letters	YaHei	16	1.25	stripes	light	8.12	158	1.50	7
+letters	YaHei	16	1.5	stripes	light	32.73	227	2.22	9
+letters	YaHei	16	2	grey	light	41.69	227	0.04	1
+letters	YaHei	14	1	grey	light	10.39	135	0.08	1
+letters	YaHei	16	1	grey	light	10.30	113	0.06	1
+letters	YaHei	14	1	stripes	dark	7.66	155	0.86	10
+letters	YaHei	16	1	stripes	dark	7.63	155	0.90	3
+letters	YaHei	20	1	stripes	dark	6.78	155	0.81	3
+letters	YaHei	16	1.25	stripes	dark	6.78	155	0.81	3
+letters	YaHei	16	1.5	stripes	dark	30.54	200	1.37	5
+letters	YaHei	16	2	grey	dark	37.18	200	0.22	1
+letters	YaHei	14	1	grey	dark	9.05	131	0.24	1
+letters	YaHei	16	1	grey	dark	9.05	109	0.23	1
+letters	Yu Gothic	14	1	stripes	light	5.94	54	1.50	9
+letters	Yu Gothic	16	1	stripes	light	6.03	44	1.61	9
+letters	Yu Gothic	20	1	stripes	light	8.87	47	3.64	9
+letters	Yu Gothic	16	1.25	stripes	light	8.87	47	3.64	9
+letters	Yu Gothic	16	1.5	stripes	light	6.85	38	2.51	9
+letters	Yu Gothic	16	2	grey	light	7.63	36	0.04	1
+letters	Yu Gothic	14	1	grey	light	8.76	36	0.08	1
+letters	Yu Gothic	16	1	grey	light	7.75	31	0.06	1
+letters	Yu Gothic	14	1	stripes	dark	5.43	44	1.17	5
+letters	Yu Gothic	16	1	stripes	dark	5.53	36	1.08	5
+letters	Yu Gothic	20	1	stripes	dark	7.35	37	1.60	5
+letters	Yu Gothic	16	1.25	stripes	dark	7.35	37	1.60	5
+letters	Yu Gothic	16	1.5	stripes	dark	6.07	45	1.26	5
+letters	Yu Gothic	16	2	grey	dark	7.46	44	0.25	1
+letters	Yu Gothic	14	1	grey	dark	7.84	49	0.33	1
+letters	Yu Gothic	16	1	grey	dark	7.07	39	0.32	1
+letters	Malgun	14	1	stripes	light	11.85	91	1.58	7
+letters	Malgun	16	1	stripes	light	8.56	91	1.60	7
+letters	Malgun	20	1	stripes	light	7.61	58	1.92	9
+letters	Malgun	16	1.25	stripes	light	7.61	58	1.92	9
+letters	Malgun	16	1.5	stripes	light	6.44	54	1.65	9
+letters	Malgun	16	2	grey	light	5.82	45	0.02	1
+letters	Malgun	14	1	grey	light	6.35	58	0.13	1
+letters	Malgun	16	1	grey	light	6.73	88	0.04	1
+letters	Malgun	14	1	stripes	dark	10.18	98	0.96	3
+letters	Malgun	16	1	stripes	dark	7.27	98	0.96	3
+letters	Malgun	20	1	stripes	dark	6.87	61	1.09	5
+letters	Malgun	16	1.25	stripes	dark	6.87	61	1.09	5
+letters	Malgun	16	1.5	stripes	dark	5.47	62	0.80	5
+letters	Malgun	16	2	grey	dark	4.68	52	0.20	1
+letters	Malgun	14	1	grey	dark	6.10	64	0.29	1
+letters	Malgun	16	1	grey	dark	5.50	109	0.22	1
+letters	Nirmala	14	1	stripes	light	8.85	99	1.59	7
+letters	Nirmala	16	1	stripes	light	9.77	127	1.53	7
+letters	Nirmala	20	1	stripes	light	8.67	59	1.92	9
+letters	Nirmala	16	1.25	stripes	light	8.67	59	1.92	9
+letters	Nirmala	16	1.5	stripes	light	7.92	60	1.97	9
+letters	Nirmala	16	2	grey	light	5.35	59	0.04	1
+letters	Nirmala	14	1	grey	light	5.60	81	0.05	1
+letters	Nirmala	16	1	grey	light	8.04	114	0.08	1
+letters	Nirmala	14	1	stripes	dark	7.12	129	0.99	6
+letters	Nirmala	16	1	stripes	dark	8.45	129	0.91	3
+letters	Nirmala	20	1	stripes	dark	7.58	69	1.05	5
+letters	Nirmala	16	1.25	stripes	dark	7.58	69	1.05	5
+letters	Nirmala	16	1.5	stripes	dark	7.06	61	1.09	5
+letters	Nirmala	16	2	grey	dark	4.53	76	0.19	1
+letters	Nirmala	14	1	grey	dark	5.00	57	0.28	1
+letters	Nirmala	16	1	grey	dark	7.12	131	0.31	1
+speed	font	glyphs	now_us	native_us
+speed	Plex	600	5.3	1.7
+speed	Plex Text	600	5.4	1.7
+speed	Plex SemiBold	600	5.4	1.8
+speed	Plex Mono	600	5.6	1.7
+speed	Plex Hebrew	600	5.6	1.7
+speed	Segoe UI	600	8.1	1.7
+speed	Segoe Cyrillic	600	8.1	1.7
+speed	Segoe Arabic	600	8.1	1.7
+speed	YaHei	600	11.3	3.0
+speed	Yu Gothic	600	17.1	2.3
+speed	Malgun	600	12.8	3.2
+speed	Nirmala	600	7.9	1.7
+open	font	now_ms	native_ms	now_mib	native_mib
+open	Plex	0.30	0.26	0.00	0.00
+open	Plex Text	0.29	0.26	0.00	0.00
+open	Plex SemiBold	0.30	0.26	0.00	0.00
+open	Plex Mono	0.30	0.27	0.00	0.00
+open	Plex Hebrew	0.18	0.23	0.00	0.00
+open	Segoe UI	0.55	0.26	0.00	0.00
+open	Segoe Cyrillic	0.49	0.24	0.00	0.00
+open	Segoe Arabic	0.39	0.23	0.00	0.00
+open	YaHei	0.31	0.25	0.00	0.00
+open	Yu Gothic	0.66	0.26	0.00	0.00
+open	Malgun	0.33	0.23	0.00	0.00
+open	Nirmala	0.40	0.23	0.00	0.00
