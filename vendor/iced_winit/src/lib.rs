@@ -1550,12 +1550,42 @@ async fn run_instance<P>(
                             // Its interface was built again since its last frame. Widgets
                             // learn in a frame what they last showed (a button, whether the
                             // pointer was over it), and until then ask for none as it changes.
+                            // They are told of one here, with the pointer where it was then;
+                            // nothing changed, so none is drawn unless one of them asks.
                             if window.undrawn
                                 && window_events.iter().any(|e| {
                                     !matches!(e, core::Event::Keyboard(_))
                                 })
                             {
-                                window.redraw();
+                                window.undrawn = false;
+                                let (state, _) = user_interfaces
+                                    .get_mut(&id)
+                                    .expect("Get user interface")
+                                    .update(
+                                        &[core::Event::Window(
+                                            window::Event::RedrawRequested(
+                                                Instant::now(),
+                                            ),
+                                        )],
+                                        window.drawn_with,
+                                        &mut window.renderer,
+                                        &mut clipboard,
+                                        &mut messages,
+                                    );
+
+                                if state.has_layout_changed() {
+                                    window.redraw();
+                                }
+
+                                match state {
+                                    user_interface::State::Updated {
+                                        redraw_request,
+                                        ..
+                                    } => window.request_redraw(redraw_request),
+                                    user_interface::State::Outdated => {
+                                        uis_stale.push(id);
+                                    }
+                                }
                             }
 
                             let (ui_state, statuses) = user_interfaces

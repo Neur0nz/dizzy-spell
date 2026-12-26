@@ -79,7 +79,8 @@ pub(crate) fn with_menu<'a>(app: &'a App, window: El<'a>, top: f32) -> El<'a> {
             Alignment::End,
             Padding {
                 right: tk::SPACE_LG,
-                bottom: crate::bar::height(app) + tk::SPACE_MD - rise,
+                bottom: crate::bar::height(app) + tk::SPACE_MD + left_out(app, menu, &entries)
+                    - rise,
                 ..Padding::ZERO
             },
         ),
@@ -641,15 +642,30 @@ const MENU_SEP: f32 = 9.0;
 const POINT_W: f32 = 280.0;
 const POINT_EDGE: f32 = tk::SPACE_SM;
 
+/// How much lower a menu that opens upwards is for what is typed in its field, which leaves only
+/// `entries`: it keeps its top, and so the field, where it opened.
+fn left_out(app: &App, menu: &Menu, entries: &[crate::Entry]) -> f32 {
+    if menu.query.is_empty() {
+        return 0.0;
+    }
+    let room = list_room(app, menu, "");
+    let high = |entries: &[crate::Entry]| entries_height(app, menu, entries).min(room);
+    (high(&app.menu_entries(menu.kind)) - high(entries)).max(0.0)
+}
+
+/// How high the entries are, or the line that says that there are none.
+fn entries_height(app: &App, menu: &Menu, entries: &[crate::Entry]) -> f32 {
+    match entries.len() {
+        0 => menu_group(),
+        n => entry_span(app, menu, entries, n - 1).1,
+    }
+}
+
 /// How tall a right-click's menu with these entries is, frame and all, before the window's
 /// height limits it (`menu_list_room`).
 fn point_menu_height(entries: &[crate::Entry], app: &App) -> f32 {
-    let (_, bottom) = menu_entry_span(app, entries, entries.len().saturating_sub(1));
-    let list = if entries.is_empty() {
-        menu_group()
-    } else {
-        bottom
-    };
+    let menu = app.menu.as_ref();
+    let list = menu.map_or(0.0, |menu| entries_height(app, menu, entries));
     list.min(menu_list_room(app)) + 2.0 * MENU_FRAME + heading_height(app.menu.as_ref())
 }
 
@@ -809,7 +825,7 @@ mod tests {
             );
             let foot = lay(footer(&app), width);
             let lead = cells(&cells(&foot)[1]);
-            let order = lead[if count.is_some() { 2 } else { 1 }].bounds();
+            let order = lead[1].bounds();
             // The cells are placed inside the bar's left padding.
             let at = order.x + crate::bar::edge(&app) - tk::SPACE_MD;
             let guess = order_left(&app);
@@ -817,6 +833,32 @@ mod tests {
                 (guess - at).abs() <= 12.0,
                 "{width} {count:?} {reading}: guessed {guess}, laid out at {at}"
             );
+        }
+    }
+
+    /// A menu that opens upwards keeps the field in place as typing leaves fewer entries.
+    #[test]
+    fn the_menu_field_stays_where_it_is_typed_in() {
+        for (width, height) in [(1280.0, 800.0), (900.0, 420.0)] {
+            let mut app = App::blank(engine::Engine::new(Vec::new()));
+            (app.width, app.height) = (width, height);
+            let _ = app.update(Message::OpenMenu(MenuKind::Actions));
+            // Of the first words under the field: a heading, or that there is nothing, which
+            // stands a little higher in its line.
+            let top = |app: &App| {
+                let made = with_menu(app, Space::new().into(), 0.0);
+                let all = placed_in(made, iced::Size::new(width, height));
+                all.first().expect("an entry").1.y
+            };
+            let whole = top(&app);
+            for typed in ["c", "col", "nothing like it"] {
+                let _ = app.update(Message::MenuQuery(typed.into()));
+                let now = top(&app);
+                assert!(
+                    (now - whole).abs() < 3.0,
+                    "{height} {typed}: {whole}, {now}"
+                );
+            }
         }
     }
 

@@ -992,9 +992,11 @@ impl App {
         used: Option<Box<UsedItem>>,
     ) -> Task<Message> {
         let open = self.menu.as_ref().is_some_and(|m| m.kind == MenuKind::Item);
-        if open && self.usage_target().as_ref() == Some(&path) {
-            self.menu_usage = used.map(|u| *u);
+        let used = used.map(|u| *u);
+        if !open || self.usage_target().as_ref() != Some(&path) || used == self.menu_usage {
+            return self.same();
         }
+        self.menu_usage = used;
         Task::none()
     }
 

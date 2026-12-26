@@ -233,6 +233,11 @@ pub struct Run {
     pub searching: Option<u32>,
     /// How far the search inside files shown has read (`content:`), as of the last look.
     pub reading: Option<engine::ContentProgress>,
+    /// Whether it was still reading at a look (`App::reads_on`).
+    pub reads_long: bool,
+    /// What the bottom bar said of the search inside files before this one
+    /// (`App::reading_said`).
+    pub read_before: Option<engine::ContentProgress>,
     /// What would make the next search inside files quick, once this one took long, and whether
     /// that was looked at (`App::look_slow`).
     pub slow: Option<inside::Slow>,
@@ -402,6 +407,12 @@ pub struct App {
     /// Whether a change to the index changed what shows, though no frame was drawn for it yet
     /// (`is_old_news`).
     owes_frame: bool,
+    /// What the last frame shows of the results, while a search run again quietly has changed
+    /// some of it (`seen`).
+    drawn: Option<app::seen::Seen>,
+    /// Whether the message being handled is one of several whose changes are looked at together
+    /// (`seen`).
+    comparing: bool,
     /// When a re-run for a change to the index began, until its results come, and how long the
     /// last one took: the next change waits by that (`watch::pace`).
     rerun_began: Option<Instant>,

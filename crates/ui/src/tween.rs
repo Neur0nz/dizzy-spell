@@ -3,6 +3,9 @@
 
 use std::time::{Duration, Instant};
 
+use iced::advanced::Shell;
+use iced::{window, Event};
+
 /// Something that can be part of the way between two of itself.
 pub trait Mix: Copy + PartialEq {
     fn mix(from: Self, to: Self, part: f32) -> Self;
@@ -78,6 +81,22 @@ impl<T: Mix> Tween<T> {
         self.run = (!span.is_zero() && crate::motion::on()).then_some((now, span));
         true
     }
+
+    /// `head`, in a widget's `update` for `event`, asking for the frames that show it: one for
+    /// a change, and then one after another while it moves. A change found as a frame is being
+    /// drawn (what is under the pointer after a scroll) shows in that frame.
+    pub fn follow<M>(&mut self, to: T, span: Duration, event: &Event, shell: &mut Shell<'_, M>) {
+        let again = match event {
+            Event::Window(window::Event::RedrawRequested(at)) => {
+                self.head(to, span, *at);
+                self.moving(*at)
+            }
+            _ => self.head(to, span, Instant::now()),
+        };
+        if again {
+            shell.request_redraw();
+        }
+    }
 }
 
 #[cfg(test)]
@@ -117,5 +136,24 @@ mod tests {
         let mut x = Tween::new((0.0, 1.0), ease_out);
         assert!(x.head((5.0, 2.0), Duration::ZERO, t0));
         assert_eq!((x.at(t0), x.moving(t0)), ((5.0, 2.0), false));
+    }
+
+    /// What changes as a frame is being drawn shows in that frame: no other one for it.
+    #[test]
+    fn a_change_found_in_a_frame_asks_for_no_other() {
+        let frame = Event::Window(window::Event::RedrawRequested(Instant::now()));
+        let moved = Event::Mouse(iced::mouse::Event::CursorLeft);
+        let mut x = Tween::new(0.0, ease_out);
+        let mut asks = |to: f32, span: Duration, event: &Event| {
+            let mut said: Vec<()> = Vec::new();
+            let mut shell = Shell::new(&mut said);
+            x.follow(to, span, event, &mut shell);
+            shell.redraw_request() == window::RedrawRequest::NextFrame
+        };
+        assert!(!asks(1.0, Duration::ZERO, &frame));
+        assert!(asks(0.0, Duration::ZERO, &moved));
+        assert!(!asks(0.0, Duration::ZERO, &moved), "it is there");
+        // But one that has only begun goes on.
+        assert_eq!(asks(1.0, SPAN, &frame), crate::motion::on());
     }
 }
