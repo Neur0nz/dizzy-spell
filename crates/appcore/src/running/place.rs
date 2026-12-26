@@ -95,7 +95,7 @@ impl Place {
     pub fn make() -> io::Result<Place> {
         let sid = win::user_sid().ok_or_else(|| io::Error::other("no user SID"))?;
         Ok(Place {
-            pipe: format!("dizzy-spell-{sid}"),
+            pipe: format!("dizzy-spell-{sid}{}", std::env::var("DIZZY_PIPE").unwrap_or_default()),
         })
     }
 

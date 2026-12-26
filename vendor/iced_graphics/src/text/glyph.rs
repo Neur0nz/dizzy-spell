@@ -294,6 +294,8 @@ const THICKER: f32 = 1.0 / 48.0;
 pub struct Rasterizer {
     context: ScaleContext,
     fitter: Fitter,
+    #[cfg(windows)]
+    native: super::native::Native,
 }
 
 impl std::fmt::Debug for Rasterizer {
@@ -336,6 +338,12 @@ impl Rasterizer {
         } else {
             Smoothing::Grey
         };
+        #[cfg(windows)]
+        if super::native::on()
+            && let Some(image) = self.native.image(font_system, key, smoothing)
+        {
+            return Some(image);
+        }
         let data = font.data();
         let font = font.as_swash();
 
