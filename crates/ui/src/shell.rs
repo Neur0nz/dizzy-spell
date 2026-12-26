@@ -1290,14 +1290,13 @@ impl Shell {
                     iced_winit::unchanged();
                     return others;
                 };
-                let old = app.is_old_news(&m);
                 let before = app.first.saved.clone();
                 app.changed = Shows::Nowhere;
                 let task = app.update(m).map(move |m| Msg::To(id, m));
                 match app.changed {
                     Shows::Everywhere => iced_winit::every(),
-                    Shows::Here if !old => iced_winit::only(id),
-                    _ => iced_winit::unchanged(),
+                    Shows::Here => iced_winit::only(id),
+                    Shows::Nowhere => iced_winit::unchanged(),
                 }
                 let saved = Some(&app.first.saved).filter(|now| **now != before);
                 let saved = saved.cloned();

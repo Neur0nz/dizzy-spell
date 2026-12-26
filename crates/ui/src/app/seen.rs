@@ -98,19 +98,19 @@ impl App {
         (!self.comparing && brings_results(m)).then(|| self.seen())
     }
 
-    /// After it: whether nothing changed, or all is back as it was last drawn (a search run
-    /// again quietly changes some of it as it begins), and no frame is owed for anything else.
+    /// After it: whether nothing changed, nor since the last frame drawn for a message, and no
+    /// frame is owed for anything else. Both, because a frame that the pointer asked for may have
+    /// shown what was in between.
     pub(crate) fn seen_again(&mut self, before: &Seen) -> bool {
         let drawn = self.drawn.take();
-        *drawn.as_ref().unwrap_or(before) == self.seen() && !self.owes_frame
+        let now = self.seen();
+        now == *before && drawn.is_none_or(|drawn| drawn == now) && !self.owes_frame
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::*;
-
     /// Whether `app` is to be drawn for `m`.
     fn draws(app: &mut App, m: Message) -> bool {
         app.changed = Shows::Nowhere;
@@ -198,6 +198,17 @@ mod tests {
         app.owes_frame = true;
         assert!(draws(&mut app, again.clone()));
         assert!(!draws(&mut app, again), "once");
+    }
+
+    /// A message that is not drawn, whatever else, leaves the frame owed.
+    #[test]
+    fn a_frame_owed_waits_for_a_message_that_is_drawn() {
+        let (mut app, _dir) = window(&["report.txt"]);
+        app.owes_frame = true;
+        assert!(!draws(&mut app, Message::FollowKnown(0)));
+        assert!(!draws(&mut app, Message::Noop));
+        let again = found(&app);
+        assert!(draws(&mut app, again));
     }
 
     #[test]

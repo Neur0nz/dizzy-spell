@@ -343,6 +343,7 @@ impl App {
     /// Takes `message`, and notes in `changed` where what it changed shows.
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let shows = message.shows();
+        let old = self.is_old_news(&message);
         // One message may have others handled in turn, each of which speaks for itself.
         let around = std::mem::take(&mut self.same);
         let before = self.seen_before(&message);
@@ -358,7 +359,9 @@ impl App {
         if let Some(before) = before {
             self.same = self.seen_again(&before);
         }
-        if !std::mem::replace(&mut self.same, around) && !within {
+        // What was owed stays so until a message is drawn.
+        let same = std::mem::replace(&mut self.same, around) || old;
+        if !same && !within {
             self.changed = self.changed.max(shows);
             self.owes_frame = false;
             self.drawn = None;
