@@ -129,8 +129,10 @@ What is drawn, and when:
   too would draw the old results again.
 - `src/lib.rs` (`wake`): a window that is not built stays a cache, as a hidden one does, until it
   gets an event, a frame or a widget operation. An operation (moving the focus) reaches every
-  window, and draws them all. A window left without a frame draws at its next pointer event
-  (`undrawn`): iced's widgets notice a change of hover only against what they showed in a frame.
+  window, and draws them all. At the next pointer event of
+  a window left without a frame (`undrawn`), its widgets are told of a frame that is not drawn,
+  with the pointer where the last one had it (`drawn_with`): iced's notice a change of hover only
+  against what they showed in a frame.
 - `src/lib.rs`, `Action::Close`: the window is hidden before it is let go. It is destroyed with
   its last handle, and a graphics driver that hung while it started (iced_wgpu's `Rules` below)
   may keep one until the program ends.

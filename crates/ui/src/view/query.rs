@@ -358,23 +358,22 @@ fn query_size() -> f32 {
     tk::sizes().query
 }
 
-/// A hairline under the query, or a thicker accent line while the index is being read.
+/// The room of the line under the query.
+const UNDER_QUERY: f32 = 2.0;
+
+/// A hairline under the query, or a thicker accent line while the index is being read. Both take
+/// the same room, so that nothing under them moves as indexing begins and ends.
 pub(crate) fn under_query(app: &App) -> El<'_> {
     let t = app.tokens;
-    let ink = if reads_index(app) { t.spell } else { t.divider };
-    hline(ink, under_query_height(app))
-}
-
-fn reads_index(app: &App) -> bool {
-    matches!(app.status, Status::Indexing(_) | Status::CatchingUp(_))
-}
-
-fn under_query_height(app: &App) -> f32 {
-    if reads_index(app) {
-        2.0
-    } else {
-        1.0
-    }
+    let reads = matches!(app.status, Status::Indexing(_) | Status::CatchingUp(_));
+    let line = match reads {
+        true => hline(t.spell, UNDER_QUERY),
+        false => hline(t.divider, 1.0),
+    };
+    container(line)
+        .height(UNDER_QUERY)
+        .align_y(Alignment::End)
+        .into()
 }
 
 /// Where the results start, from the window's top: under the header where it shows.
@@ -385,7 +384,7 @@ pub(crate) fn results_top(app: &App) -> f32 {
     } else {
         0.0
     };
-    edge + query_height(app) + under_query_height(app) + header
+    edge + query_height(app) + UNDER_QUERY + header
 }
 
 /// The hairline around the summon window.
@@ -625,5 +624,19 @@ mod tests {
         let foot = lay(footer(&app), 700.0);
         let actions = cells(&cells(&foot)[1]).last().unwrap().size().width;
         assert!(actions > 80.0, "{actions}");
+    }
+
+    /// Indexing begins and ends without moving what is under the query.
+    #[test]
+    fn the_line_under_the_query_keeps_its_room() {
+        let mut app = App::blank(engine::Engine::new(Vec::new()));
+        for status in [
+            Status::Idle,
+            Status::Indexing(engine::Progress::listing(7, None)),
+        ] {
+            app.status = status;
+            let line = crate::view::testing::lay(under_query(&app), 400.0);
+            assert_eq!(line.size().height, UNDER_QUERY, "{:?}", app.status);
+        }
     }
 }

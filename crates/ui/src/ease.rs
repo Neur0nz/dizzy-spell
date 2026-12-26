@@ -124,9 +124,6 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Eased<'_, Message
                 state.pressed = false;
                 shell.request_redraw();
             }
-            Event::Window(window::Event::RedrawRequested(at)) if state.tint.moving(*at) => {
-                shell.request_redraw();
-            }
             _ => {}
         }
         // A finger has no hover: on a touch screen the tint stays at rest and only a press
@@ -137,9 +134,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Eased<'_, Message
             (0.0, OUT)
         };
         let span = if self.snap { Duration::ZERO } else { span };
-        if state.tint.head(to, span, Instant::now()) {
-            shell.request_redraw();
-        }
+        state.tint.follow(to, span, event, shell);
         forward!(self, tree, event, layout, cursor, renderer, clipboard, shell, viewport);
     }
 
@@ -250,20 +245,16 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Pill<'_> {
     ) {
         let to = self.target(layout);
         let slide = tree.state.downcast_mut::<Slide>();
-        let now = Instant::now();
-        let changed = match (slide.as_mut(), to) {
-            (Some(slide), Some(to)) => slide.head(to, PILL, now),
-            (None, None) => false,
+        match (slide.as_mut(), to) {
+            (Some(slide), Some(to)) => slide.follow(to, PILL, event, shell),
+            (None, None) => {}
             // The first place is taken as it is.
             _ => {
                 *slide = to.map(|to| Tween::new(to, ease_out));
-                true
+                if !matches!(event, Event::Window(window::Event::RedrawRequested(_))) {
+                    shell.request_redraw();
+                }
             }
-        };
-        let moving = matches!(event, Event::Window(window::Event::RedrawRequested(at))
-            if slide.is_some_and(|slide| slide.moving(*at)));
-        if changed || moving {
-            shell.request_redraw();
         }
         forward!(self, tree, event, layout, cursor, renderer, clipboard, shell, viewport);
     }
@@ -409,12 +400,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Waking {
     ) {
         let part = tree.state.downcast_mut::<Tween<f32>>();
         let over = cursor.is_over(layout.bounds()) && !crate::system::touch();
-        let changed = part.head(f32::from(u8::from(over)), WAKE, Instant::now());
-        let moving = matches!(event, Event::Window(window::Event::RedrawRequested(at))
-            if part.moving(*at));
-        if changed || moving {
-            shell.request_redraw();
-        }
+        part.follow(f32::from(u8::from(over)), WAKE, event, shell);
     }
 
     fn draw(

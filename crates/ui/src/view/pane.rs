@@ -149,39 +149,50 @@ pub(crate) fn pane<'a>(app: &'a App) -> El<'a> {
             .on_press(Message::SearchIn(folder))
             .style(styles::link(t))
     };
-    let mut crumbs = iced::widget::Row::new()
-        .spacing(tk::SPACE_XS - crumb_pad[1])
-        .align_y(Alignment::Center);
     // Under home the crumbs start at Home, as the rows show the folder (`data::place_path`).
     let home = oskit::dirs::home().filter(|h| h.parent().is_some());
+    let mut folders: Vec<(String, std::path::PathBuf)> = Vec::new();
     let (mut acc, rest) = match home.as_deref().map(|h| (h, r.row.folder.strip_prefix(h))) {
         Some((h, Ok(rest))) => {
-            crumbs = crumbs.push(crumb("Home".into(), h.to_path_buf()));
+            folders.push(("Home".into(), h.to_path_buf()));
             (h.to_path_buf(), rest.to_path_buf())
         }
         _ => (std::path::PathBuf::new(), r.row.folder.clone()),
     };
-    let mut first = acc.as_os_str().is_empty();
     for comp in rest.components() {
         acc.push(comp);
         let shown = match comp {
-            std::path::Component::RootDir if !first => continue,
+            std::path::Component::RootDir if !folders.is_empty() => continue,
             std::path::Component::RootDir => "/".to_string(),
-            // A folder wider than the pane keeps its start and end.
-            c => fit_text(
-                &data::shown(&c.as_os_str().to_string_lossy()),
-                inner - 2.0 * crumb_pad[1],
-                s.caption,
-            ),
+            c => data::shown(&c.as_os_str().to_string_lossy()).into_owned(),
         };
-        if !first {
+        folders.push((shown, acc.clone()));
+    }
+    // A touch screen wraps them, as it has no tooltip to show them all. Elsewhere they keep to
+    // one line, so that what is under them stays in place from entry to entry.
+    if !touch {
+        folders = one_line(folders, inner, s.caption);
+    }
+    let mut crumbs = iced::widget::Row::new()
+        .spacing(tk::SPACE_XS - crumb_pad[1])
+        .align_y(Alignment::Center);
+    for (i, (name, folder)) in folders.into_iter().enumerate() {
+        if i > 0 {
             crumbs = crumbs.push(label("›", s.caption, t.ink_faint));
         }
-        first = false;
-        crumbs = crumbs.push(crumb(shown, acc.clone()));
+        // A folder wider than the pane keeps its start and end.
+        let name = fit_text(&name, inner - 2.0 * crumb_pad[1], s.caption);
+        crumbs = crumbs.push(crumb(name, folder));
     }
+    let crumbs: El = match touch {
+        true => crumbs.wrap().into(),
+        false => container(crumbs)
+            .height(tk::line(s.caption))
+            .clip(true)
+            .into(),
+    };
     // Their words, not the room around them, are in line with the rest.
-    let crumbs = container(crumbs.wrap()).padding(Padding::ZERO.horizontal(-crumb_pad[1]));
+    let crumbs = container(crumbs).padding(Padding::ZERO.horizontal(-crumb_pad[1]));
     // The whole path, which the crumbs from Home and the rows leave out, over the hint.
     let mut about = column![tip(
         t,
@@ -416,6 +427,45 @@ pub(crate) fn pane_edge(app: &App) -> El<'_> {
         .into()
 }
 
+/// `folders`, from the top one down, with those left out that have no room in one line of `room`
+/// pixels: the ones in the middle first, then the top one. An ellipsis stands for them, and leads
+/// to the lowest.
+fn one_line(
+    mut folders: Vec<(String, std::path::PathBuf)>,
+    room: f32,
+    size: f32,
+) -> Vec<(String, std::path::PathBuf)> {
+    const LEFT_OUT: &str = "\u{2026}";
+    let gap = 2.0 * tk::SPACE_XS + sans_width("›", size);
+    let wide = |names: &[(String, std::path::PathBuf)]| -> f32 {
+        let names = names.iter().map(|(name, _)| sans_width(name, size) + gap);
+        names.sum::<f32>() - gap
+    };
+    let mut marked = false;
+    while folders.len() > 1 && wide(&folders) > room {
+        // The mark is second, or first once the top one went too.
+        match (marked, folders.len()) {
+            (false, 2) => folders[0].0 = LEFT_OUT.into(),
+            (false, _) => folders[1].0 = LEFT_OUT.into(),
+            (true, 2) if folders[0].0 == LEFT_OUT => {
+                // The name itself is cut to the room beside the mark.
+                let room = room - wide(&folders[..1]) - gap;
+                folders[1].0 = fit_text(&folders[1].0, room, size);
+                break;
+            }
+            (true, 3) => {
+                folders.remove(0);
+            }
+            (true, _) => {
+                let (_, lower) = folders.remove(2);
+                folders[1].1 = lower;
+            }
+        }
+        marked = true;
+    }
+    folders
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -455,6 +505,41 @@ mod tests {
             drawn.size()
         );
         assert!(crumb.starts_with("2026-03-14") && crumb.ends_with("_v7") && crumb.contains('…'));
+    }
+
+    #[test]
+    fn the_folders_over_a_preview_keep_to_one_line() {
+        let folders = |path: &str| -> Vec<(String, std::path::PathBuf)> {
+            let mut at = std::path::PathBuf::new();
+            let mut all = Vec::new();
+            for name in path.split(' ') {
+                at.push(name);
+                all.push((name.to_string(), at.clone()));
+            }
+            all
+        };
+        let size = 13.0;
+        let cut = |path: &str, room: f32| {
+            let all = one_line(folders(path), room, size);
+            let names: Vec<String> = all.iter().map(|(name, _)| name.clone()).collect();
+            let gap = 2.0 * tk::SPACE_XS + sans_width("›", size);
+            let wide: f32 = names.iter().map(|n| sans_width(n, size) + gap).sum();
+            assert!(wide - gap <= room, "{names:?}: {wide} in {room}");
+            let mark = all.iter().find(|(name, _)| name == "…");
+            (names, mark.map(|(_, at)| at.display().to_string()))
+        };
+        let path = "Home projects dizzy-spell crates interface source";
+        let (names, _) = cut(path, 1_000.0);
+        assert_eq!(names.join(" "), path);
+        let (names, mark) = cut(path, 250.0);
+        assert_eq!(names.join(" "), "Home … crates interface source");
+        assert_eq!(mark.unwrap(), "Home/projects/dizzy-spell");
+        let (names, _) = cut(path, 70.0);
+        assert_eq!(names.join(" "), "… source");
+        let (names, _) = cut("Home a-very-long-folder-name-that-has-no-room", 120.0);
+        assert!(names[0] == "…" && names[1].contains('…'), "{names:?}");
+        // One folder alone is cut by the pane.
+        assert_eq!(one_line(folders("Home"), 5.0, size).len(), 1);
     }
 
     /// The list keeps its width as a search goes from close matches alone to none.

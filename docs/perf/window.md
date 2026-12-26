@@ -27,6 +27,15 @@ machine differ by half; a part may use a fifth more than its baseline, or three 
 the baseline is 0 nothing at all. It draws in software (`ICED_BACKEND=tiny-skia`) with animations
 off, so it says nothing of the graphics card or of how smooth an animation is.
 
+What keeps the counts down:
+
+- Results that come are compared with what the last frame showed (`crates/ui/src/app/seen.rs`), so a
+  search run again because some other file changed draws nothing.
+- An animation asks for its next frame only while it moves (`Tween::follow`), and what a widget
+  learns in a frame, such as that a row scrolled under the pointer, shows in that frame.
+- One step is one operation: the Tab key moves the focus and scrolls to it in the same frame
+  (`crates/ui/src/focus.rs`).
+
 ## Watched live: Comet
 
 `cargo run --profile gate -p dizzy-ui --features iced/debug` sends the same steps to Comet, iced's

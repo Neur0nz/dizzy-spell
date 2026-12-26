@@ -364,22 +364,22 @@ mod tests {
         app.line.text = "r".into();
         let _ = app.update(page(&app, 0, rows(5), false));
         // The header and five rows between the query line and the bar.
-        for (h, height) in [(28.0, 287.0), (36.0, 327.0), (56.0, 427.0)] {
+        for (h, height) in [(28.0, 288.0), (36.0, 328.0), (56.0, 428.0)] {
             app.list.set_row(h);
             assert_eq!(app.summon_height(), height, "{h}");
         }
         app.list.set_row(36.0);
         app.table.summon.header = false;
-        assert_eq!(app.summon_height(), 327.0 - tokens::HEADER);
+        assert_eq!(app.summon_height(), 328.0 - tokens::HEADER);
         // Too narrow for the folder, which stands under the selected row's name.
         app.width = 500.0;
         app.fit_list();
         let tall = tokens::ROW_TALL - 36.0;
-        assert_eq!(app.summon_height(), 327.0 - tokens::HEADER + tall);
+        assert_eq!(app.summon_height(), 328.0 - tokens::HEADER + tall);
         app.width = shell::SUMMON.width;
         let _ = app.update(top_hits(&app, &["/r/top"]));
         let top = 36.0 + 2.0 * (tokens::line(tokens::CAPTION) + 8.0);
-        assert_eq!(app.summon_height(), 327.0 - tokens::HEADER + top);
+        assert_eq!(app.summon_height(), 328.0 - tokens::HEADER + top);
     }
 
     /// The selection may be on a line with nothing to preview, or on one still being read: the

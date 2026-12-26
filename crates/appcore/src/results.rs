@@ -101,6 +101,9 @@ pub struct List {
     /// Whether every row is tall to show a line of the file's text under it (a search inside
     /// files). `tall` then adds nothing.
     pub quotes: bool,
+    /// Whether the rows to come of the run just begun have, once they are here
+    /// (`expect_quotes`).
+    quotes_due: Option<bool>,
     /// Whether lines are being read (`next_quotes`).
     reading_quotes: bool,
     /// Whether the run may still give rows past a short fetch: a search inside files still
@@ -223,6 +226,7 @@ impl Default for List {
             touch: false,
             touch_row: TOUCH_TALL,
             quotes: false,
+            quotes_due: None,
             reading_quotes: false,
             growing: false,
             partial: None,
@@ -255,6 +259,27 @@ impl Default for List {
 const PAD: f64 = tk::LIST_PAD as f64;
 /// A row on a touch screen, name over folder.
 const TOUCH_TALL: f32 = tk::TOUCH.row_tall;
+
+/// What a list shows (`List::outline`).
+#[derive(Debug, PartialEq)]
+pub struct Outline {
+    /// The rows in view, from row `first`: none where one is yet to be read.
+    rows: Vec<Option<Item>>,
+    first: usize,
+    selected: usize,
+    count: usize,
+    total: usize,
+    scroll: f64,
+    above: f64,
+    /// The similar section's header, its rows, and whether it is open.
+    header: Option<usize>,
+    similar: (usize, bool),
+    /// The number of files in the group "Inside files".
+    inside: Option<usize>,
+    offer: bool,
+    /// Whether nothing is known yet, and whether there is nothing.
+    blank: (bool, bool),
+}
 
 impl List {
     /// The height of a row that is neither the tall selected one nor the dragged one.
@@ -299,6 +324,19 @@ impl List {
     /// Whether every row is tall (`touch`, `quotes`).
     fn all_tall(&self) -> bool {
         self.touch || self.quotes
+    }
+
+    /// Whether the rows of the run that starts are to have a line of text under them. The rows
+    /// before it, which show until it brings some, keep the height they have.
+    pub fn expect_quotes(&mut self, quotes: bool) {
+        self.quotes_due = Some(quotes);
+        if self.row_count() == 0 {
+            self.take_quotes();
+        }
+    }
+
+    fn take_quotes(&mut self) {
+        self.quotes = self.quotes_due.take().unwrap_or(self.quotes);
     }
 
     /// A new run starts: its rows come later. What shows stays until they do; `scroll_top`
@@ -353,6 +391,25 @@ impl List {
             touch_row: self.touch_row,
             ..List::default()
         };
+    }
+
+    /// What it shows now: two that are equal are drawn the same.
+    pub fn outline(&self) -> Outline {
+        let (a, b) = self.shown();
+        Outline {
+            rows: (a..b).map(|i| self.get(i).cloned()).collect(),
+            first: a,
+            selected: self.selected,
+            count: self.row_count(),
+            total: self.total,
+            scroll: self.scroll,
+            above: self.above,
+            header: self.has_section().then(|| self.header_at()),
+            similar: (self.similar.len(), self.section_open()),
+            inside: self.has_inside().then_some(self.inside_total),
+            offer: self.has_offer(),
+            blank: (self.is_blank(), self.is_empty()),
+        }
     }
 
     /// Whether there is nothing to show and nothing known yet, not even that there are no rows:
@@ -962,6 +1019,7 @@ impl List {
 
     /// The exact number of rows of the current run, from the counts.
     pub fn set_total(&mut self, n: usize) {
+        self.take_quotes();
         self.total = n;
         self.exact = true;
         self.started = true;
@@ -973,6 +1031,7 @@ impl List {
     /// Rows `offset..` of the current run, `asked` rows having been asked for. Returns whether
     /// a kept selection was settled by them.
     pub fn put(&mut self, offset: usize, items: Vec<Item>, asked: usize) -> bool {
+        self.take_quotes();
         let came = items.len();
         let end = offset + came;
         // A fetch that covered the partial page settles it, or leaves it partial below.
@@ -2048,6 +2107,26 @@ mod tests {
         });
         let r = l.next_fetch().unwrap();
         assert_eq!(r.start, 0);
+    }
+
+    #[test]
+    fn rows_keep_their_height_until_the_next_runs_are_here() {
+        let mut l = filled(20, 600.0);
+        let one = l.row_height(3);
+        l.restart(true);
+        l.expect_quotes(true);
+        assert_eq!(l.row_height(3), one, "the rows of the search before");
+        l.put(0, items(0..20), 20);
+        assert_eq!(l.row_height(3), l.tall_height());
+        // And back, with nothing found.
+        l.restart(true);
+        l.expect_quotes(false);
+        assert_eq!(l.row_height(3), l.tall_height());
+        l.set_total(0);
+        assert!(!l.quotes);
+        // With no rows to keep, at once.
+        l.expect_quotes(true);
+        assert!(l.quotes);
     }
 
     #[test]

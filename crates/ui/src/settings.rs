@@ -10,6 +10,7 @@
 
 use std::path::PathBuf;
 
+use iced::advanced::widget::operation::{scrollable, Operation};
 use iced::widget::operation::{self, AbsoluteOffset};
 use iced::widget::tooltip::Position;
 use iced::widget::{button, column, container, row, sensor, text_input, Space};
@@ -203,16 +204,22 @@ fn scope_id() -> iced::widget::Id {
 /// Tab (Shift+Tab with `forward` false): focus the next control on the screen and scroll
 /// the page to show it.
 pub fn step(forward: bool) -> Task<Message> {
-    crate::focus::step(scope_id(), page_id(), forward, |y| scroll_to(Some(y)))
-        // An operation changes widgets' state without asking for a frame: a message does.
-        .chain(Task::done(Message::Noop))
+    crate::focus::step(scope_id(), page_id(), forward, scrolled)
 }
 
 /// Scroll the page to show the control in focus, if it is hidden: the field being typed in,
 /// once a phone's keyboard has come up over it and the window has shrunk to what is left.
 pub fn reveal_focused() -> Task<Message> {
-    crate::focus::reveal(scope_id(), page_id(), |y| scroll_to(Some(y)))
-        .chain(Task::done(Message::Noop))
+    crate::focus::reveal(scope_id(), page_id(), scrolled)
+}
+
+/// Scrolls the page to `y`.
+fn scrolled(y: f32) -> Box<dyn Operation> {
+    let to = AbsoluteOffset {
+        x: None,
+        y: Some(y),
+    };
+    Box::new(scrollable::scroll_to(page_id(), to))
 }
 
 /// Scroll the page, where `Settings::page` says to.
