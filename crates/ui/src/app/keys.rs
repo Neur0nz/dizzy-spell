@@ -164,6 +164,11 @@ impl App {
     }
 
     pub(crate) fn press(&mut self, key: Press) -> Task<Message> {
+        let finding = self.menu.is_none() && self.finding.as_ref().is_some_and(|f| f.focused);
+        let key = match key {
+            Press::ShiftEnter if !finding => Press::Enter,
+            key => key,
+        };
         if key.moves(0, 1).is_some() || matches!(key, Press::Tab | Press::ShiftTab) {
             self.keyed = true;
         }
@@ -240,6 +245,7 @@ impl App {
                 | Press::Tab
                 | Press::ShiftTab
                 | Press::Left
+                | Press::ShiftEnter
                 | Press::Backspace => {}
                 // The menu is of what these take away.
                 Press::Delete | Press::ShiftDelete => {
@@ -264,6 +270,8 @@ impl App {
                 Press::CtrlEnter
                 | Press::CtrlShiftEnter
                 | Press::CtrlI
+                | Press::F3
+                | Press::ShiftF3
                 | Press::CtrlC
                 | Press::CtrlShiftC
                 | Press::CtrlComma
@@ -277,6 +285,9 @@ impl App {
             return Task::none();
         }
         if let Some(task) = self.programs_key(key) {
+            return task;
+        }
+        if let Some(task) = self.find_key(key) {
             return task;
         }
         if self.home() {
@@ -306,7 +317,7 @@ impl App {
             Press::PageDown => self.update(Message::Move(self.list.page_rows() as i64)),
             Press::CtrlHome => self.update(Message::Move(i64::MIN / 2)),
             Press::CtrlEnd => self.update(Message::Move(i64::MAX / 2)),
-            Press::Enter => self.update(Message::Open),
+            Press::Enter | Press::ShiftEnter => self.update(Message::Open),
             // Tab writes in a suggestion and steps through the others, or swaps the readings.
             Press::Tab => self.tab(true),
             Press::ShiftTab => self.tab(false),
@@ -335,6 +346,7 @@ impl App {
             Press::F12 => self.update(Message::Shell(ForShell::ToggleTheme)),
             Press::CtrlComma => self.update(Message::OpenSettings),
             Press::CtrlO if self.summon => Task::done(Message::Shell(ForShell::OpenFull)),
+            Press::F3 | Press::ShiftF3 => Task::none(),
             Press::CtrlO | Press::Left | Press::Right | Press::Backspace => Task::none(),
             Press::Delete => self.delete_key(false),
             Press::ShiftDelete => self.delete_key(true),
@@ -441,6 +453,7 @@ mod tests {
             Message::RemoveFilter(Kind::Size),
             Message::ApplySaved(0),
             Message::SearchIn("/r".into()),
+            Message::SearchFilesIn("/r".into()),
             Message::ClearScope,
         ] {
             let mut app = app();
@@ -454,6 +467,21 @@ mod tests {
             let said = format!("{m:?}");
             let _ = app.update(m);
             assert!(app.line.cycle.is_none() && !app.readings.chosen, "{said}");
+        }
+    }
+
+    /// The words of the search before go, its other filters stay.
+    #[test]
+    fn a_folder_s_files_are_searched_for_the_words_typed_next() {
+        let mut app = app();
+        let _ = app.update(Message::AddFilter(Filter::parse("type:doc").unwrap()));
+        let _ = app.update(Message::QueryChanged("rep".into()));
+        for folder in ["/r", "/s"] {
+            let _ = app.update(Message::SearchFilesIn(folder.into()));
+            let kinds: Vec<Kind> = app.line.filters.iter().map(|f| f.kind).collect();
+            assert_eq!(kinds, [Kind::Type, Kind::Inside]);
+            assert_eq!(app.line.scope.as_deref(), Some(Path::new(folder)));
+            assert_eq!(app.line.text, "");
         }
     }
 

@@ -199,6 +199,13 @@ folder, and the others give it what the name leaves.
   contents together, until the next one's preview is read, for at most 300 ms (`HOLD` in
   `crates/ui/src/app/pane.rs`). A file that takes longer has its name and facts then, over the empty
   box its preview will stand in. A phone's page opens on the tapped file at once.
+- **The find line** (F3) stands between a file's facts and its preview: the field, with the count at
+  its end, then the buttons to the match before and the next, and a cross. The current match has a
+  1.5 px ring in `spell` over the marks' fill. It is there only over a preview with text in it, stays
+  from file to file, and moves nothing of the preview's own when it comes. Enter and Esc are the
+  line's while it has the focus (`crates/ui/src/focus_told.rs`), and the arrows still go through the
+  results. A slow file, a PDF, has a "…" for its count until that is known; others are known too
+  soon for a word to do more than flash.
 - **A picture** shows whole, as large as the pane allows and never larger than it is. One more than
   three times as high as it is wide takes the pane's width and scrolls.
 - **A folder or an archive** lists what it holds in lines that look as the results do: icon, name,

@@ -185,6 +185,8 @@ pub enum Message {
     PreviewLines(usize, usize),
     /// Show another sheet of the previewed workbook.
     PreviewSheet(usize),
+    /// The find line of the preview pane.
+    Find(finding::Msg),
     /// A link in a previewed document.
     OpenLink(String),
     /// The pointer pressed on the preview pane's edge, or, while pressed, is this far to the right
@@ -192,6 +194,8 @@ pub enum Message {
     PaneGrab,
     PaneDrag(f32),
     SearchIn(PathBuf),
+    /// Look inside the files of a folder, for words still to be typed.
+    SearchFilesIn(PathBuf),
     ClearScope,
     /// Rows `offset..` of run `seq`, made ready to show off the interface thread; `asked`
     /// rows were asked for, so fewer means the run ends, unless `more`: a search inside files
@@ -365,7 +369,7 @@ impl Message {
             // The query, and what the first view shows.
             | QueryChanged(_) | TypeAhead(_) | ClearQuery | ClearWords | Asked(_) | GiveUpPick(_)
             | AddFilter(_) | RemoveFilter(_) | ClearFilters | TakeBack | TakeGhost | TakeChoice(_)
-            | SearchIn(_) | ClearScope | SwapReading
+            | SearchIn(_) | SearchFilesIn(_) | ClearScope | SwapReading
             | ApplySaved(_) | SaveAs(_) | RemoveSaved(_) | HomeClick(_) | HomeMenu(_)
             | HomeItem(..) | Suggested(_) | Past(_) | DismissWelcome | AskFiles
             // What a search brings.
@@ -388,7 +392,7 @@ impl Message {
             | NoticeGone(_)
             // The preview.
             | TogglePreview | BackSwipe(_) | Preview(..) | PaneWaited(_) | PreviewMore | PreviewLines(..)
-            | PreviewSheet(_) | OpenLink(_)
+            | PreviewSheet(_) | Find(_) | OpenLink(_)
             // Settings, but for what is set there, and the status panel.
             | OpenSettings | OpenSettingsAt(_) | CloseSettings
             | IndexDisk(..) | SharesRead(_) | LayoutsRead(_) | RecordHotkey(_)

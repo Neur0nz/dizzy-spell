@@ -19,6 +19,8 @@ They follow your own Latin layout, and work while another one, such as Hebrew, i
 | Shift+Delete | delete it for good, after asking |
 | Ctrl+K | what the window can do: filters, order, columns, windows, settings |
 | Ctrl+I | show or hide the preview |
+| F3 | [find words in the previewed file](inside-files.md#in-the-previewed-file), then go to the next match |
+| Shift+F3 | the match before |
 | Tab, Shift+Tab | take what the search bar suggests, and step through the other suggestions |
 | Ctrl+F | the filters |
 | Ctrl+S | save this search |

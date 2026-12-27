@@ -1,6 +1,7 @@
 //! What a window does with each message, and what it is made with. The parts are in the modules.
 
 pub(crate) mod drags;
+pub mod finding;
 mod first_view;
 mod index_columns;
 mod index_state;
@@ -169,6 +170,7 @@ impl App {
             asking: None,
             preview_need: None,
             preview_at: None,
+            finding: None,
             standing: pane::Standing::default(),
             pane_width: None,
             pane_drag: None,
@@ -358,6 +360,10 @@ impl App {
         if let Some(preview) = self.fit_top() {
             task = Task::batch([task, preview]);
         }
+        let find = self.follow_find();
+        if find.units() > 0 {
+            task = Task::batch([task, find]);
+        }
         self.fit_list();
         self.ask_photos();
         self.comparing = within;
@@ -508,6 +514,9 @@ impl App {
             Message::Key(_) if self.recording.is_some() => {}
             Message::Key(Press::Esc) if self.drag.is_some() => {
                 self.give_up_drag();
+                if let Some(f) = &mut self.finding {
+                    f.focused = false;
+                }
                 // Esc also took focus from the field: give it back.
                 return self.to_query();
             }
@@ -637,7 +646,7 @@ impl App {
             Message::NoticeGone(seq) => return self.notice_gone(seq),
             // Chosen in a menu or by a key: up to the shell.
             Message::Shell(_) => return Task::done(message),
-            Message::SearchIn(_) if self.space.is_some() => {
+            Message::SearchIn(_) | Message::SearchFilesIn(_) if self.space.is_some() => {
                 return Task::done(Message::Shell(ForShell::InFull(Box::new(message))))
             }
             Message::Space(m) => return self.space_update(m),
@@ -703,6 +712,17 @@ impl App {
                 self.line.scope = Some(folder);
                 self.line.text.clear();
                 return Task::batch([self.search_line(), operation::focus(self.query_id())]);
+            }
+            Message::SearchFilesIn(folder) => {
+                self.line.scope = Some(folder);
+                self.line.text.clear();
+                let inside = Filter::inside();
+                // There already, it is the search that goes by the folder.
+                let search = match self.line.filters.contains(&inside) {
+                    true => self.search_line(),
+                    false => self.add_filter(inside),
+                };
+                return Task::batch([search, operation::focus(self.query_id())]);
             }
             Message::ClearScope => {
                 self.line.scope = None;
@@ -784,6 +804,7 @@ impl App {
             Message::PreviewLines(first, last) => return self.preview_lines(first, last),
             Message::PreviewMore => return self.preview_more(),
             Message::PreviewSheet(i) => return self.preview_sheet(i),
+            Message::Find(m) => return self.find(m),
             Message::OpenLink(url) => return self.open_link(url),
             Message::PaneGrab => self.grab_pane(),
             Message::PaneDrag(by) => {

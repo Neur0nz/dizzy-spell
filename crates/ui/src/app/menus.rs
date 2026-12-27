@@ -548,6 +548,11 @@ impl App {
                     .with(Glyph::Preview),
             );
         }
+        if files && self.findable() && (!self.paged() || self.page_shown()) {
+            let find = Message::Find(finding::Msg::Open);
+            let e = Entry::new(Group::View, "Find in the preview", find);
+            v.push(e.keys("F3").with(Glyph::LookInside));
+        }
         let list = files && !self.settings_open;
         if !self.settings_open && !system::touch() && self.lists_files() {
             v.push(
@@ -2073,8 +2078,11 @@ mod tests {
         let _ = app.update(page(&app, 0, Vec::new(), false));
         let _ = app.update(Message::Key(Press::Menu));
         assert!(app.menu.is_none());
+        // Nor is there a preview to find words in.
         let _ = app.update(Message::Key(Press::CtrlK));
-        assert_eq!(names(&app), of_window);
+        let mut left = of_window;
+        left.retain(|n| n != "Find in the preview");
+        assert_eq!(names(&app), left);
     }
 
     /// A picture of the window with a right-click's menu open near its bottom right, for a

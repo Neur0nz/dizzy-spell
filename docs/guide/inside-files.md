@@ -15,6 +15,20 @@ any folder you add (its right-click menu does it too), and choose the types and 
 leave out. Only which words each file holds is kept, not its text: under 2% of the documents' size,
 encrypted on Windows.
 
+## In the previewed file
+
+F3, or the magnifier beside the file's name, opens a line over the preview to find words in it. It
+counts the matches, marks them all and puts a ring round the current one. Enter or F3 goes to the
+next, Shift+Enter or Shift+F3 to the one before, and Esc closes the line. It stays open as you move
+through the results, so the same words can be looked for in one file after another; over a file
+found with `content:` it starts with those words.
+
+- It works in text, code, Markdown, Word files, slides, spreadsheets and PDFs. Text files and PDFs
+  are looked through whole; of the others, as much as the preview shows, and of a workbook the sheet
+  on show. Scanned pages have no text to find.
+- A folder's preview has **Search inside its files** instead, which starts a `content:` search of
+  that folder.
+
 ## Scanned pages
 
 A PDF from a scanner holds pictures of pages, with no text to search. With **Read scanned pages** on
