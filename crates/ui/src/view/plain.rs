@@ -51,14 +51,15 @@ pub(crate) fn plain_row<'a>(t: Tokens, line: Plain<'a, '_>, width: f32) -> El<'a
     let left = room - sans_width(&name, s.body);
     let name = label(data::name_shown(&name).into_owned(), s.body, t.ink).font(line.font);
     let place: El = match line.place {
-        _ if left < PLACE_LEAST => Space::new().into(),
-        Place::Nothing => Space::new().into(),
-        Place::Folder(folder) => folder_label(folder, left, t.ink_faint).into(),
-        Place::Words(words) => {
+        Place::Folder(folder) if left >= PLACE_LEAST => {
+            folder_label(folder, left, t.ink_faint).into()
+        }
+        Place::Words(words) if left >= PLACE_LEAST => {
             let width = |g: &str| sans_width(g, s.caption);
             let words = cut_text(words, left, Cut::End, width);
             label(words, s.caption, t.ink_faint).into()
         }
+        _ => Space::new().into(),
     };
     let ends = line.ends.into_iter().map(|(words, w)| {
         container(mono(words, t.ink_muted).size(s.caption))
