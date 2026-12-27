@@ -13,7 +13,7 @@ use super::{
 };
 use crate::found::{At, Find};
 use crate::textfile::{self, TextFile};
-use dizzy_preview::pdf::Document;
+use dizzy_preview::pdf::{Document, PageText};
 
 /// Pixels decoded for a picture when the window did not say (`Ask::sized`).
 const PICTURE_DEFAULT: u32 = 960;
@@ -508,6 +508,10 @@ impl Previews {
             _ => ends(&doc),
         };
         let same_words = before.is_some_and(|b| b.ask.find == ask.find);
+        let text = |i: usize, wanted: bool| {
+            let read = wanted.then(|| self.page_text(ask, &doc, i));
+            read.flatten()
+        };
         let mut drawn: Vec<Page> = Vec::with_capacity(want.len());
         for i in want.clone() {
             if self.moved_on(ask) {
@@ -525,7 +529,8 @@ impl Previews {
                     image: Some(iced::widget::image::Handle::from_rgba(
                         img.width, img.height, img.rgba,
                     )),
-                    marks: marks(&doc, i, &ask.find),
+                    marks: marks(text(i, !ask.find.is_empty()), &ask.find),
+                    text: text(i, !crate::system::touch()),
                 },
                 // A page that fails stays blank; the first one failing is an error.
                 Err(e) if i == 0 => return Err(e),
@@ -535,13 +540,14 @@ impl Previews {
                     height: 0,
                     image: None,
                     marks: Arc::default(),
+                    text: None,
                 },
             };
             drawn.push(page);
         }
         if !same_words {
             for page in drawn.iter_mut().chain(&mut had) {
-                page.marks = marks(&doc, page.index, &ask.find);
+                page.marks = marks(text(page.index, !ask.find.is_empty()), &ask.find);
             }
         }
         // The nearest of the others, for scrolling back, as far as there is room.
@@ -575,12 +581,9 @@ fn ends(doc: &Document) -> Arc<[f32]> {
     ends.collect()
 }
 
-/// Where on page `i` the words are.
-fn marks(doc: &Document, i: usize, find: &Find) -> Arc<[iced::Rectangle]> {
-    if find.is_empty() {
-        return Arc::default();
-    }
-    let Ok(page) = doc.text(i) else {
+/// Where on the page of this text the words are.
+fn marks(page: Option<Arc<PageText>>, find: &Find) -> Arc<[iced::Rectangle]> {
+    let Some(page) = page else {
         return Arc::default();
     };
     let found = find.all(&page.text).into_iter();
@@ -588,7 +591,7 @@ fn marks(doc: &Document, i: usize, find: &Find) -> Arc<[iced::Rectangle]> {
     spots.map(on_paper).collect()
 }
 
-pub(super) fn on_paper(s: dizzy_preview::pdf::Spot) -> iced::Rectangle {
+pub fn on_paper(s: dizzy_preview::pdf::Spot) -> iced::Rectangle {
     iced::Rectangle {
         x: s.x,
         y: s.y,

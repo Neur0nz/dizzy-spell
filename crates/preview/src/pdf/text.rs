@@ -4,6 +4,8 @@
 //! line is told as search inside files tells it (`content::pdf`), so that what it found is
 //! found here.
 
+use std::ops::Range;
+
 use hayro::hayro_interpret::font::{Glyph, GlyphRun};
 use hayro::hayro_interpret::hayro_cmap::BfString;
 use hayro::hayro_interpret::kurbo::{Affine, BezPath, Point, Rect};
@@ -30,6 +32,16 @@ pub struct PageText {
     pub text: String,
     /// Where each glyph's text starts in `text`, and its box.
     glyphs: Vec<(usize, Spot)>,
+    lines: Vec<Line>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Line {
+    /// Where it is in the text, without its `\n`, and which glyphs are its.
+    text: Range<usize>,
+    glyphs: Range<usize>,
+    /// The box around it.
+    spot: Spot,
 }
 
 /// A box on a page, in parts of the page's width and height: 0 to 1 from the left and the top.
@@ -44,7 +56,55 @@ pub struct Spot {
 impl PageText {
     /// About how many bytes it holds.
     pub fn weight(&self) -> usize {
-        self.text.len() + size_of_val(&*self.glyphs)
+        self.text.len() + size_of_val(&*self.glyphs) + size_of_val(&*self.lines)
+    }
+
+    /// Where the text ends, but for the last line's `\n`.
+    pub fn end(&self) -> usize {
+        self.text.trim_end_matches('\n').len()
+    }
+
+    /// Where in `text` the line is that `at` is in or at an end of, without its `\n`.
+    pub fn line(&self, at: usize) -> Range<usize> {
+        let i = self.lines.partition_point(|l| l.text.end < at);
+        self.lines.get(i).map_or(at..at, |l| l.text.clone())
+    }
+
+    /// Whether a place on the page is on a line of text.
+    pub fn is_over(&self, x: f32, y: f32) -> bool {
+        self.lines.iter().any(|l| l.spot.off(x, y) == (0.0, 0.0))
+    }
+
+    /// The place between two letters of `text`, or at a line's end, that is nearest to one on the
+    /// page. None on a page without text.
+    pub fn nearest(&self, x: f32, y: f32) -> Option<usize> {
+        // The line at that height is meant, however far off its end; and between two lines one of
+        // those, rather than one at that height in the next column.
+        let far = |l: &Line| {
+            let (dx, dy) = l.spot.off(x, y);
+            let dy = (dy - l.spot.height * 0.2).max(0.0);
+            (dy, dx, (l.spot.y + l.spot.height / 2.0 - y).abs())
+        };
+        let nearer = |a: &&Line, b: &&Line| {
+            let (a, b) = (far(a), far(b));
+            let by = a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1));
+            by.then(a.2.total_cmp(&b.2))
+        };
+        let line = self.lines.iter().min_by(nearer)?;
+        let off = |i: usize| {
+            let (dx, dy) = self.glyphs[i].1.off(x, y);
+            dx + dy
+        };
+        let glyphs = line.glyphs.clone();
+        let glyph = glyphs.min_by(|&a, &b| off(a).total_cmp(&off(b)))?;
+        let (from, spot) = self.glyphs[glyph];
+        let next = (glyph + 1 < line.glyphs.end).then(|| self.glyphs[glyph + 1].0);
+        // A word's end that no glyph stands for is not the glyph's.
+        let own = &self.text[from..next.unwrap_or(line.text.end)];
+        let first = own.chars().next()?;
+        let to = from + own.trim_end_matches(' ').len().max(first.len_utf8());
+        let past = x > spot.x + spot.width / 2.0;
+        Some(if past != rtl(first) { to } else { from })
     }
 
     /// The boxes of `text[from..to]`: one for each line it is in.
@@ -66,6 +126,12 @@ impl PageText {
 }
 
 impl Spot {
+    /// How far a place is from it, across and down.
+    fn off(self, x: f32, y: f32) -> (f32, f32) {
+        let off = |at: f32, from: f32, len: f32| (from - at).max(at - from - len).max(0.0);
+        (off(x, self.x, self.width), off(y, self.y, self.height))
+    }
+
     /// The box around both.
     fn with(self, o: Spot) -> Spot {
         let (x, y) = (self.x.min(o.x), self.y.min(o.y));
@@ -259,6 +325,7 @@ impl Lines {
         }
         let out = &mut self.out;
         let any = !self.line.is_empty();
+        let (from, first) = (out.text.len(), out.glyphs.len());
         for letter in self.line.drain(..) {
             if let Some(spot) = letter.spot {
                 out.glyphs.push((out.text.len(), spot));
@@ -267,6 +334,14 @@ impl Lines {
                 BfString::Char(c) => out.text.push(c),
                 BfString::String(s) => out.text.push_str(&s),
             }
+        }
+        let spots = out.glyphs[first..].iter().map(|g| g.1);
+        if let Some(spot) = spots.reduce(Spot::with) {
+            out.lines.push(Line {
+                text: from..out.text.len(),
+                glyphs: first..out.glyphs.len(),
+                spot,
+            });
         }
         if any {
             out.text.push('\n');
@@ -382,6 +457,43 @@ mod tests {
         // Its first letter is the rightmost.
         let (shin, lamed) = (page.spots(0, 2)[0], page.spots(2, 4)[0]);
         assert!(shin.x > lamed.x, "{shin:?} {lamed:?}");
+    }
+
+    /// Either half of a letter's box is the place before it or after it in reading order.
+    #[test]
+    fn a_place_on_the_page_is_one_in_the_text() {
+        let page = read(
+            "BT /F1 12 Tf 72 700 Td [(Hel)20(lo)-300(world)] TJ ET \
+             BT /F1 12 Tf 72 686 Td (end) Tj ET \
+             BT /F2 12 Tf 72 640 Td <01020304> Tj ET \
+             BT /F1 12 Tf 330 693 Td (beside) Tj ET",
+        );
+        assert_eq!(page.text, "Hello world\nend\nשלום\nbeside\n");
+        assert_eq!(page.end(), page.text.len() - 1);
+        for (at, c) in page.text.char_indices().filter(|(_, c)| c.is_alphabetic()) {
+            let spot = page.spots(at, at + c.len_utf8())[0];
+            let half = |part: f32| {
+                let y = spot.y + spot.height / 2.0;
+                page.nearest(spot.x + spot.width * part, y).unwrap()
+            };
+            let ends = (at, at + c.len_utf8());
+            let ends = if rtl(c) { (ends.1, ends.0) } else { ends };
+            assert_eq!((half(0.2), half(0.8)), ends, "{c} at {at}");
+        }
+        let at = |x: f32, y: f32| page.nearest(x / 612.0, y / 792.0).unwrap();
+        // Beside a line it is that line's end, in the gap to the next still one of the two, and
+        // between two lines not one in the next column.
+        assert_eq!((at(200.0, 104.0), at(0.0, 104.0)), (15, 12));
+        assert!(at(74.0, 97.0) <= 13, "{}", at(74.0, 97.0));
+        assert_eq!(at(600.0, 99.0), page.end());
+        assert_eq!((at(0.0, 0.0), at(80.0, 790.0)), (0, 22));
+        assert_eq!(
+            (page.line(0), page.line(11), page.line(12)),
+            (0..11, 0..11, 12..15)
+        );
+        assert!(page.is_over(80.0 / 612.0, 90.0 / 792.0));
+        assert!(!page.is_over(80.0 / 612.0, 300.0 / 792.0));
+        assert_eq!(read("").nearest(0.5, 0.5), None);
     }
 
     /// On a page turned on its side, the boxes are where the words show.

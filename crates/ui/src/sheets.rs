@@ -511,6 +511,54 @@ mod tests {
     }
 
     #[test]
+    fn cells_are_copied_as_a_spreadsheet_takes_them() {
+        use crate::select::{Pos, Selected};
+        let one = |row, col, text: &str| cell(row, col, text, HAlign::Left);
+        let g = Grid {
+            rows: 5,
+            cols: 4,
+            cells: vec![
+                one(0, 0, "a"),
+                one(0, 1, "say \"b\""),
+                one(0, 3, "d"),
+                one(1, 1, "merged"),
+                one(3, 0, "two\nlines"),
+                one(3, 3, "end"),
+            ],
+            // B2 to C3.
+            merges: vec![Merge {
+                row: 1,
+                col: 1,
+                last_row: 2,
+                last_col: 2,
+            }],
+            ..Grid::default()
+        };
+        let d = lay_out(&g);
+        let copied = |from: (usize, usize), to: (usize, usize)| {
+            let pos = |(row, nth), at| Pos { row, nth, at };
+            let (from, to) = (from.min(to), from.max(to));
+            d.copied(&Selected {
+                from: pos(from, 0),
+                to: pos(to, 1),
+            })
+        };
+        // From any corner to the one across from it.
+        let all = "a\t\"say \"\"b\"\"\"\t\td\n\tmerged\n\n\"two\nlines\"\t\t\tend";
+        assert_eq!(copied((0, 0), (3, 3)), all);
+        assert_eq!(copied((3, 0), (0, 3)), all);
+        // One cell is its text alone; of a merged one, any part is all of it.
+        assert_eq!(copied((0, 1), (0, 1)), "say \"b\"");
+        assert_eq!(copied((3, 0), (3, 0)), "two\nlines");
+        assert_eq!(copied((2, 2), (2, 2)), "merged");
+        assert_eq!(copied((2, 2), (2, 3)), "merged\n");
+        assert_eq!(copied((1, 0), (1, 0)), "");
+        // Past what the sheet has, as when it was read again shorter.
+        assert_eq!(copied((90, 90), (99, 99)), "");
+        assert_eq!(Drawn::default().copied(&Selected::default()), "");
+    }
+
+    #[test]
     fn a_tall_merged_cell_shows_as_far_as_it_reaches() {
         let g = Grid {
             sheets: vec!["S".into()],

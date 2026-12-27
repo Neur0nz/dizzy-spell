@@ -14,11 +14,12 @@ use iced::advanced::graphics::text::{current_version, Version};
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer::{self, Quad, Renderer as _};
 use iced::advanced::text::{self, Paragraph as _, Renderer as _};
-use iced::advanced::widget::{tree, Tree, Widget};
+use iced::advanced::widget::{tree, Operation, Tree, Widget};
 use iced::alignment::Vertical;
 use iced::{mouse, Border, Color, Element, Font, Length, Pixels, Point, Rectangle, Size};
 
 use crate::found::{At, Find, Marking};
+use crate::select::{Pos, Selected, Told};
 use crate::tokens::Tokens;
 
 type Paragraph = <iced::Renderer as text::Renderer>::Paragraph;
@@ -26,6 +27,7 @@ type Paragraph = <iced::Renderer as text::Renderer>::Paragraph;
 /// Room for the row numbers at the left and the column letters on top.
 pub const HEAD_W: f32 = 34.0;
 pub const HEAD_H: f32 = 18.0;
+pub const HEAD: Size = Size::new(HEAD_W, HEAD_H);
 /// Inner margin of a cell's text.
 const PAD: f32 = 3.0;
 /// A sheet's points shown at this many pixels: a little under 4/3, the pane is narrow.
@@ -153,6 +155,93 @@ impl Drawn {
             .map(|&i| &self.cells[i as usize])
             .filter(move |p| (p.row + p.rows) as usize > r0)
             .chain(&self.cells[first..end])
+    }
+}
+
+/// A block of cells: its first and last row, and its first and last column.
+type Block = ([u32; 2], [u32; 2]);
+
+impl Drawn {
+    /// The cell at `p` of the grid, or the nearest to it: from where to where it goes, all of a
+    /// merged one. Of a cell's place `nth` is its column, and it is from 0 to 1 in that.
+    fn cell_at(&self, p: Point) -> Option<(Pos, Pos)> {
+        let within = |edges: &[f32], at: f32| {
+            let cells = edges.len().checked_sub(2)?;
+            Some(
+                edges
+                    .partition_point(|&e| e <= at)
+                    .saturating_sub(1)
+                    .min(cells) as u32,
+            )
+        };
+        let (row, col) = (within(&self.ys, p.y)?, within(&self.xs, p.x)?);
+        let ([r0, r1], [c0, c1]) = self.whole(([row, row], [col, col]));
+        let pos = |row, nth, at| Pos {
+            row: row as usize,
+            nth: nth as usize,
+            at,
+        };
+        Some((pos(r0, c0, 0), pos(r1, c1, 1)))
+    }
+
+    /// The cells selected: all between two corners.
+    fn block(&self, s: &Selected) -> Block {
+        let last = |at: usize, edges: &[f32]| at.min(edges.len().saturating_sub(2)) as u32;
+        let (a, b) = (last(s.from.nth, &self.xs), last(s.to.nth, &self.xs));
+        let rows = [last(s.from.row, &self.ys), last(s.to.row, &self.ys)];
+        self.whole((rows, [a.min(b), a.max(b)]))
+    }
+
+    /// `block`, grown until no merged cell is in it in part.
+    fn whole(&self, block: Block) -> Block {
+        let (mut rows, mut cols) = block;
+        loop {
+            let was = (rows, cols);
+            let merged = self.in_rows(rows[0] as usize, rows[1] as usize + 1);
+            for p in merged.filter(|p| p.rows > 1 || p.cols > 1) {
+                let (r, c) = (p.row + p.rows - 1, p.col + p.cols - 1);
+                if p.col <= cols[1] && c >= cols[0] {
+                    rows = [rows[0].min(p.row), rows[1].max(r)];
+                    cols = [cols[0].min(p.col), cols[1].max(c)];
+                }
+            }
+            if was == (rows, cols) {
+                return was;
+            }
+        }
+    }
+
+    /// The cells selected as spreadsheets take them: tabs between those of a row, and a line for
+    /// each row. One alone is its text as it is.
+    pub fn copied(&self, s: &Selected) -> String {
+        let (rows, cols) = self.block(s);
+        let cells = self.in_rows(rows[0] as usize, rows[1] as usize + 1);
+        let cells = cells.filter(|p| (cols[0]..=cols[1]).contains(&p.col) && !p.text.is_empty());
+        let mut all = String::new();
+        let (mut row, mut col) = (rows[0], cols[0]);
+        for p in cells {
+            let end = [p.row + p.rows - 1, p.col + p.cols - 1];
+            if ([p.row, p.col], end) == ([rows[0], cols[0]], [rows[1], cols[1]]) {
+                return p.text.clone();
+            }
+            if row < p.row {
+                all.extend((row..p.row).map(|_| '\n'));
+                (row, col) = (p.row, cols[0]);
+            }
+            all.extend((col..p.col).map(|_| '\t'));
+            col = p.col;
+            if p.text.contains(['\t', '\n', '"']) {
+                all.push('"');
+                all.push_str(&p.text.replace('"', "\"\""));
+                all.push('"');
+            } else {
+                all.push_str(&p.text);
+            }
+        }
+        if !all.is_empty() {
+            all.extend((row..rows[1]).map(|_| '\n'));
+        }
+        all
     }
 }
 
@@ -291,13 +380,32 @@ fn quad(renderer: &mut iced::Renderer, r: Rectangle, color: Color) {
     );
 }
 
+#[derive(Default)]
+struct State {
+    marked: RefCell<Marked>,
+    told: Told,
+}
+
 impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Grid<'_> {
     fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<RefCell<Marked>>()
+        tree::Tag::of::<State>()
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(RefCell::new(Marked::default()))
+        tree::State::new(State::default())
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        _renderer: &iced::Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        let told = &mut tree.state.downcast_mut::<State>().told;
+        told.operate(operation, layout.bounds(), |p, _| {
+            self.drawn.cell_at(Point::new(p.x - HEAD_W, p.y - HEAD_H))
+        });
     }
 
     fn size(&self) -> Size<Length> {
@@ -357,7 +465,8 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Grid<'_> {
             )
         };
 
-        let mut marked = tree.state.downcast_ref::<RefCell<Marked>>().borrow_mut();
+        let State { marked, told } = tree.state.downcast_ref::<State>();
+        let mut marked = marked.borrow_mut();
         let of = Of {
             sheet: std::ptr::from_ref(d) as usize,
             find: self.marking.find.clone(),
@@ -586,6 +695,15 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Grid<'_> {
                         quad(renderer, bar, color);
                     }
                 }
+            }
+            if let Some(selected) = told.selected.filter(|_| d.xs.len() > 1 && d.ys.len() > 1) {
+                let ([r, r2], [c, c2]) = d.block(&selected);
+                let chosen = Quad {
+                    bounds: cell_rect(r, c, r2 - r + 1, c2 - c + 1),
+                    border: iced::border::color(t.spell).width(1.5),
+                    ..Quad::default()
+                };
+                renderer.fill_quad(chosen, crate::styles::selected(t));
             }
         });
 
