@@ -12,23 +12,45 @@
 //! Each round (as many listings as are allowed in flight, so about one
 //! listing's time) is summed up by its lower quartile: listings differ in their own cost (a
 //! large folder takes more round trips, a deep path more lookups), but every one waits in a
-//! queue, the quickest too. The base is the least quartile of the last ten minutes: the latency
-//! with no queue. Each round compares its quartile with the base:
+//! queue, the quickest too. Each round compares its quartile with the base, what listings took
+//! at the last limit known to be worth it:
 //!
-//! - near the base (`GROW_BELOW`): nothing queues, so allow more. At first the limit doubles
-//!   each round (as TCP's slow start); after the first rise, it grows by an eighth.
-//! - well above it (`SHRINK_ABOVE`): listings queue, so cut the limit in proportion, by at
-//!   most half.
-//! - in between: hold. A little queue keeps the server busy between a listing's round trips.
+//! - near the base (`GROW_BELOW`): allow more. At first the limit doubles each round (as TCP's
+//!   slow start); after the first rise, it grows by an eighth.
+//! - above it: hold, and find out with a probe whether so many in flight are worth it.
 //!
-//! A server also gets slower on its own: a NAS answers folders its cache holds in a
-//! millisecond and seeks its disks for the rest, and a stretch of large folders takes more
-//! round trips each. That is not a queue, and cutting the limit for it would list one folder at
-//! a time for as long as the stretch lasts. So the round after a cut is a test: if the cut did
-//! not shorten the listings (they kept more than halfway to their old quartile), that latency
-//! is the new base and the limit goes back to where it was. A cut lowers the limit by at least
-//! one, so that there is something to test; a slow round at the least limit has nothing of
-//! ours queued, so it is the base.
+//! A probe lists a short round with a quarter as many in flight, and compares how many listings
+//! end per second. If four times as many list at least `WORTH` times as fast, they are worth it:
+//! the limit goes back to where it was, what listings took there is the new base, and the limit
+//! may grow from it, until the next probe. If not, and again in a second pair of rounds, they
+//! only queue: a quarter is enough, and the next probe asks the same of that. So a server that
+//! got slower on its own (a NAS answers folders its cache holds in a millisecond and seeks its
+//! disks for the rest, a stretch of large folders takes more round trips each) keeps its listings
+//! in flight, and a queue is cut to size at once. The longer a server stays the same, the
+//! further apart probes are, and the more rounds each compares (`MOST_ROUNDS`).
+//!
+//! The listings that end are counted over the time it took, not worked out from their latency:
+//! a round ends with the listings that were quick, so with some folders cached and others not,
+//! the mean of their latencies misses the slow ones still waiting, and a long queue looks fast.
+//!
+//! Probes also keep the limit from drifting in a walk of hours. The base used to be the least
+//! quartile of the last ten minutes, as in LEDBAT, and the limit was held at about twice what the
+//! server needs, so ten minutes later all it remembered was its own queue: that became the base,
+//! and the limit doubled. In simulated walks it was at its ceiling of 256 within about an hour on
+//! servers that take 1, 4, 8 or 24 listings at once, with each listing waiting a second and more
+//! where 20 to 100 ms would do, and everyone else's requests with it. Judging a cut by the
+//! latency of the eight listings after it did the same on servers whose listings vary: by chance
+//! it looked as if it had not helped (2026-12-27).
+//!
+//! No filter over the latencies can stand in for the probe: while the limit stands still, a
+//! queue of ours and a slower server look the same. A Kalman filter of the base reached the
+//! ceiling sooner than the ten minutes did. One of latency against listings in flight, which can
+//! tell the two apart while the limit moves, held for hours, but at 75% to 96% of the speed the
+//! server had to give; this gives 95% and more of what the best fixed limit does.
+//!
+//! Nor is latency alone enough to judge a probe by. A hard drive serves more a second the more
+//! wait, since it picks the nearest next: holding its listings at twice the latency of a lone
+//! one walked a Samba server with such a disk 40% slower than the drifting limit did.
 //!
 //! A round counts only the listings that started under its limit, once as many were in flight
 //! as it allows. After a change, the listings still in flight from before waited in another
@@ -45,13 +67,12 @@
 //! only a round in which one in `LOSS_SHARE` did halves the limit, since a dropped connection
 //! or an overwhelmed server fails many at once, and a few folders on a bad sector or behind a
 //! dead link would otherwise keep the whole share at one listing at a time. The latency of
-//! those is not counted either: they took what a timeout takes, or nothing. A round in which no listing had to
-//! wait for room, and the limit was never reached, says nothing about a higher limit, so it
-//! does not raise it (TCP's congestion-window validation): a walk that has few folders left
+//! those is not counted either: they took what a timeout takes, or nothing. A round in which no
+//! listing had to wait for room, and the limit was never reached, says nothing about a higher
+//! limit, so it does not raise it (TCP's congestion-window validation): a walk that has few folders left
 //! keeps the limit it found.
 
 use crate::outage::{Gate, Outage};
-use std::collections::VecDeque;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -69,14 +90,42 @@ use std::{
     thread,
 };
 
-/// A round's quartile below this many times the base raises the limit...
+/// A round's quartile below this many times the base raises the limit; two rounds in a row above
+/// it call for a probe...
 const GROW_BELOW: f64 = 1.5;
-/// ...and above this many times lowers it to bring the quartile back to `TARGET` times the base.
-const SHRINK_ABOVE: f64 = 2.5;
-const TARGET: f64 = 2.0;
-/// The base is the least round quartile of the last this many minutes, so it follows a link that
-/// got slower for good (Wi-Fi to a VPN), as LEDBAT's base delay history does.
-const BASE_MINUTES: usize = 10;
+/// ...and above this many times, for one soon (`SLOW_APART`).
+const SLOW_ABOVE: f64 = 2.5;
+/// A probe lists with the limit divided by this...
+const PROBE_CUT: usize = 4;
+/// ...for rounds of at least this many listings.
+const PROBE_ROUND: usize = 16;
+/// Four times as many in flight are worth it if they list at least this many times as fast.
+/// A server that takes `n` at once lists 4 times as fast with `n` in flight as with a quarter,
+/// 2 times with `2 n`, and no faster past `4 n`; a hard drive that picks the nearest of those
+/// that wait, about 1.3 times with 16.
+const WORTH: f64 = 1.25;
+/// If they list this many times as fast, one round is enough to say so.
+const SURE: f64 = 2.0;
+/// Listings between two probes at first. Twice as many after each that found the limit too high,
+/// up to `MOST_APART`, so that a server that stays the same is seldom probed.
+const PROBE_APART: usize = 256;
+const MOST_APART: usize = 4096;
+/// The further apart probes are, the more rounds each takes, up to this many with the limit and
+/// as many with fewer: where some folders come from the server's cache in stretches, a round or
+/// two are chance.
+const MOST_ROUNDS: usize = 8;
+/// The limit grows no further than this many times what the last probe found, until the next: a
+/// stretch of cached folders makes any queue look short.
+const CEILING: usize = 2;
+/// No more than this between two when listings take `SLOW_ABOVE` times the base: the server changed.
+const SLOW_APART: usize = 800;
+/// Nor more than this many minutes.
+const PROBE_MINUTES: u64 = 10;
+/// Rounds are at least this long once there was a probe, so that chance seldom calls for the
+/// next; until then short, so that a walk of a few thousand folders finds the limit quickly.
+const LONG_ROUND: usize = 32;
+/// Two rounds quicker than the base lower it by this share of the difference.
+const BASE_FALLS: u32 = 8;
 /// Where the limit starts. Low, because the base must be measured before anything queues: a
 /// start past what the server takes measures a queue as the base, and then holds it.
 pub const START: usize = 2;
@@ -98,7 +147,7 @@ const LOSS_SHARE: usize = 4;
 
 /// Rounds held at what a busy server took (`Control::refused`) before trying one more: one
 /// refused listing in this many rounds.
-const PROBE_ROUNDS: u32 = 8;
+const RETRY_ROUNDS: u32 = 8;
 
 /// The limit, from the latencies of listings: the part of `Flight` that holds no lock and
 /// reads no clock, so that its tests can feed it any server.
@@ -107,28 +156,44 @@ pub struct Control {
     min: usize,
     max: usize,
     limit: usize,
-    /// Doubling each round, until the first round well above the base.
+    /// Doubling each round, until the first round above the base.
     slow_start: bool,
     /// Latencies of this round's listings, in microseconds.
     round: Vec<u32>,
+    /// Listings of this round that ended, those that broke off too.
+    ended: usize,
     /// Whether the limit held a listing back this round.
     limited: bool,
-    /// Listings that broke off this round, and whether they were enough to count
+    /// Those of the last `limit` that broke off, and whether they were enough to count
     /// (`LOSS_SHARE`), set as the round ends.
     broke_off: usize,
     failed: bool,
-    /// The least round quartile of each recent minute: (minute, microseconds). Each round
-    /// offers the greater of its quartile and the last round's, so that one round of
-    /// unusually quick listings (folders served from a cache) does not set the base.
-    bases: VecDeque<(u64, u32)>,
+    /// The quartile at the last limit a probe found worth it, or of the first round, in
+    /// microseconds, and less since when two rounds in a row were quicker.
+    base: Option<u32>,
+    /// The time from one listing's end to the next since the limit last changed, on average, in
+    /// nanoseconds: one over the listings per second.
+    gap: Option<u64>,
+    /// When this round's count of ends began, and the ends since.
+    counted: Option<(Duration, u32)>,
+    /// The minute and the listings since the last probe, and how many to wait for the next.
+    probed: u64,
+    since_probe: usize,
+    apart: usize,
+    /// The limit a probe last found too high, until one at least as high is worth it.
+    too_many: Option<usize>,
+    /// The most the limit may grow to before the next probe.
+    ceiling: usize,
+    /// Whether a probe has ended since the start (`LONG_ROUND`).
+    settled: bool,
     /// The last round's quartile.
     last: Option<u32>,
     /// The most the limit has been.
     peak: usize,
-    /// The limit and quartile of the round before the last cut, until the round after it ends.
-    cut: Option<(usize, u32)>,
+    /// What the probe under way is to judge: this round is it.
+    probe: Option<Probe>,
     /// What a busy server last took before it refused one more (`refused`), and the rounds
-    /// ended at that limit since: growth stops there for `PROBE_ROUNDS` rounds, then tries one
+    /// ended at that limit since: growth stops there for `RETRY_ROUNDS` rounds, then tries one
     /// more. A round that ends above it without a refusal shows the server takes more now.
     refused_at: Option<(usize, u32)>,
     /// Whether as many as the limit have been in flight since it last changed.
@@ -137,6 +202,27 @@ pub struct Control {
     /// it when it starts (`epoch`), and one stamped with an older count is not a sample: it
     /// started under another limit, or while the queue was still filling up to this one.
     epoch: u64,
+}
+
+/// A limit to judge against fewer in flight, and what listings took with each so far.
+#[derive(Clone, Copy, Debug)]
+struct Probe {
+    limit: usize,
+    /// The time from one listing's end to the next (`Control::gap`).
+    gap: u64,
+    quartile: u32,
+    /// With fewer in flight, once a round of that has ended.
+    fewer: Option<Fewer>,
+}
+
+/// What listings took with fewer in flight.
+#[derive(Clone, Copy, Debug)]
+struct Fewer {
+    limit: usize,
+    gap: u64,
+    quartile: u32,
+    /// How many rounds the time between ends is the mean of, here and in the `Probe`.
+    rounds: u32,
 }
 
 impl Control {
@@ -151,13 +237,22 @@ impl Control {
             limit,
             slow_start: true,
             round: Vec::with_capacity(limit.max(MIN_ROUND)),
+            ended: 0,
             limited: false,
             broke_off: 0,
             failed: false,
-            bases: VecDeque::with_capacity(BASE_MINUTES + 1),
+            base: None,
+            gap: None,
+            counted: None,
+            probed: 0,
+            since_probe: PROBE_APART,
+            apart: PROBE_APART,
+            too_many: None,
+            ceiling: max,
+            settled: false,
             last: None,
             peak: limit,
-            cut: None,
+            probe: None,
             refused_at: None,
             full: true,
             epoch: 0,
@@ -167,6 +262,11 @@ impl Control {
     /// How many listings may be in flight now.
     pub fn limit(&self) -> usize {
         self.limit
+    }
+
+    /// The limit, or during a probe the one it judges and may go back to.
+    fn limit_soon(&self) -> usize {
+        self.probe.map_or(self.limit, |p| p.limit.max(self.limit))
     }
 
     /// The most the limit has been.
@@ -181,11 +281,7 @@ impl Control {
 
     /// The base latency now, if a round has ended.
     pub fn base(&self) -> Option<Duration> {
-        self.bases
-            .iter()
-            .map(|&(_, b)| b)
-            .min()
-            .map(|us| Duration::from_micros(us.into()))
+        self.base.map(|us| Duration::from_micros(us.into()))
     }
 
     /// The last round's lower quartile of latency: what a listing waits now.
@@ -193,19 +289,43 @@ impl Control {
         self.last.map(|us| Duration::from_micros(us.into()))
     }
 
-    /// Start again from `START`, keeping the base while it is recent.
+    /// Start again from `START`. Few in flight measure the base anew, as at first.
     pub fn restart(&mut self) {
         self.limit = START.clamp(self.min, self.max);
         self.slow_start = true;
+        self.settled = false;
+        self.since_probe = PROBE_APART;
+        self.apart = PROBE_APART;
+        self.too_many = None;
+        self.ceiling = self.max;
+        self.base = None;
+        self.gap = None;
+        self.last = None;
+        self.refused_at = None;
+        self.start_round();
+        // Nothing is in flight, so no listing started under another limit.
+        self.full = true;
+    }
+
+    /// The next listing starts after `idle` with none in flight. That time is left out of the
+    /// round: it says nothing of how fast the server lists, and a watcher's rests between its
+    /// polls would look like a server for which any limit is too high. The round itself goes
+    /// on, since with one or two in flight there are none at almost every end.
+    fn resume(&mut self, idle: Duration) {
+        if let Some((began, _)) = &mut self.counted {
+            *began += idle;
+        }
+    }
+
+    /// Nothing of the round so far counts, nor of a probe under way.
+    fn start_round(&mut self) {
+        self.counted = None;
         self.round.clear();
+        self.ended = 0;
         self.limited = false;
         self.broke_off = 0;
         self.failed = false;
-        self.last = None;
-        self.cut = None;
-        self.refused_at = None;
-        // Nothing is in flight, so no listing started under another limit.
-        self.full = true;
+        self.probe = None;
     }
 
     /// A listing could not start because `limit` were in flight, or it was the one that
@@ -218,6 +338,8 @@ impl Control {
             self.full = true;
             self.epoch += 1;
             self.round.clear();
+            self.counted = None;
+            self.ended = self.broke_off;
         }
     }
 
@@ -244,11 +366,7 @@ impl Control {
             .min(self.limit.saturating_sub(1))
             .clamp(self.min, self.max);
         self.slow_start = false;
-        self.round.clear();
-        self.limited = false;
-        self.broke_off = 0;
-        self.failed = false;
-        self.cut = None;
+        self.start_round();
         self.refused_at = Some((next, 0));
         // Changed or not (already at the least), listings in flight now are no samples of it.
         if next == self.limit {
@@ -257,11 +375,20 @@ impl Control {
         self.set_limit(next);
     }
 
-    /// A listing stamped with `epoch` ended at `minute` (of any clock), after `latency`;
+    /// A listing stamped with `epoch` ended at `now` (of any clock), after `latency`;
     /// `failed` when the share broke it off. Ends the round when it is full, and may change the
     /// limit. A listing from an older epoch counts only if it failed: its latency is that of
     /// another queue than the limit makes now.
-    pub fn sample(&mut self, minute: u64, latency: Duration, failed: bool, epoch: u64) {
+    pub fn sample(&mut self, now: Duration, latency: Duration, failed: bool, epoch: u64) {
+        if latency >= CACHED_BELOW && !failed {
+            // The first to end of those that started under this limit begins the count, and
+            // each end after it counts, whenever it started.
+            match &mut self.counted {
+                Some((_, ends)) => *ends += 1,
+                none if epoch == self.epoch => *none = Some((now, 0)),
+                _ => {}
+            }
+        }
         if epoch != self.epoch && !failed {
             return;
         }
@@ -275,23 +402,37 @@ impl Control {
                 .unwrap_or(u32::MAX)
                 .max(1);
             self.round.push(us);
+            self.since_probe = self.since_probe.saturating_add(1);
         }
-        if self.round.len() + self.broke_off >= self.limit.max(MIN_ROUND) {
-            self.end_round(minute);
+        self.ended += 1;
+        // Listings that broke off are counted over as many as are in flight, whatever the
+        // length of the round: a lost connection fails those, not a share of a long round.
+        let some = self.limit.max(MIN_ROUND);
+        if !self.ended.is_multiple_of(some) {
+            return;
+        }
+        self.failed = std::mem::take(&mut self.broke_off) * LOSS_SHARE >= some;
+        let enough = if self.probe.is_some() {
+            PROBE_ROUND
+        } else if self.settled {
+            LONG_ROUND
+        } else {
+            MIN_ROUND
+        };
+        if self.failed || self.ended >= enough {
+            self.end_round(now);
         }
     }
 
-    fn end_round(&mut self, minute: u64) {
-        let broke_off = std::mem::take(&mut self.broke_off);
-        self.failed = broke_off * LOSS_SHARE >= self.round.len() + broke_off;
+    fn end_round(&mut self, now: Duration) {
+        self.ended = 0;
         if self.round.is_empty() {
             // Nothing measured: only the cut. The base and what `decide` keeps of the last
             // round stand.
-            self.limited = false;
-            self.failed = false;
+            let limit = self.limit_soon();
+            self.start_round();
             self.slow_start = false;
-            self.cut = None;
-            self.set_limit((self.limit / 2).max(self.min));
+            self.set_limit((limit / 2).max(self.min));
             return;
         }
         // The lower quartile, not the median: listings differ in their own cost (a large folder
@@ -299,55 +440,83 @@ impl Control {
         // the queue, which every listing waits in, without that mix.
         let q = self.round.len() / 4;
         let quartile = *self.round.select_nth_unstable(q).1;
+        // Counted from the last end of this round for the next.
+        let gap = match self.counted.replace((now, 0)) {
+            Some((began, ends)) if ends > 0 => {
+                (now.saturating_sub(began).as_nanos() / u128::from(ends)) as u64
+            }
+            _ => 0,
+        };
         self.round.clear();
-        self.decide(minute, quartile);
+        self.decide(now.as_secs() / 60, quartile, gap.max(1));
     }
 
-    /// The limit for the next round, from this round's lower quartile, and the bases kept.
+    /// The limit for the next round, from this round's lower quartile, the time
+    /// between its listings' ends, and the base.
     /// Apart from `end_round` so that a proof can take any quartile without the selection,
     /// which is the standard library's and most of what the solver would spend.
-    fn decide(&mut self, minute: u64, quartile: u32) {
-        let offer = quartile.max(self.last.replace(quartile).unwrap_or(quartile));
-        match self.bases.back_mut() {
-            Some((m, b)) if *m == minute => *b = (*b).min(offer),
-            _ => self.bases.push_back((minute, offer)),
-        }
-        while self
-            .bases
-            .front()
-            .is_some_and(|&(m, _)| m + (BASE_MINUTES as u64) <= minute)
-        {
-            self.bases.pop_front();
-        }
-        let (limited, failed) = (self.limited, self.failed);
-        self.limited = false;
-        self.failed = false;
-        // A cut that did not shorten the listings shows they were not queueing: the server got
-        // slower on its own (its disks seek for folders its cache does not hold, a stretch of
-        // larger folders), and fewer in flight would only list fewer at a time. Take the new
-        // latency as the base and go back to the limit before the cut. Had the listings
-        // queued, the cut would have shortened them in proportion; halfway is the line. This
-        // round holds only listings that started after the cut (see `epoch`). Going back is
-        // this round's change, so it does not grow as well (`limited` is spent), and `peak`
-        // already holds `before`.
-        if let Some((before, q)) = self.cut.take() {
-            let f = self.limit as f64 / before as f64;
-            if !failed && f64::from(quartile) >= f64::from(q) * (1.0 + f) / 2.0 {
-                self.rebase(minute, quartile);
-                self.set_limit(before);
+    fn decide(&mut self, minute: u64, quartile: u32, gap: u64) {
+        let last = self.last.replace(quartile).unwrap_or(quartile);
+        let limited = std::mem::take(&mut self.limited);
+        let failed = std::mem::take(&mut self.failed);
+        let probe = self.probe.take();
+        if let Some(p) = probe {
+            if !failed {
+                if limited {
+                    self.judge(minute, quartile, gap, p);
+                } else {
+                    // Too few folders at hand to tell.
+                    self.last = None;
+                    self.set_limit(p.limit);
+                }
                 return;
             }
         }
-        let base = self.bases.iter().map(|&(_, b)| b).min().unwrap_or(quartile);
+        // One round of unusually quick listings (folders served from a cache) does not set it.
+        let quicker = quartile.max(last);
+        let base = match self.base {
+            None => {
+                self.probed = minute;
+                quartile
+            }
+            Some(b) => b - b.saturating_sub(quicker) / BASE_FALLS,
+        };
+        self.base = Some(base);
         let ratio = f64::from(quartile) / f64::from(base);
         let l = self.limit as f64;
+        let this_round = gap;
+        let gap = self.gap.map_or(gap, |g| g - g / 4 + gap / 4);
+        // With fewer folders at hand than the limit, they set the pace, not the server.
+        if limited {
+            self.gap = Some(gap);
+        }
+        if !failed {
+            let slower = quartile.min(last);
+            let both = f64::from(slower) / f64::from(base);
+            let slow = both > SLOW_ABOVE && self.since_probe >= self.apart.min(SLOW_APART);
+            let full = (both >= GROW_BELOW || self.limit >= self.ceiling)
+                && (self.limit < self.max || both >= GROW_BELOW)
+                && self.since_probe >= self.apart;
+            let long_ago = minute >= self.probed.saturating_add(PROBE_MINUTES);
+            if limited && (slow || full || long_ago) {
+                self.slow_start = false;
+                self.probe(
+                    minute,
+                    Probe {
+                        limit: self.limit,
+                        // Slow all at once, what listings took before says nothing.
+                        gap: if slow { this_round } else { gap },
+                        quartile: slower,
+                        fewer: None,
+                    },
+                );
+                return;
+            }
+        }
         let next = if failed {
+            // A probe has fewer in flight for a moment: half of what it judges.
             self.slow_start = false;
-            l / 2.0
-        } else if ratio > SHRINK_ABOVE {
-            // In proportion, by at most half and at least one, so the next round can test it.
-            self.slow_start = false;
-            (l * (TARGET / ratio).max(0.5)).min(l - 1.0)
+            probe.map_or(l, |p| p.limit as f64) / 2.0
         } else if ratio >= GROW_BELOW {
             self.slow_start = false;
             l
@@ -358,6 +527,7 @@ impl Control {
         } else {
             l + (l / 8.0).max(1.0)
         };
+        let next = next.min(self.ceiling.max(self.limit) as f64);
         let mut next = (next.round() as usize).clamp(self.min, self.max);
         if let Some((at, rounds)) = self.refused_at {
             if self.limit > at && !failed {
@@ -367,9 +537,9 @@ impl Control {
                 // Hold at what the server took, and try one more now and then: each try past
                 // its limit costs one refused listing.
                 next = if self.limit < at {
-                    // Below it (latency cut it since): grow back to it as usual.
+                    // Below it (a probe cut it since): grow back to it as usual.
                     at
-                } else if rounds + 1 >= PROBE_ROUNDS {
+                } else if rounds + 1 >= RETRY_ROUNDS {
                     self.refused_at = Some((at, 0));
                     (at + 1).min(self.max)
                 } else {
@@ -378,32 +548,103 @@ impl Control {
                 };
             }
         }
-        if !failed && ratio > SHRINK_ABOVE {
-            if next < self.limit {
-                self.cut = Some((self.limit, quartile));
-            } else {
-                // At the least in flight already, nothing of ours queues: this is the base.
-                self.rebase(minute, quartile);
-            }
-        }
         self.set_limit(next);
         self.peak = self.peak.max(self.limit);
+    }
+
+    /// See whether `p` is worth it, with fewer in flight in the next round.
+    fn probe(&mut self, minute: u64, p: Probe) {
+        self.probed = minute;
+        self.since_probe = 0;
+        self.settled = true;
+        if self.limit > self.min {
+            self.probe = Some(p);
+            self.set_limit((self.limit / PROBE_CUT).max(self.min));
+        } else {
+            // At the least there is nothing to cut: grow from here.
+            self.base = Some(p.quartile);
+        }
+    }
+
+    /// A round of the probe `p` ended, with this quartile and this time between listings' ends.
+    fn judge(&mut self, minute: u64, quartile: u32, gap: u64, p: Probe) {
+        self.last = None;
+        let average = |gap: u64, rounds: u32, with: u64| {
+            gap / u64::from(rounds + 1) * u64::from(rounds) + with / u64::from(rounds + 1)
+        };
+        let fewer = match p.fewer {
+            None => Fewer {
+                limit: self.limit,
+                gap,
+                quartile,
+                rounds: 1,
+            },
+            // Back at the limit: once more with fewer.
+            Some(f) if self.limit > f.limit => {
+                self.probe = Some(Probe {
+                    gap: average(p.gap, f.rounds, gap),
+                    ..p
+                });
+                self.set_limit(f.limit);
+                return;
+            }
+            Some(f) => Fewer {
+                gap: average(f.gap, f.rounds, gap),
+                rounds: f.rounds + 1,
+                ..f
+            },
+        };
+        let more = p.limit as f64 / fewer.limit as f64;
+        let faster = fewer.gap as f64 / p.gap as f64;
+        // `times` as fast is for `PROBE_CUT` times as many; for less than that, less.
+        let at_least =
+            |times: f64| faster >= 1.0 + (times - 1.0) * (more - 1.0) / (PROBE_CUT as f64 - 1.0);
+        let worth = at_least(WORTH);
+        let sure = at_least(SURE);
+        let rounds = (self.apart / PROBE_APART).clamp(1, MOST_ROUNDS);
+        let enough = fewer.rounds as usize >= if worth { rounds } else { rounds.max(2) };
+        if worth && (sure || enough) {
+            if self.too_many.is_none_or(|n| p.limit >= n) {
+                self.apart = (self.apart / 2).max(PROBE_APART);
+                self.too_many = None;
+            }
+            self.probed = minute;
+            self.since_probe = 0;
+            self.base = Some(p.quartile);
+            self.ceiling = p.limit * CEILING;
+            self.set_limit(p.limit);
+            self.gap = Some(p.gap);
+        } else if !enough {
+            self.probe = Some(Probe {
+                fewer: Some(fewer),
+                ..p
+            });
+            self.set_limit(p.limit);
+        } else {
+            self.apart = (self.apart * 2).min(MOST_APART);
+            self.too_many = Some(p.limit);
+            self.ceiling = fewer.limit * CEILING;
+            self.set_limit(fewer.limit);
+            self.probe(
+                minute,
+                Probe {
+                    limit: fewer.limit,
+                    gap: fewer.gap,
+                    quartile: fewer.quartile,
+                    fewer: None,
+                },
+            );
+        }
     }
 
     /// Change the limit; the listings in flight are no samples of it.
     fn set_limit(&mut self, limit: usize) {
         if limit != self.limit {
             self.limit = limit;
+            self.gap = None;
             self.full = false;
             self.epoch += 1;
         }
-    }
-
-    /// The latency with nothing queued is `quartile` from now on: the older, quicker rounds
-    /// are forgotten.
-    fn rebase(&mut self, minute: u64, quartile: u32) {
-        self.bases.clear();
-        self.bases.push_back((minute, quartile));
     }
 }
 
@@ -453,8 +694,12 @@ impl Flight {
 
     fn enter_until(&self, stop: Option<&dyn Fn() -> bool>) -> Option<Ticket<'_>> {
         let mut s = self.s.lock().unwrap_or_else(|e| e.into_inner());
-        if s.in_flight == 0 && s.idle_since.is_some_and(|t| t.elapsed() >= IDLE_RESTART) {
-            s.c.restart();
+        if s.in_flight == 0 {
+            match s.idle_since.map(|t| t.elapsed()) {
+                Some(idle) if idle >= IDLE_RESTART => s.c.restart(),
+                Some(idle) => s.c.resume(idle),
+                None => {}
+            }
         }
         if s.in_flight >= s.c.limit() {
             s.c.held_back();
@@ -590,8 +835,7 @@ impl Flight {
         }
         let before = s.c.limit();
         if let Some((latency, failed, epoch)) = sample {
-            let minute = self.began.elapsed().as_secs() / 60;
-            s.c.sample(minute, latency, failed, epoch);
+            s.c.sample(self.began.elapsed(), latency, failed, epoch);
         }
         let grew = s.c.limit() > before;
         drop(s);
@@ -612,7 +856,7 @@ pub struct FlightNow {
     /// How many may be in flight now, and the most that has been.
     pub limit: usize,
     pub peak: usize,
-    /// The latency with no queue (`Control::base`), and the last round's (`Control::last`).
+    /// What listings took at the last limit found worth it (`Control::base`), and the last round's (`Control::last`).
     pub base: Option<Duration>,
     pub last: Option<Duration>,
     /// How long the server has not answered, when it has stopped to: its folders wait.
@@ -629,8 +873,8 @@ impl FlightNow {
     }
 }
 
-/// One `Flight` for each server a walk or watcher reaches. A controller judges listings'
-/// latency against the least it has seen; shared by a fast server and a slow NAS listed in
+/// One `Flight` for each server a walk or watcher reaches. A controller judges a server
+/// by what its listings took before; shared by a fast server and a slow NAS listed in
 /// turns, it learns the NAS's limit and keeps it on the fast server too (in the model of
 /// `a_slow_server_does_not_hold_a_fast_one_back`, 24 in flight instead of 256 there), and the
 /// rate swings as the walk moves between them.
@@ -777,7 +1021,9 @@ pub(crate) fn side_by_side<T: Send>(
     let mut got: Vec<Option<T>> = Vec::new();
     got.resize_with(n, || None);
     let most = most.clamp(1, n.max(1));
-    let start = flight.limit().clamp(1, most);
+    let limit = flight.s.lock().unwrap_or_else(|e| e.into_inner());
+    let start = limit.c.limit_soon().clamp(1, most);
+    drop(limit);
     let job = Job {
         n,
         most,
@@ -848,11 +1094,12 @@ mod proofs {
     use super::*;
 
     /// From any state the controller can be in (bounds and limit up to 4,096 in flight, past
-    /// any ceiling the walk sets; slow start or not; held back or not; a cut pending or
-    /// not; any base and last quartile), one round of listings with any latencies, failed or
+    /// any ceiling the walk sets; slow start or not; held back or not; a probe under way
+    /// or not; any base and last quartile), one round of listings with any latencies, failed or
     /// not: the limit stays within its bounds and the peak never below it; a round in which a
-    /// listing failed leaves at most half the limit (rounded up, or the least); and no round
-    /// more than doubles the limit, but for going back to the limit before a cut.
+    /// listing failed leaves at most half the limit, or of the one a probe judges (rounded up,
+    /// or the least); and no round
+    /// more than doubles the limit, but for going back to the limit before a probe.
     ///
     /// One round's decision from any state and any quartile, rather than rounds of listings
     /// from the start: selecting the quartile of symbolic latencies ran CBMC out of 15 GB.
@@ -869,37 +1116,56 @@ mod proofs {
         let peak: usize = kani::any();
         kani::assume(limit <= peak && peak <= max);
         c.peak = peak;
-        // A cut leaves the limit below the one before it, which the peak holds.
-        let before_cut: usize = kani::any();
-        kani::assume(limit <= before_cut && before_cut <= peak);
+        // A probe has fewer in flight than the limit it judges, which the peak holds.
+        let probed: usize = kani::any();
+        kani::assume(limit <= probed && probed <= peak);
+        let fewer: usize = kani::any();
+        kani::assume(min <= fewer && fewer <= probed);
         if kani::any() {
-            c.cut = Some((before_cut, kani::any()));
+            c.probe = Some(Probe {
+                limit: probed,
+                gap: kani::any::<u64>().max(1),
+                quartile: kani::any::<u32>().max(1),
+                fewer: kani::any::<bool>().then(|| Fewer {
+                    limit: fewer,
+                    gap: kani::any::<u64>().max(1),
+                    quartile: kani::any::<u32>().max(1),
+                    rounds: kani::any::<u32>().clamp(1, MOST_ROUNDS as u32),
+                }),
+            });
         }
+        c.settled = kani::any();
+        c.since_probe = kani::any();
+        c.apart = kani::any();
+        kani::assume(c.apart <= MOST_APART);
+        c.too_many = kani::any();
+        c.gap = kani::any();
+        c.ceiling = kani::any();
         // A refusal's limit is one the limit has been, within the bounds.
         let (refused_at, rounds): (usize, u32) = (kani::any(), kani::any());
-        kani::assume(min <= refused_at && refused_at <= peak && rounds < PROBE_ROUNDS);
+        kani::assume(min <= refused_at && refused_at <= peak && rounds < RETRY_ROUNDS);
         if kani::any() {
             c.refused_at = Some((refused_at, rounds));
         }
-        // Minutes as a clock gives them: rising, and far from overflowing.
-        let (base_minute, minute): (u64, u64) = (kani::any(), kani::any());
-        kani::assume(base_minute <= minute && minute <= 1 << 40);
+        let minute: u64 = kani::any();
+        c.probed = kani::any();
         if kani::any() {
-            c.bases.push_back((base_minute, kani::any::<u32>().max(1)));
+            c.base = Some(kani::any::<u32>().max(1));
         }
         let before = c.limit;
-        let had_cut = c.cut.is_some();
+        let probing = c.probe.is_some();
         let failed: bool = kani::any();
         c.failed = failed;
-        // A round's lower quartile, as `end_round` selects it: at least 1 us, as `sample`
-        // keeps latencies.
-        c.decide(minute, kani::any::<u32>().max(1));
+        // A round's lower quartile and time between ends, as `end_round` finds them: at least
+        // 1 us and 1 ns.
+        c.decide(minute, kani::any::<u32>().max(1), kani::any::<u64>().max(1));
         assert!(min <= c.limit && c.limit <= max);
         assert!(c.peak >= c.limit);
         if failed {
-            assert!(c.limit <= before.div_ceil(2).max(min));
+            let of = if probing { probed } else { before };
+            assert!(c.limit <= of.div_ceil(2).max(min));
         }
-        let back = if had_cut { before_cut } else { 0 };
+        let back = if probing { probed } else { 0 };
         assert!(c.limit <= (2 * before).max(min).max(back));
     }
 
@@ -930,6 +1196,18 @@ mod proofs {
 mod tests {
     use super::*;
 
+    impl Control {
+        /// A listing ends, as `sample`, on a clock that moves as it does with as many in flight
+        /// as the limit allows.
+        fn end(&mut self, latency: Duration, failed: bool, epoch: u64) {
+            let last = self.counted.map_or(Duration::ZERO, |(began, _)| began);
+            let ends = self.counted.map_or(0, |(_, ends)| ends);
+            // `counted` holds when this round began, not its last end.
+            let now = last + latency / self.limit as u32 * (ends + 1);
+            self.sample(now, latency, failed, epoch);
+        }
+    }
+
     /// A server that answers `capacity` listings at once in `base`, and queues the rest: with
     /// `n` in flight each takes `base * max(1, n / capacity)`. Drives `c` for `rounds` rounds
     /// with as many in flight as it allows (always limited), each listing's latency scaled by
@@ -947,7 +1225,7 @@ mod tests {
             c.held_back();
             for _ in 0..n.max(MIN_ROUND) {
                 let us = base * (n as f64 / capacity).max(1.0) * jitter();
-                c.sample(0, Duration::from_micros(us as u64), false, c.epoch());
+                c.end(Duration::from_micros(us as u64), false, c.epoch());
             }
             out.push(c.limit());
         }
@@ -966,15 +1244,21 @@ mod tests {
         }
     }
 
+    fn mean(limits: &[usize]) -> f64 {
+        limits.iter().sum::<usize>() as f64 / limits.len() as f64
+    }
+
     /// On a server with room for 100 at once, the limit doubles from 8, then settles where
-    /// listings queue a little: at or above the capacity, below what doubles the latency much.
+    /// listings queue a little: above the capacity, and never far past the four times where a
+    /// probe finds that a quarter would do.
     #[test]
     fn settles_near_what_the_server_can_take() {
         let mut c = Control::new(8, 1, 1024);
         let limits = drive(&mut c, 5000.0, 100.0, 60, || 1.0);
         assert_eq!(&limits[..4], &[16, 32, 64, 128]);
-        let last = *limits.last().unwrap();
-        assert!((100..=250).contains(&last), "{limits:?}");
+        let tail = &limits[20..];
+        assert!((100.0..=400.0).contains(&mean(tail)), "{limits:?}");
+        assert!(tail.iter().all(|&l| l <= 600), "{limits:?}");
     }
 
     /// The same with latencies that vary by a fifth either way, as on Wi-Fi.
@@ -985,7 +1269,7 @@ mod tests {
             let limits = drive(&mut c, 5000.0, 100.0, 200, noise(seed, 0.2));
             let tail = &limits[150..];
             assert!(
-                tail.iter().all(|l| (70..=260).contains(l)),
+                (100.0..=400.0).contains(&mean(tail)) && tail.iter().all(|&l| l <= 600),
                 "seed {seed}: {tail:?}"
             );
         }
@@ -995,7 +1279,7 @@ mod tests {
     /// Windows 10 or 11 PC answers STATUS_INSUFFICIENT_RESOURCES past 64 blocking requests
     /// (MS-SMB2 note 243), its latency flat below that. Each round's first refusal cuts the
     /// limit to the 64 the server took (`Control::refused`), and the limit holds there,
-    /// trying 65 once in `PROBE_ROUNDS` rounds: 64 on average, under 0.2% refused. Halving
+    /// trying 65 once in `RETRY_ROUNDS` rounds: 64 on average, under 0.2% refused. Halving
     /// instead (as for a listing that broke off) kept it at 50 of 64 with 1.4% refused, and
     /// cutting without holding at 68 with 5.9% (2026-12-19).
     #[test]
@@ -1014,7 +1298,7 @@ mod tests {
                         c.refused(64, epoch);
                     } else {
                         let us = 5000.0 * jitter();
-                        c.sample(0, Duration::from_micros(us as u64), false, epoch);
+                        c.end(Duration::from_micros(us as u64), false, epoch);
                     }
                     if round >= 100 {
                         asked += 1;
@@ -1077,15 +1361,15 @@ mod tests {
     fn one_quick_round_is_not_the_base() {
         let mut c = Control::new(START, 1, 256);
         drive(&mut c, 5000.0, 100.0, 30, || 1.0);
-        let settled = c.limit();
+        let (settled, base) = (c.limit(), c.base());
         c.held_back();
         for _ in 0..c.limit() {
-            c.sample(0, Duration::from_micros(150), false, c.epoch());
+            c.end(Duration::from_micros(150), false, c.epoch());
         }
-        assert_eq!(c.base(), Some(Duration::from_millis(5)));
+        assert_eq!(c.base(), base);
         let limits = drive(&mut c, 5000.0, 100.0, 10, || 1.0);
         assert!(
-            limits.iter().all(|&l| l * 2 >= settled),
+            mean(&limits) * 2.0 >= settled as f64,
             "{settled} then {limits:?}"
         );
     }
@@ -1096,7 +1380,7 @@ mod tests {
         let mut c = Control::new(16, 1, 256);
         c.held_back();
         for _ in 0..100 {
-            c.sample(0, Duration::from_micros(20), false, c.epoch());
+            c.end(Duration::from_micros(20), false, c.epoch());
         }
         assert_eq!((c.limit(), c.base()), (16, None));
     }
@@ -1108,7 +1392,7 @@ mod tests {
         let mut c = Control::new(64, 1, 256);
         c.held_back();
         for i in 0..64 {
-            c.sample(0, Duration::from_millis(5), i % 4 == 3, c.epoch());
+            c.end(Duration::from_millis(5), i % 4 == 3, c.epoch());
         }
         assert_eq!(c.limit(), 32);
         drive(&mut c, 5000.0, 1e9, 1, || 1.0);
@@ -1125,7 +1409,7 @@ mod tests {
                 c.held_back();
                 let bad = i % 10 == 0;
                 let took = Duration::from_millis(if bad { ms } else { 5 });
-                c.sample(0, took, bad, c.epoch());
+                c.end(took, bad, c.epoch());
             }
             assert_eq!(c.limit(), 256, "{ms} ms");
             assert_eq!(c.base(), Some(Duration::from_millis(5)));
@@ -1140,7 +1424,7 @@ mod tests {
         assert_eq!(c.limit(), 128);
         for want in [64, 32, 16, 8, 4, 3, 3] {
             for _ in 0..c.limit().max(MIN_ROUND) {
-                c.sample(0, Duration::ZERO, true, c.epoch());
+                c.end(Duration::ZERO, true, c.epoch());
             }
             assert_eq!(c.limit(), want);
         }
@@ -1152,28 +1436,31 @@ mod tests {
     fn a_limit_never_reached_does_not_grow() {
         let mut c = Control::new(16, 1, 256);
         for _ in 0..10 * 16 {
-            c.sample(0, Duration::from_millis(5), false, c.epoch());
+            c.end(Duration::from_millis(5), false, c.epoch());
         }
         assert_eq!(c.limit(), 16);
     }
 
-    /// After the link gets slower for good, the limit is cut once; the cut does not shorten
-    /// the listings, so the new latency becomes the base and the limit comes back.
+    /// After the link gets slower for good, two slow rounds call for a probe; fewer in flight
+    /// do not shorten the listings, so the new latency becomes the base and the limit comes
+    /// back.
     #[test]
     fn the_base_follows_a_slower_link() {
         let mut c = Control::new(8, 1, 64);
         drive(&mut c, 5000.0, 1e9, 10, || 1.0);
         assert_eq!(c.limit(), 64);
-        let round = |c: &mut Control, minute: u64| {
+        let round = |c: &mut Control| {
             c.held_back();
-            for _ in 0..c.limit().max(MIN_ROUND) {
-                c.sample(minute, Duration::from_millis(20), false, c.epoch());
+            for _ in 0..c.limit().max(PROBE_ROUND) {
+                c.end(Duration::from_millis(20), false, c.epoch());
             }
         };
-        round(&mut c, 1);
-        assert!(c.limit() < 64, "four times the base: {}", c.limit());
+        round(&mut c);
+        assert_eq!(c.limit(), 64, "one slow round is chance");
+        round(&mut c);
+        assert_eq!(c.limit(), 16, "a probe");
         assert_eq!(c.base(), Some(Duration::from_millis(5)));
-        round(&mut c, 1);
+        round(&mut c);
         assert_eq!(c.limit(), 64);
         assert_eq!(c.base(), Some(Duration::from_millis(20)));
     }
@@ -1193,7 +1480,18 @@ mod tests {
         }
     }
 
-    /// Two servers listed in turns, 300 listings at a time: a fast one (10 ms, never
+    /// A server that takes any number suddenly takes four, while 256 are in flight: the first
+    /// probe cuts them, though the listings from before were quick.
+    #[test]
+    fn a_sudden_queue_is_cut_at_once() {
+        let mut c = Control::new(START, 1, 256);
+        drive(&mut c, 10_000.0, 1e9, 60, || 1.0);
+        assert_eq!(c.limit(), 256);
+        let limits = drive(&mut c, 10_000.0, 4.0, 20, || 1.0);
+        assert!(limits[10..].iter().all(|&l| l <= 24), "{limits:?}");
+    }
+
+    /// Two servers listed in turns, 3,000 listings at a time: a fast one (10 ms, never
     /// queueing) and a slow NAS that answers four at once (200 ms, longer the more wait past
     /// four). One controller for both learns the slow NAS's limit and keeps it on the fast
     /// one; each with its own, the fast one's limit stays high.
@@ -1207,31 +1505,31 @@ mod tests {
                 ms(200.0 * (limit as f64 / 4.0).max(1.0))
             }
         };
-        let feed = |c: &mut Control, i: u64, fast: bool| {
+        let feed = |c: &mut Control, fast: bool| {
             c.held_back();
             let e = c.epoch();
             let l = latency(fast, c.limit());
-            c.sample(i / 400, l, false, e);
+            c.end(l, false, e);
         };
         let mut shared = Control::new(START, 1, 256);
         let (mut fast, mut slow) = (Control::new(START, 1, 256), Control::new(START, 1, 256));
         let (mut on_shared, mut on_own) = (Vec::new(), Vec::new());
-        for i in 0..6000u64 {
-            let is_fast = (i / 300) % 2 == 0;
-            feed(&mut shared, i, is_fast);
+        for i in 0..60_000u64 {
+            let is_fast = (i / 3000) % 2 == 0;
+            feed(&mut shared, is_fast);
             if is_fast {
-                feed(&mut fast, i, true);
+                feed(&mut fast, true);
                 on_shared.push(shared.limit());
                 on_own.push(fast.limit());
             } else {
-                feed(&mut slow, i, false);
+                feed(&mut slow, false);
             }
         }
         let mean =
             |v: &[usize]| v[v.len() / 2..].iter().sum::<usize>() as f64 / (v.len() / 2) as f64;
         assert!(mean(&on_own) >= 200.0, "own: {}", mean(&on_own));
         assert!(
-            mean(&on_shared) < mean(&on_own) / 2.0,
+            mean(&on_shared) < mean(&on_own) * 0.7,
             "shared: {}",
             mean(&on_shared)
         );
@@ -1300,7 +1598,12 @@ mod tests {
             }
             let Reverse((end, us, epoch)) = flying.pop().unwrap();
             now = end;
-            c.sample(now / 60_000_000, Duration::from_micros(us), false, epoch);
+            c.sample(
+                Duration::from_micros(now),
+                Duration::from_micros(us),
+                false,
+                epoch,
+            );
             out.push(c.limit());
         }
         out
@@ -1317,7 +1620,7 @@ mod tests {
                 let limits = simulate(&mut c, |_| 5000.0, capacity, 40_000, noise(seed, 0.33));
                 let most = *limits[20_000..].iter().max().unwrap();
                 assert!(
-                    most as f64 <= 4.0 * capacity,
+                    most as f64 <= 8.0 * capacity && mean(&limits[20_000..]) <= 4.5 * capacity,
                     "capacity {capacity}, seed {seed}: up to {most}"
                 );
             }
@@ -1333,8 +1636,8 @@ mod tests {
             let slow = |t: u64| if t < 2_000_000 { 2000.0 } else { 6000.0 };
             let limits = simulate(&mut c, slow, 100.0, 200_000, noise(seed, 0.2));
             let tail = &limits[150_000..];
-            let low = *tail.iter().min().unwrap();
-            assert!(low >= 50, "seed {seed}: down to {low}");
+            let mean = mean(tail);
+            assert!(mean >= 90.0, "seed {seed}: {mean:.0} on average");
         }
     }
 
@@ -1348,62 +1651,292 @@ mod tests {
         let ms = Duration::from_millis;
         let before = c.epoch() - 1;
         for _ in 0..100 {
-            c.sample(0, ms(50), false, before);
+            c.end(ms(50), false, before);
         }
         assert_eq!(c.limit(), 32, "started at 16");
         // Fewer folders at hand than the limit: it never fills, and the rounds go on.
-        for _ in 0..32 {
-            c.sample(0, ms(20), false, c.epoch());
+        for _ in 0..2 * 32 {
+            c.held_back();
+            c.end(ms(20), false, c.epoch());
         }
-        assert!(c.limit() < 32, "four times the base: {}", c.limit());
-        let after_cut = c.limit();
-        let round = after_cut.max(MIN_ROUND);
+        assert_eq!(c.limit(), 8, "a probe, at four times the base");
+        let round = c.limit().max(MIN_ROUND);
         for _ in 0..round.div_ceil(LOSS_SHARE) {
-            c.sample(0, ms(5), true, before);
+            c.end(ms(5), true, before);
         }
         for _ in round.div_ceil(LOSS_SHARE)..round {
-            c.sample(0, ms(5), false, c.epoch());
+            c.end(ms(5), false, c.epoch());
         }
         assert_eq!(
             c.limit(),
-            after_cut / 2,
-            "a failure counts whenever it started"
+            32 / 2,
+            "a failure counts whenever it started, against what the probe judges"
         );
     }
 
-    /// A cut that rounds to the limit it was still lowers it by one, and keeps the base; only
-    /// at the least limit does a slow round become the base.
+    /// With two in flight a probe lists one at a time, and with one, the least, there is nothing
+    /// to probe: two slow rounds are the base.
     #[test]
-    fn a_cut_is_at_least_one() {
-        let slow = |c: &mut Control| {
-            c.held_back();
-            for _ in 0..MIN_ROUND {
-                c.sample(0, Duration::from_millis(13), false, c.epoch());
+    fn the_least_limit_is_its_own_probe() {
+        let slow = |c: &mut Control, listings: usize| {
+            for _ in 0..listings {
+                c.held_back();
+                c.end(Duration::from_millis(13), false, c.epoch());
             }
         };
         let mut c = Control::new(2, 1, 2);
         drive(&mut c, 5000.0, 1e9, 3, || 1.0);
-        slow(&mut c);
+        slow(&mut c, 2 * MIN_ROUND);
         assert_eq!(c.limit(), 1, "2.6 times the base");
         assert_eq!(c.base(), Some(Duration::from_millis(5)));
+        slow(&mut c, PROBE_ROUND);
+        assert_eq!(c.limit(), 2, "no queue: as slow with one");
+        assert_eq!(c.base(), Some(Duration::from_millis(13)));
         let mut c = Control::new(1, 1, 1);
         drive(&mut c, 5000.0, 1e9, 3, || 1.0);
-        slow(&mut c);
+        slow(&mut c, 2 * MIN_ROUND);
         assert_eq!(c.limit(), 1);
         assert_eq!(c.base(), Some(Duration::from_millis(13)));
     }
 
-    /// After a minute with nothing in flight, the limit starts again from `START`.
+    /// After a minute with nothing in flight, the limit starts again from `START`, and its first
+    /// round measures the base anew.
     #[test]
     fn idle_restarts_from_the_start() {
         let mut c = Control::new(START, 1, 256);
         drive(&mut c, 5000.0, 1e9, 10, || 1.0);
         assert_eq!(c.limit(), 256);
         c.restart();
-        assert_eq!(c.limit(), START);
-        assert_eq!(c.base(), Some(Duration::from_millis(5)));
-        drive(&mut c, 5000.0, 1e9, 1, || 1.0);
+        assert_eq!((c.limit(), c.base()), (START, None));
+        drive(&mut c, 9000.0, 1e9, 1, || 1.0);
+        assert_eq!(c.base(), Some(Duration::from_millis(9)));
         assert_eq!(c.limit(), 2 * START, "doubles again");
+    }
+
+    /// What `hours_on` saw in each hour.
+    struct Hour {
+        /// The mean limit, over time.
+        limit: f64,
+        /// Listings the server's disks did, of those they could have.
+        speed: f64,
+    }
+
+    /// Hours of listing on a server with a queue: at hour `h` it works on `server(h).0`
+    /// listings at once, each for `server(h).1` ms on average (varying by a log-normal of
+    /// `spread`) and 1 ms on the wire, and the rest wait their turn, first come, first served.
+    /// With `cached` above 0, three in ten of the stretches of that many folders come from the
+    /// server's cache, with no wait but the wire's.
+    fn hours_on(
+        server: fn(u64) -> (usize, f64),
+        spread: f64,
+        cached: u64,
+        hours: usize,
+    ) -> Vec<Hour> {
+        use std::cmp::Reverse;
+        use std::collections::BinaryHeap;
+        const HOUR: u64 = 3_600_000_000;
+        let mut c = Control::new(START, 1, 256);
+        let mut u = noise(17, 1.0);
+        let mut vary = move || {
+            let (a, b) = (u() / 2.0, u() / 2.0);
+            let normal = (-2.0 * a.max(1e-4).ln()).sqrt() * (std::f64::consts::TAU * b).cos();
+            (spread * normal - spread * spread / 2.0).exp()
+        };
+        let (mut now, mut flying, mut free) = (0u64, BinaryHeap::new(), [0u64; 32]);
+        let (mut out, mut asked) = (Vec::new(), 0u64);
+        for h in 0..hours as u64 {
+            let (at_once, ms) = server(h);
+            let (mut limit, mut ended) = (0.0, 0);
+            while now < (h + 1) * HOUR {
+                while flying.len() < c.limit() {
+                    if flying.len() + 1 == c.limit() {
+                        c.held_back();
+                    }
+                    asked += 1;
+                    let stretch = asked.checked_div(cached).unwrap_or(0);
+                    if stretch.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32 & 1023 < 307 && cached > 0
+                    {
+                        flying.push(Reverse((now + 1000, now, c.epoch(), 0)));
+                        continue;
+                    }
+                    let worker = free[..at_once].iter_mut().min().unwrap();
+                    *worker = (*worker).max(now + 500) + (ms * 1000.0 * vary()) as u64;
+                    flying.push(Reverse((*worker + 500, now, c.epoch(), 1)));
+                }
+                let Reverse((end, began, epoch, worked)) = flying.pop().unwrap();
+                limit += c.limit() as f64 * (end - now) as f64;
+                ended += worked;
+                now = end;
+                c.sample(
+                    Duration::from_micros(now),
+                    Duration::from_micros(now - began),
+                    false,
+                    epoch,
+                );
+            }
+            out.push(Hour {
+                limit: limit / HOUR as f64,
+                speed: f64::from(ended) * ms / 3_600_000.0 / at_once as f64,
+            });
+        }
+        out
+    }
+
+    /// Every hour of a long walk is as good as the first: the limit neither creeps up into a
+    /// queue of our own making nor sinks, on servers whose listings all take about as long and
+    /// on those where they vary a lot. With the base the least of the last ten minutes, all
+    /// were past these limits within the first hour.
+    fn holds_for_hours(at_once: usize, server: fn(u64) -> (usize, f64), spread: f64) {
+        for (h, hour) in hours_on(server, spread, 0, 6).iter().enumerate() {
+            let (most, limit, speed) = (5 * at_once, hour.limit, hour.speed);
+            assert!(limit <= most as f64, "hour {h}: {limit:.0} in flight");
+            assert!(
+                speed >= 0.93,
+                "hour {h}: {:.0}% of the speed",
+                speed * 100.0
+            );
+        }
+    }
+
+    #[test]
+    fn a_nas_that_takes_one_is_not_flooded_after_hours() {
+        holds_for_hours(1, |_| (1, 40.0), 0.6);
+    }
+
+    #[test]
+    fn a_nas_that_takes_four_is_not_flooded_after_hours() {
+        holds_for_hours(4, |_| (4, 100.0), 0.6);
+    }
+
+    #[test]
+    fn an_even_nas_is_not_flooded_after_hours() {
+        holds_for_hours(4, |_| (4, 100.0), 0.05);
+    }
+
+    #[test]
+    fn a_wide_server_is_not_flooded_after_hours() {
+        holds_for_hours(24, |_| (24, 400.0), 0.4);
+    }
+
+    /// With three in ten folders cached, in long or short stretches, rounds are quick or slow
+    /// by chance. More in flight than the server takes do keep its disks busy through a cached
+    /// stretch, but not hundreds: judged by the latency of one round, the limit stood at 200.
+    #[test]
+    fn a_nas_with_some_folders_cached_is_not_flooded_after_hours() {
+        for stretch in [30, 100] {
+            for (h, hour) in hours_on(|_| (4, 40.0), 0.5, stretch, 6).iter().enumerate() {
+                let (limit, speed) = (hour.limit, hour.speed * 100.0);
+                assert!(limit <= 60.0, "{stretch}, hour {h}: {limit:.0} in flight");
+                assert!(
+                    speed >= 80.0,
+                    "{stretch}, hour {h}: {speed:.0}% of the speed"
+                );
+            }
+        }
+    }
+
+    /// Folders that come 500 at a time, with 5 s of rest between: the limit is as high as if
+    /// they never stopped, and the time the server is busy as short.
+    #[test]
+    fn rests_between_bursts_do_not_lower_the_limit() {
+        // The mean limit over the last bursts, on a server that takes `at_once`.
+        let bursts = |at_once: usize| {
+            let mut c = Control::new(START, 1, 256);
+            let (mut now, mut ended, mut limits) = (0u64, 0u64, Vec::new());
+            for burst in 0..400 {
+                let (mut flying, mut free, mut left) = (
+                    std::collections::BinaryHeap::new(),
+                    vec![0u64; at_once],
+                    500,
+                );
+                while left > 0 || !flying.is_empty() {
+                    while left > 0 && flying.len() < c.limit() {
+                        if flying.is_empty() {
+                            c.resume(Duration::from_micros(now - ended));
+                        }
+                        if flying.len() + 1 == c.limit() {
+                            c.held_back();
+                        }
+                        left -= 1;
+                        let worker = free.iter_mut().min().unwrap();
+                        *worker = (*worker).max(now) + 5000;
+                        flying.push(std::cmp::Reverse((*worker, now, c.epoch())));
+                    }
+                    let std::cmp::Reverse((end, began, epoch)) = flying.pop().unwrap();
+                    (now, ended) = (end, end);
+                    let took = Duration::from_micros(end - began);
+                    c.sample(Duration::from_micros(now), took, false, epoch);
+                }
+                if burst >= 200 {
+                    limits.push(c.limit());
+                }
+                now += 5_000_000;
+            }
+            mean(&limits)
+        };
+        let (many, some) = (bursts(256), bursts(24));
+        assert!(many >= 200.0, "{many:.0} in flight of 256");
+        assert!((24.0..=120.0).contains(&some), "{some:.0} in flight of 24");
+    }
+
+    /// With one folder at a time there are none in flight after each: the round still goes on,
+    /// and listings that broke off still halve the limit.
+    #[test]
+    fn listings_one_at_a_time_make_rounds() {
+        let f = Flight::new(64, 1, 64);
+        for _ in 0..64 {
+            f.enter().end(true);
+        }
+        assert_eq!(f.limit(), 32);
+    }
+
+    /// What ends a probe early: a loss halves the limit it judges, not the few in flight for the
+    /// moment; a refusal cuts to what the server took; and after an idle minute it is forgotten.
+    #[test]
+    fn a_probe_that_is_cut_short() {
+        let probing = || {
+            let mut c = Control::new(START, 1, 256);
+            drive(&mut c, 5000.0, 1e9, 10, || 1.0);
+            while c.probe.is_none() {
+                drive(&mut c, 20_000.0, 1e9, 1, || 1.0);
+            }
+            assert_eq!(c.limit(), 64);
+            c
+        };
+        let mut c = probing();
+        for _ in 0..64 {
+            c.end(Duration::from_millis(20), true, c.epoch());
+        }
+        assert_eq!((c.limit(), c.probe.is_none()), (128, true));
+        let mut c = probing();
+        c.refused(40, c.epoch());
+        assert_eq!((c.limit(), c.probe.is_none()), (40, true));
+        let mut c = probing();
+        c.restart();
+        assert_eq!((c.limit(), c.probe.is_none()), (START, true));
+        // Too few folders at hand to fill it: nothing is judged, and the limit is back.
+        let mut c = probing();
+        for _ in 0..64 {
+            c.end(Duration::from_millis(20), false, c.epoch());
+        }
+        assert_eq!((c.limit(), c.probe.is_none()), (256, true));
+    }
+
+    /// Hour by hour the server takes 24 at once, then only 3, then each listing five times as
+    /// long, then 24 again: the limit follows each way, within the hour.
+    #[test]
+    fn the_limit_follows_a_server_that_changes_for_hours() {
+        let server = |h| [(24, 200.0), (3, 200.0), (3, 1000.0), (24, 200.0)][h as usize % 4];
+        for (h, hour) in hours_on(server, 0.4, 0, 8).iter().enumerate() {
+            let (limit, speed) = (hour.limit, hour.speed);
+            let most = 6.0 * server(h as u64).0 as f64;
+            assert!(limit <= most, "hour {h}: {limit:.0} in flight");
+            assert!(
+                speed >= 0.85,
+                "hour {h}: {:.0}% of the speed",
+                speed * 100.0
+            );
+        }
     }
 
     /// `side_by_side` does every item once and returns them in order, with no more in flight

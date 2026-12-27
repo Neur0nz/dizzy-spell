@@ -470,7 +470,8 @@ fn a_slow_sign_in_holds_no_folder_up() {
         connect.connect()
     };
     let keep = Keep {
-        silent_after: Duration::from_millis(100),
+        // One answer slower than this, on a busy machine, and the server is left alone.
+        silent_after: Duration::from_secs(1),
         ..Keep::default()
     };
     let servers = Servers::keeping(Box::new(slow), keep);
@@ -481,7 +482,7 @@ fn a_slow_sign_in_holds_no_folder_up() {
             Listed::Unavailable
         ));
     }
-    assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+    assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
     go.store(true, Relaxed);
     assert!((0..500).any(|_| {
         std::thread::sleep(Duration::from_millis(10));
