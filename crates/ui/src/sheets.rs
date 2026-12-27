@@ -1,6 +1,7 @@
 //! Spreadsheets for the preview pane: a workbook's grid (read by `dizzy_preview::sheet`) or a
 //! CSV file, laid out for `sheetgrid` on the preview worker.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -248,12 +249,14 @@ pub fn lay_out(g: &Grid) -> Drawn {
                 spill_left += 1;
             }
         }
+        let shown = crate::data::shown_lines(&cell.text);
         cells.push(Placed {
             row: cell.row,
             col: cell.col,
             rows: span_r,
             cols: span_c,
-            text: crate::data::shown_lines(&cell.text).into_owned(),
+            text: shown.to_string(),
+            own: matches!(shown, Cow::Owned(_)).then(|| cell.text.as_str().into()),
             look: li as u32,
             align_x,
             ink: cell.color.map(color),
@@ -270,6 +273,7 @@ pub fn lay_out(g: &Grid) -> Drawn {
                 rows: h,
                 cols: w,
                 text: String::new(),
+                own: None,
                 look: 0,
                 align_x: Alignment::Left,
                 ink: None,
@@ -281,6 +285,8 @@ pub fn lay_out(g: &Grid) -> Drawn {
     cells.sort_by_key(|p| (p.row, p.col));
     let tall = (0..).zip(&cells).filter(|(_, p)| p.rows > 1);
     let tall = tall.map(|(i, _)| i).collect();
+    let merged = (0..).zip(&cells).filter(|(_, p)| p.rows > 1 || p.cols > 1);
+    let merged = merged.map(|(i, _)| i).collect();
 
     let mut ys = Vec::with_capacity(rows + 1);
     let mut y = 0.0;
@@ -296,6 +302,7 @@ pub fn lay_out(g: &Grid) -> Drawn {
         row_names: (1..=all_rows).map(|r| r.to_string()).collect(),
         cells,
         tall,
+        merged,
         looks,
     }
 }
@@ -524,6 +531,7 @@ mod tests {
                 one(1, 1, "merged"),
                 one(3, 0, "two\nlines"),
                 one(3, 3, "end"),
+                one(4, 0, "x\r\ny\tz"),
             ],
             // B2 to C3.
             merges: vec![Merge {
@@ -538,10 +546,7 @@ mod tests {
         let copied = |from: (usize, usize), to: (usize, usize)| {
             let pos = |(row, nth), at| Pos { row, nth, at };
             let (from, to) = (from.min(to), from.max(to));
-            d.copied(&Selected {
-                from: pos(from, 0),
-                to: pos(to, 1),
-            })
+            d.copied(&Selected::new(pos(from, 0), pos(to, 1)))
         };
         // From any corner to the one across from it.
         let all = "a\t\"say \"\"b\"\"\"\t\td\n\tmerged\n\n\"two\nlines\"\t\t\tend";
@@ -553,6 +558,9 @@ mod tests {
         assert_eq!(copied((2, 2), (2, 2)), "merged");
         assert_eq!(copied((2, 2), (2, 3)), "merged\n");
         assert_eq!(copied((1, 0), (1, 0)), "");
+        // What shows as a sign is copied as what it is.
+        assert_eq!(copied((4, 0), (4, 0)), "x\r\ny\tz");
+        assert_eq!(copied((4, 0), (4, 1)), "\"x\r\ny\tz\"");
         // Past what the sheet has, as when it was read again shorter.
         assert_eq!(copied((90, 90), (99, 99)), "");
         assert_eq!(Drawn::default().copied(&Selected::default()), "");

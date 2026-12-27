@@ -91,7 +91,9 @@ pub struct Placed {
     pub col: u32,
     pub rows: u32,
     pub cols: u32,
+    /// As it shows, and what the file has where that is not the same (`data::shown_lines`).
     pub text: String,
+    pub own: Option<Box<str>>,
     pub look: u32,
     /// Where the text sits, with "General" resolved for the value (numbers to the right).
     pub align_x: text::Alignment,
@@ -119,6 +121,8 @@ pub struct Drawn {
     pub cells: Vec<Placed>,
     /// The indexes in `cells` of those more than one row high.
     pub tall: Vec<u32>,
+    /// And of all merged ones.
+    pub merged: Vec<u32>,
     pub looks: Vec<Look>,
 }
 
@@ -187,9 +191,9 @@ impl Drawn {
     /// The cells selected: all between two corners.
     fn block(&self, s: &Selected) -> Block {
         let last = |at: usize, edges: &[f32]| at.min(edges.len().saturating_sub(2)) as u32;
-        let (a, b) = (last(s.from.nth, &self.xs), last(s.to.nth, &self.xs));
+        let (a, b) = (last(s.nths.0, &self.xs), last(s.nths.1, &self.xs));
         let rows = [last(s.from.row, &self.ys), last(s.to.row, &self.ys)];
-        self.whole((rows, [a.min(b), a.max(b)]))
+        self.whole((rows, [a, b]))
     }
 
     /// `block`, grown until no merged cell is in it in part.
@@ -197,10 +201,9 @@ impl Drawn {
         let (mut rows, mut cols) = block;
         loop {
             let was = (rows, cols);
-            let merged = self.in_rows(rows[0] as usize, rows[1] as usize + 1);
-            for p in merged.filter(|p| p.rows > 1 || p.cols > 1) {
+            for p in self.merged.iter().map(|&i| &self.cells[i as usize]) {
                 let (r, c) = (p.row + p.rows - 1, p.col + p.cols - 1);
-                if p.col <= cols[1] && c >= cols[0] {
+                if p.row <= rows[1] && r >= rows[0] && p.col <= cols[1] && c >= cols[0] {
                     rows = [rows[0].min(p.row), rows[1].max(r)];
                     cols = [cols[0].min(p.col), cols[1].max(c)];
                 }
@@ -220,9 +223,10 @@ impl Drawn {
         let mut all = String::new();
         let (mut row, mut col) = (rows[0], cols[0]);
         for p in cells {
+            let text = p.own.as_deref().unwrap_or(&p.text);
             let end = [p.row + p.rows - 1, p.col + p.cols - 1];
             if ([p.row, p.col], end) == ([rows[0], cols[0]], [rows[1], cols[1]]) {
-                return p.text.clone();
+                return text.to_string();
             }
             if row < p.row {
                 all.extend((row..p.row).map(|_| '\n'));
@@ -230,12 +234,12 @@ impl Drawn {
             }
             all.extend((col..p.col).map(|_| '\t'));
             col = p.col;
-            if p.text.contains(['\t', '\n', '"']) {
+            if text.contains(['\t', '\n', '\r', '"']) {
                 all.push('"');
-                all.push_str(&p.text.replace('"', "\"\""));
+                all.push_str(&text.replace('"', "\"\""));
                 all.push('"');
             } else {
-                all.push_str(&p.text);
+                all.push_str(text);
             }
         }
         if !all.is_empty() {

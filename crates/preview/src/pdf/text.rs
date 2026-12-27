@@ -78,42 +78,63 @@ impl PageText {
     /// The place between two letters of `text`, or at a line's end, that is nearest to one on the
     /// page. None on a page without text.
     pub fn nearest(&self, x: f32, y: f32) -> Option<usize> {
-        // The line at that height is meant, however far off its end; and between two lines one of
-        // those, rather than one at that height in the next column.
+        let near = |of: &dyn Fn(&Line) -> f32, lines: &dyn Fn(&&Line) -> bool| {
+            let lines = self.lines.iter().filter(lines);
+            lines.min_by(|a, b| of(a).total_cmp(&of(b)))
+        };
+        // In parts of the page's width and height, near enough to each other for this.
         let far = |l: &Line| {
             let (dx, dy) = l.spot.off(x, y);
-            let dy = (dy - l.spot.height * 0.2).max(0.0);
-            (dy, dx, (l.spot.y + l.spot.height / 2.0 - y).abs())
+            dx.hypot(dy)
         };
-        let nearer = |a: &&Line, b: &&Line| {
-            let (a, b) = (far(a), far(b));
-            let by = a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1));
-            by.then(a.2.total_cmp(&b.2))
+        let nearest = near(&far, &|_| true)?.spot;
+        // Beyond the end of a short line that one is meant, though the lines over and under it
+        // are nearer. A line in the next column, or up the page's side, is not.
+        let beside = |l: &&Line| {
+            let (from, to) = (l.spot.x, l.spot.x + l.spot.width);
+            let column = from < nearest.x + nearest.width && to > nearest.x;
+            column && l.spot.off(x, y).1 == 0.0
         };
-        let line = self.lines.iter().min_by(nearer)?;
+        let line = near(&|l| l.spot.off(x, y).0, &beside).or(near(&far, &|_| true))?;
         let off = |i: usize| {
             let (dx, dy) = self.glyphs[i].1.off(x, y);
             dx + dy
         };
-        let glyphs = line.glyphs.clone();
+        // Some stand for no letter.
+        let glyphs = line
+            .glyphs
+            .clone()
+            .filter(|&i| self.ends(i) > self.glyphs[i].0);
         let glyph = glyphs.min_by(|&a, &b| off(a).total_cmp(&off(b)))?;
         let (from, spot) = self.glyphs[glyph];
-        let next = (glyph + 1 < line.glyphs.end).then(|| self.glyphs[glyph + 1].0);
-        // A word's end that no glyph stands for is not the glyph's.
-        let own = &self.text[from..next.unwrap_or(line.text.end)];
-        let first = own.chars().next()?;
-        let to = from + own.trim_end_matches(' ').len().max(first.len_utf8());
+        let first = self.text[from..].chars().next()?;
         let past = x > spot.x + spot.width / 2.0;
-        Some(if past != rtl(first) { to } else { from })
+        Some(if past != rtl(first) {
+            self.ends(glyph)
+        } else {
+            from
+        })
+    }
+
+    /// Where the text of glyph `i` ends. A word's end that no glyph stands for is not its.
+    fn ends(&self, i: usize) -> usize {
+        let from = self.glyphs[i].0;
+        let next = self.glyphs.get(i + 1).map_or(self.text.len(), |g| g.0);
+        let own = self.text[from..next].split('\n').next().unwrap_or_default();
+        let first = own.chars().next().map_or(0, char::len_utf8);
+        from + own.trim_end_matches(' ').len().max(first)
     }
 
     /// The boxes of `text[from..to]`: one for each line it is in.
     pub fn spots(&self, from: usize, to: usize) -> Vec<Spot> {
-        let first = self.glyphs.partition_point(|g| g.0 <= from);
+        let after = self.glyphs.partition_point(|g| g.0 <= from);
+        // The one before that, where it goes on past there.
+        let before = after.checked_sub(1).filter(|&i| self.ends(i) > from);
+        let first = before.unwrap_or(after);
         let end = self.glyphs.partition_point(|g| g.0 < to);
         let mut spots: Vec<Spot> = Vec::new();
         let mut last = 0;
-        for &(at, spot) in &self.glyphs[first.saturating_sub(1).min(end)..end] {
+        for &(at, spot) in &self.glyphs[first.min(end)..end] {
             let same_line = !self.text[last..at.max(last)].contains('\n');
             match spots.last_mut().filter(|_| same_line) {
                 Some(whole) => *whole = whole.with(spot),
@@ -448,6 +469,10 @@ mod tests {
         assert_eq!(both[0], world[0]);
         assert!(both[1].y > both[0].y);
         assert_eq!(page.spots(0, 0), []);
+        // From a line's end, or a word's, on: nothing of the letter before it.
+        assert_eq!(page.spots(11, 18), of("second"));
+        assert_eq!(page.spots(5, 11), of("world"));
+        assert_eq!(page.spots(11, 12), []);
     }
 
     #[test]
@@ -466,11 +491,17 @@ mod tests {
             "BT /F1 12 Tf 72 700 Td [(Hel)20(lo)-300(world)] TJ ET \
              BT /F1 12 Tf 72 686 Td (end) Tj ET \
              BT /F2 12 Tf 72 640 Td <01020304> Tj ET \
-             BT /F1 12 Tf 330 693 Td (beside) Tj ET",
+             BT /F1 12 Tf 330 693 Td (beside) Tj ET \
+             BT /F1 12 Tf 0 1 -1 0 40 500 Tm (upwards and on along the side) Tj ET",
         );
-        assert_eq!(page.text, "Hello world\nend\nשלום\nbeside\n");
+        assert_eq!(
+            page.text,
+            "Hello world\nend\nשלום\nbeside\nupwards and on along the side\n"
+        );
         assert_eq!(page.end(), page.text.len() - 1);
-        for (at, c) in page.text.char_indices().filter(|(_, c)| c.is_alphabetic()) {
+        let level = page.text.find("upwards").unwrap();
+        let letters = page.text[..level].char_indices();
+        for (at, c) in letters.filter(|(_, c)| c.is_alphabetic()) {
             let spot = page.spots(at, at + c.len_utf8())[0];
             let half = |part: f32| {
                 let y = spot.y + spot.height / 2.0;
@@ -483,10 +514,12 @@ mod tests {
         let at = |x: f32, y: f32| page.nearest(x / 612.0, y / 792.0).unwrap();
         // Beside a line it is that line's end, in the gap to the next still one of the two, and
         // between two lines not one in the next column.
-        assert_eq!((at(200.0, 104.0), at(0.0, 104.0)), (15, 12));
+        assert_eq!((at(200.0, 104.0), at(60.0, 104.0)), (15, 12));
         assert!(at(74.0, 97.0) <= 13, "{}", at(74.0, 97.0));
-        assert_eq!(at(600.0, 99.0), page.end());
-        assert_eq!((at(0.0, 0.0), at(80.0, 790.0)), (0, 22));
+        assert_eq!(at(600.0, 99.0), level - 1);
+        // Nor, in a wider gap, the text up the side.
+        assert_eq!((at(72.0, 125.0), at(72.0, 140.0)), (12, 22 + 2));
+        assert_eq!((at(0.0, 0.0), at(80.0, 170.0)), (0, 22));
         assert_eq!(
             (page.line(0), page.line(11), page.line(12)),
             (0..11, 0..11, 12..15)

@@ -49,9 +49,21 @@ pub struct Pos {
 pub struct Selected {
     pub from: Pos,
     pub to: Pos,
+    /// The least and the greatest `nth` of its ends: in a sheet, the columns between which it is.
+    pub nths: (usize, usize),
 }
 
 impl Selected {
+    #[cfg(test)]
+    pub fn new(from: Pos, to: Pos) -> Selected {
+        Selecting {
+            ends: Some([(from, from), (to, to)]),
+            ..Selecting::default()
+        }
+        .selected()
+        .unwrap()
+    }
+
     /// Whether it goes over text `nth` of row `row`, or into it.
     pub fn touches(&self, row: usize, nth: usize) -> bool {
         let (from, to) = (self.from, self.to);
@@ -104,9 +116,14 @@ impl Unit {
         match self {
             Unit::Letter => (at, at),
             Unit::Word => {
-                let mut words = text.split_word_bound_indices();
-                let word = words.find(|(from, word)| at < from + word.len());
-                let word = word.or_else(|| text.split_word_bound_indices().next_back());
+                // Between a word and a space it is the word's.
+                let space = |word: &str| word.chars().all(char::is_whitespace);
+                let words = text.split_word_bound_indices();
+                let words = words.take_while(|(from, _)| *from <= at);
+                let near = |(from, word): &(usize, &str)| at <= from + word.len();
+                let near: Vec<_> = words.filter(near).collect();
+                let last = near.last().filter(|(_, word)| !space(word));
+                let word = last.or(near.first()).copied();
                 word.map_or((at, at), |(from, word)| (from, from + word.len()))
             }
             Unit::Line => (0, text.len()),
@@ -138,7 +155,9 @@ impl Selecting {
     pub fn selected(&self) -> Option<Selected> {
         let [a, b] = self.ends?;
         let (from, to) = (a.0.min(b.0), a.1.max(b.1));
-        (from < to).then_some(Selected { from, to })
+        let nths = [a.0.nth, a.1.nth, b.0.nth, b.1.nth];
+        let nths = (nths.iter().min().copied()?, nths.iter().max().copied()?);
+        (from < to).then_some(Selected { from, to, nths })
     }
 
     /// The last row it took anything of.
@@ -777,13 +796,14 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Area<'_, Message>
         match event {
             Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => held.shift = m.shift(),
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
-                let over = cursor.position_over(b);
                 // A press that is the scrollbar's, or a link's, leaves what is selected.
-                let ours = over.filter(|_| !shell.is_event_captured());
-                let what = ours.and_then(|p| at(p, selecting.press(p)));
+                if shell.is_event_captured() && cursor.is_over(layout.bounds()) {
+                    return;
+                }
+                let over = cursor.position_over(b);
+                let what = over.and_then(|p| at(p, selecting.press(p)));
                 match what {
                     Some(what) => selecting.take(what, held.shift),
-                    None if over.is_some() && ours.is_none() => return,
                     None if !selecting.clear() => return,
                     None => {}
                 }
@@ -862,7 +882,7 @@ mod tests {
     fn a_word_or_a_line_is_taken_whole_however_far_the_pointer_goes() {
         let text = "caf\u{e9} \u{5e9}\u{5dc}\u{5d5}\u{5dd}!";
         let word = |at| Unit::Word.around(text, at);
-        assert_eq!((word(0), word(4), word(5)), ((0, 5), (0, 5), (5, 6)));
+        assert_eq!((word(0), word(4), word(5)), ((0, 5), (0, 5), (0, 5)));
         assert_eq!((word(6), word(14), word(15)), ((6, 14), (14, 15), (14, 15)));
         assert_eq!(Unit::Word.around("", 0), (0, 0));
 
@@ -870,29 +890,36 @@ mod tests {
         s.take(Unit::Word.at(1, 0, "one two three", 5), false);
         assert_eq!(
             s.selected(),
-            Some(Selected {
-                from: pos(1, 0, 4),
-                to: pos(1, 0, 7)
-            })
+            Some(Selected::new(pos(1, 0, 4), pos(1, 0, 7)))
         );
         // Back over it, the word stays.
         s.to(Some(Unit::Word.at(1, 0, "one two three", 1)));
         assert_eq!(
             s.selected(),
-            Some(Selected {
-                from: pos(1, 0, 0),
-                to: pos(1, 0, 7)
-            })
+            Some(Selected::new(pos(1, 0, 0), pos(1, 0, 7)))
         );
         s.to(Some(Unit::Word.at(0, 2, "above", 2)));
         assert_eq!(
             s.selected(),
-            Some(Selected {
-                from: pos(0, 2, 0),
-                to: pos(1, 0, 7)
-            })
+            Some(Selected::new(pos(0, 2, 0), pos(1, 0, 7)))
         );
         assert!(s.clear() && !s.clear());
+    }
+
+    /// The far corner of a merged cell is in a later row, and maybe in an earlier column than the
+    /// other end.
+    #[test]
+    fn a_block_from_a_merged_cell_has_the_columns_of_both_ends() {
+        let pos = |row, nth, at| Pos { row, nth, at };
+        let tall = (pos(0, 0, 0), pos(1, 0, 1));
+        let one = (pos(0, 2, 0), pos(0, 2, 1));
+        for ends in [[tall, one], [one, tall]] {
+            let selecting = Selecting {
+                ends: Some(ends),
+                ..Selecting::default()
+            };
+            assert_eq!(selecting.selected().unwrap().nths, (0, 2));
+        }
     }
 
     #[test]
@@ -905,7 +932,7 @@ mod tests {
         ];
         let of = |from, to| {
             let texts = texts.iter().map(|&(row, nth, s)| (row, nth, s.to_string()));
-            Selected { from, to }.of(texts)
+            Selected::new(from, to).of(texts)
         };
         assert_eq!(of(pos(0, 0, 1), pos(1, 0, 2)), "ne\ntw");
         assert_eq!(of(pos(1, 0, 0), pos(3, 0, 2)), "two\n\n\u{5d0}");

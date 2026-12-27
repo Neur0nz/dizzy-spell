@@ -36,13 +36,15 @@ third click the line or paragraph, and Shift with a click goes on to there. Drag
 scrolls. It works with a mouse in text, code, Markdown, Word files, slides, PDFs and spreadsheets.
 With nothing selected Ctrl+C copies the file's path.
 
-What is copied is what the file holds: tabs, line ends and all of a line that the preview shows cut.
+A text file is copied as it is: with its tabs, its line ends and all of a line that the preview
+shows cut.
 From Markdown and documents it is the words alone, a line for each paragraph, with tabs between the
 cells of a Word file's table. From a PDF each line on the page is one; a scan without a text layer has
 nothing to select.
 
 In a spreadsheet a click selects a cell and a drag a block of them, which pastes into Excel, Google
-Sheets or a text as a table. Cells are copied as they show, a formula as its result.
+Sheets or a text as a table. A number is copied as it shows, a formula as its result, and of a
+cell with more than 1,024 characters the first of them.
 
 ## Scanned pages
 

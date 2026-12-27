@@ -174,7 +174,7 @@ impl Previews {
     ) -> Result<String, &'static str> {
         const UNREAD: &str = "The file could not be read";
         const MUCH: &str = "That is too much text to copy at once";
-        let (path, Selected { from, to }) = (&shown.ask.path, selected);
+        let (path, Selected { from, to, .. }) = (&shown.ask.path, selected);
         let lines = match &shown.body {
             Body::Lines(lines) => lines,
             Body::Pages(_) => {

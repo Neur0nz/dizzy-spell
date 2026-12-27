@@ -342,7 +342,7 @@ mod tests {
         live.app.shown = Some(std::sync::Arc::new(shown));
         let pos = |row, at| Pos { row, nth: 0, at };
         let (from, to) = (pos(0, 1), pos(1, 99));
-        let copy = Message::CopyText(Selected { from, to });
+        let copy = Message::CopyText(Selected::new(from, to));
         assert_eq!(
             written(&mut live.app, copy).as_deref(),
             Some("1\tb1\na2\tb2")
@@ -409,6 +409,26 @@ mod tests {
         live.press(x, grid.y + 5.0);
         live.release();
         assert_eq!(copied(&mut live), None);
+    }
+
+    /// Its first part is beside the letters over the columns, where a press selects nothing.
+    #[test]
+    fn the_scrollbar_of_a_sheet_leaves_what_is_selected() {
+        let (mut live, _dir) = live(&[("a.csv", &"a,b\n".repeat(500))]);
+        let grid = live.selectable().swap_remove(0).1;
+        let head = crate::sheetgrid::HEAD;
+        let kept = |live: &mut Live, x: f32| {
+            live.press(grid.x + head.width + 5.0, grid.y + head.height + 5.0);
+            live.release();
+            live.press(x, grid.y + head.height / 2.0);
+            live.release();
+            copied(live).as_deref() == Some("a")
+        };
+        // The bar is somewhere at the window's right edge, and all the rest there selects nothing.
+        let edge = live.app.width;
+        let bar = (0..40).filter(|x| kept(&mut live, edge - *x as f32));
+        assert!((4..20).contains(&bar.count()));
+        assert!(!kept(&mut live, grid.x + 60.0));
     }
 
     /// What no file holds as text: the lines of one in hex, and those of a table that is none.
