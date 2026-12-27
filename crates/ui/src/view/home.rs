@@ -8,8 +8,8 @@ use iced::widget::column;
 /// them, and the hint under them. (Without the welcome, which only the full window shows.)
 pub(crate) fn home_height(app: &App) -> f32 {
     let entries = app.home_entries();
-    let saved = |h: &Home| matches!(h, Home::Saved(_));
-    let kinds = usize::from(entries.iter().any(saved)) + usize::from(!entries.iter().all(saved));
+    let heading = |h: &Home| app.first.heading(*h);
+    let kinds = entries.chunk_by(|a, b| heading(a) == heading(b)).count();
     let caption = tk::line(tk::CAPTION);
     entries.len() as f32 * tk::sizes().row
         + kinds as f32 * (tk::SPACE_MD + caption + tk::SPACE_XS)
@@ -27,8 +27,8 @@ const HINT_PAD: Padding = Padding {
     left: tk::ROW_PAD,
 };
 
-/// The first view: saved filters, then recently opened entries. Enter uses the highlighted
-/// line; typing searches.
+/// The first view: suggested entries, the last opened, then saved filters. Enter uses the
+/// highlighted line; typing searches.
 pub(crate) fn home(app: &App, width: f32) -> El<'_> {
     let t = app.tokens;
     let (row_w, inner) = row_width(width, tk::content_max());
@@ -83,7 +83,7 @@ pub(crate) fn home(app: &App, width: f32) -> El<'_> {
         mouse_area(b).on_right_press(Message::HomeMenu(i)).into()
     };
     let mut list = column![];
-    let mut last = None;
+    let mut title = "";
     // A narrow window's (a phone's) time column is the result rows' short one.
     let date_w = match app.narrow() {
         true => short_date(sz),
@@ -94,11 +94,13 @@ pub(crate) fn home(app: &App, width: f32) -> El<'_> {
     for (i, h) in app.home_entries().into_iter().enumerate() {
         let on = at == Some(h);
         let font = if on { SANS_SEMIBOLD } else { sans() };
+        let over = app.first.heading(h);
+        if over != title {
+            list = list.push(heading(over));
+            title = over;
+        }
         match h {
             Home::Saved(k) => {
-                if !matches!(last, Some(Home::Saved(_))) {
-                    list = list.push(heading("Saved filters"));
-                }
                 let s = &app.first.saved[k];
                 if phone {
                     let name = fit_text(&data::shown(&s.name), line_room, sz.body);
@@ -110,7 +112,6 @@ pub(crate) fn home(app: &App, width: f32) -> El<'_> {
                         (label(what, sz.caption, t.ink_faint).into(), None),
                     );
                     list = list.push(line(i, on, content));
-                    last = Some(h);
                     continue;
                 }
                 // A saved filter's line has no time: its words take that column's room too.
@@ -125,9 +126,6 @@ pub(crate) fn home(app: &App, width: f32) -> El<'_> {
                 list = list.push(line(i, on, plain_row(t, saved, inner)));
             }
             Home::Opened(k) => {
-                if !matches!(last, Some(Home::Opened(_))) {
-                    list = list.push(heading("Suggested"));
-                }
                 let o = &app.recent()[k];
                 let name = o
                     .path
@@ -174,7 +172,6 @@ pub(crate) fn home(app: &App, width: f32) -> El<'_> {
                         (folder.into(), folder_end),
                     );
                     list = list.push(line(i, on, content));
-                    last = Some(h);
                     continue;
                 }
                 let opened = Plain {
@@ -187,7 +184,6 @@ pub(crate) fn home(app: &App, width: f32) -> El<'_> {
                 list = list.push(line(i, on, plain_row(t, opened, inner)));
             }
         }
-        last = Some(h);
     }
     // On a touch screen the lines are there to tap, which nothing needs to say.
     if !crate::system::touch() {
@@ -506,6 +502,7 @@ mod tests {
             path: format!("/home/ada/Documents/{name}").into(),
             at: 1_700_000_000,
             is_dir: false,
+            latest: false,
         }];
         let placed = placed(&app, size);
         let at = |what: &str| {
@@ -559,6 +556,7 @@ mod tests {
                 path: format!("/home/ada/plan-{i}.txt").into(),
                 at: oskit::now() - i * 86_400,
                 is_dir: false,
+                latest: false,
             };
             app.first.suggested = (0..3).map(day).collect();
             let (_, inner) = row_width(width, tk::content_max());
@@ -584,6 +582,7 @@ mod tests {
             path: format!("/home/ada/plan-{i}.txt").into(),
             at: i,
             is_dir: false,
+            latest: i > 1,
         };
         for (saved, opened) in [(4, 0), (4, 3), (0, 4)] {
             let mut app = App::blank(engine::Engine::new(Vec::new()));
@@ -599,10 +598,12 @@ mod tests {
             let (_, hint) = hint.expect("the hint");
             let end = hint.y + hint.height + HINT_PAD.bottom + tk::LIST_PAD;
             let bar = high - SUMMON_EDGE - crate::bar::height(&app);
-            // Each line of text is counted as whole pixels, so there may be a few more.
+            // The hint and each heading are counted as whole pixels, so there may be a few more.
+            let headings = ["Suggested", "Recently opened", "Saved filters"];
+            let lines = texts.iter().filter(|(s, _)| headings.contains(&&**s));
             let over = bar - end;
             assert!(
-                (0.0..=3.0).contains(&over),
+                (0.0..=1.0 + lines.count() as f32).contains(&over),
                 "{saved}, {opened}: {end}, {bar}"
             );
         }

@@ -3044,6 +3044,7 @@ mod tests {
             path: "/r/plan.txt".into(),
             at: 1,
             is_dir: false,
+            latest: false,
         };
         let first = Message::Together(vec![
             Message::Suggested(vec![used]),
@@ -3270,6 +3271,7 @@ mod tests {
             path: "/x/b.txt".into(),
             at: 1,
             is_dir: false,
+            latest: false,
         };
         let _ = sh.update(Msg::To(summon, Message::Suggested(vec![found.clone()])));
         let _ = sh.update(Msg::To(full, Message::QueryChanged("report".into())));
@@ -3301,6 +3303,7 @@ mod tests {
             path: "/x/a.txt".into(),
             at: 0,
             is_dir: false,
+            latest: false,
         }];
         let late = Message::Acted(Acted::Notice(Some("late".into())));
         let _ = sh.update(Msg::To(

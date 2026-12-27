@@ -61,6 +61,8 @@ pub struct Opened {
     /// Whether it was a folder when opened, so the first view shows its icon without asking
     /// the disk.
     pub is_dir: bool,
+    /// Whether it is listed as one of the last opened, below what the history suggests.
+    pub latest: bool,
 }
 
 const SAVED_FILE: &str = "saved-filters.tsv";
@@ -319,6 +321,7 @@ pub fn old_opened(dir: &Path) -> std::io::Result<Vec<Opened>> {
                 at: at.parse().ok()?,
                 path: PathBuf::from(path),
                 is_dir: f.next() == Some("dir"),
+                latest: false,
             })
         })
         .collect())

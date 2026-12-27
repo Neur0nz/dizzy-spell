@@ -39,7 +39,7 @@ impl App {
         self.first.entries(&self.line.text)
     }
 
-    /// The entries the first view lists above the saved filters.
+    /// The entries the first view lists above the saved filters: suggested, then last opened.
     pub fn recent(&self) -> &[Opened] {
         &self.first.suggested
     }
@@ -314,11 +314,13 @@ mod tests {
                 path: "/b/pinned".into(),
                 at: 0,
                 is_dir: true,
+                latest: false,
             },
             Opened {
                 path: "/a/one.txt".into(),
                 at: 5,
                 is_dir: false,
+                latest: false,
             },
         ]));
         assert_eq!(app.home_entries(), [Home::Opened(0), Home::Opened(1)]);
@@ -400,6 +402,7 @@ mod tests {
             path: dir.join(name),
             at: 0,
             is_dir: false,
+            latest: false,
         };
         let suggested = || vec![gone("one.txt"), gone("two.txt")];
         let new = || {
@@ -466,6 +469,7 @@ mod tests {
                 path,
                 at: 0,
                 is_dir: false,
+                latest: false,
             }
         });
         let task = app.update(Message::Suggested(opened.to_vec()));
@@ -501,11 +505,13 @@ mod tests {
                 path: one.clone(),
                 at: 0,
                 is_dir: false,
+                latest: false,
             },
             Opened {
                 path: two.clone(),
                 at: 0,
                 is_dir: false,
+                latest: false,
             },
         ]));
         assert!(app.home());

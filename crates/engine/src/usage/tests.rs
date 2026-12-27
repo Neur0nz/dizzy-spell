@@ -806,3 +806,46 @@ fn past_searches_come_from_uses_best_first_and_once_per_text() {
     assert_eq!(got, ["Invoice 2025", "inventory ext:xlsx", "old thing"]);
     assert_eq!(h.past_searches(NOW as f64, 1), ["Invoice 2025"]);
 }
+
+/// By the time of the last open alone: showing, copying, jumping and importing are not opening.
+#[test]
+fn the_last_opened_are_listed_by_time_however_much_the_others_are_used() {
+    let es = named(&[
+        "daily.txt",
+        "once.txt",
+        "copied.txt",
+        "jump.txt",
+        "seed.txt",
+    ]);
+    let (e, _dir) = attached(&es);
+    let now = crate::now();
+    let at = |name: &str, how, ago: i64| e.record_use_at(&path(&es, name), how, "", now - ago);
+    for day in 1..20 {
+        at("daily.txt", Use::Open, day * 86_400);
+    }
+    at("once.txt", Use::Open, 60);
+    at("daily.txt", Use::Copy, 5);
+    at("copied.txt", Use::Copy, 5);
+    at("copied.txt", Use::Reveal, 5);
+    at("jump.txt", Use::Jump, 5);
+    e.import_uses(&[(path(&es, "seed.txt"), now, 1.0)]);
+    // Not in the index: it takes no line.
+    e.record_use(Path::new("/nowhere/gone.txt"), Use::Open, "");
+    let last = |limit, listed: &[crate::TopHit]| -> Vec<String> {
+        let last = e.last_opened(limit, listed).into_iter();
+        last.map(|t| t.row.name).collect()
+    };
+    assert_eq!(last(5, &[]), ["once.txt", "daily.txt"]);
+    assert_eq!(last(1, &[]), ["once.txt"]);
+    let once = e.last_opened(1, &[]);
+    assert_eq!(once[0].why.opened, Some(now - 60));
+    assert_eq!(
+        last(1, &once),
+        ["daily.txt"],
+        "what is listed takes no line"
+    );
+    e.lower(&path(&es, "once.txt"), true);
+    assert_eq!(last(5, &[]), ["daily.txt"]);
+    e.forget(&path(&es, "daily.txt")).unwrap();
+    assert!(last(5, &[]).is_empty());
+}
