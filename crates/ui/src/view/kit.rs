@@ -434,9 +434,9 @@ pub(crate) fn thin_scrollable<'a>(
         .style(styles::scroll(t))
 }
 
-/// Whether the GPU renderer draws: then menus get a soft shadow and pictures may turn. The
-/// software renderer (tiny-skia, asked for with `ICED_BACKEND`) leaves a shadow's grey over
-/// content it redraws only in part, and draws no turned picture.
+/// Whether the GPU renderer draws: then menus get a soft shadow. The software
+/// renderer (tiny-skia, asked for with `ICED_BACKEND`) leaves a shadow's grey over content it
+/// redraws only in part.
 pub(crate) fn gpu() -> bool {
     // iced falls back to the software renderer by itself when no graphics adapter works
     // (Windows without a Direct3D 12 driver), so ask which one the window got; before it

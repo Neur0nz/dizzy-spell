@@ -465,10 +465,13 @@ Motion is for rare events only. Each animation eases out (cubic) and lasts at mo
 | The similar section's arrow turning | 120 ms |
 | A notice in the status bar coming or going | 150 ms |
 | The preview pane opening or shutting | 160 ms |
-| The search glass waking under the pointer | 180 ms |
+| The search glass brightening and growing under the pointer | 180 ms |
 | The colours blending to the other theme | 200 ms |
 
-A touch screen's sheets are the exception. They move as a spring that never swings past its rest,
+The search glass's curl is an exception, as it is the app's own mark. When the pointer comes to it, it
+winds up tight, holds for a moment and springs open, once, in a second (`crates/ui/src/glass.rs`).
+
+A touch screen's sheets are another. They move as a spring that never swings past its rest,
 from wherever they are and as fast as they already go, so one caught half-way, let go or replaced by
 another menu's turns without a jolt: in within 300 ms, out within 150. The window dims with as much
 of the sheet as shows. Where a sheet gets more or fewer entries (another page, a line that unfolds,
