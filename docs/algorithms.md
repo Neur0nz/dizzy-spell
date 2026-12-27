@@ -158,9 +158,11 @@ In code: `index-names/src/fuzzy.rs` and `engine/src/similar.rs`.
 Listing a folder on a share is mostly waiting for the answer, so many are asked for at once. How many
 is right depends on the server: hundreds for a large one, a few for a small box with one disk. It is
 found by watching how long the answers take, as some internet protocols do (TCP Vegas, LEDBAT). While
-they come as fast as they ever did, more are sent. When they slow down, requests are queueing
-somewhere and fewer are sent. If sending fewer did not help, the server was only slow for a moment,
-and the number goes back up.
+they come about as fast as before, more are sent. When they slow down, either requests are queueing
+or the server itself got slower. To tell which, a quarter as many are sent for a moment. If that lists
+clearly fewer folders a second, the larger number was worth it and comes back; if not, the rest were
+only waiting, and the smaller number is kept. The same is asked at least every ten minutes: in a walk
+of hours the app would otherwise take the queue it made for the server's own speed, and send ever more.
 
 In code: `ingest/src/flight.rs`.
 

@@ -8,6 +8,8 @@
 //! controller's ceiling (default 256, the walk's `remote_threads`). `DIRECT=port`: what our
 //! client does not list is listed over one connection to that port, in the place of Windows'
 //! client, so that a proxy that drops or holds connections can stand before `<port>` alone.
+//! `AGAIN=secs`: walk the share over and over for this long, one controller throughout, to see
+//! what hours of listing do to its limit; the counts are of all the walks.
 //! `TRACE=file`: every 250 ms, `secs folders/s limit in_flight base_ms last_ms`. Prints
 //! `mode secs folders entries failed busy connections peak_limit fell_back` as TSV.
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
@@ -118,36 +120,42 @@ fn main() {
             }
         })
     });
-    smbwalk::walk(
-        "",
-        max,
-        &|dir| {
-            let ticket = flight.enter();
-            let got = list(dir);
-            done.fetch_add(1, Relaxed);
-            // As the walk: a busy answer cuts to what the server took, another failure
-            // counts against the round.
-            match &got {
-                Err(e) if e.kind() == smbwalk::BUSY => ticket.refused(),
-                _ => {
-                    let _ = ticket.end(got.is_err());
+    let again = std::time::Duration::from_secs(env("AGAIN", 0) as u64);
+    loop {
+        smbwalk::walk(
+            "",
+            max,
+            &|dir| {
+                let ticket = flight.enter();
+                let got = list(dir);
+                done.fetch_add(1, Relaxed);
+                // As the walk: a busy answer cuts to what the server took, another failure
+                // counts against the round.
+                match &got {
+                    Err(e) if e.kind() == smbwalk::BUSY => ticket.refused(),
+                    _ => {
+                        let _ = ticket.end(got.is_err());
+                    }
                 }
-            }
-            got
-        },
-        &|_, got| match got {
-            Ok(es) => {
-                folders.fetch_add(1, Relaxed);
-                entries.fetch_add(es.len() as u64, Relaxed);
-            }
-            Err(e) => {
-                failed.fetch_add(1, Relaxed);
-                if e.kind() == smbwalk::BUSY {
-                    busy.fetch_add(1, Relaxed);
+                got
+            },
+            &|_, got| match got {
+                Ok(es) => {
+                    folders.fetch_add(1, Relaxed);
+                    entries.fetch_add(es.len() as u64, Relaxed);
                 }
-            }
-        },
-    );
+                Err(e) => {
+                    failed.fetch_add(1, Relaxed);
+                    if e.kind() == smbwalk::BUSY {
+                        busy.fetch_add(1, Relaxed);
+                    }
+                }
+            },
+        );
+        if t.elapsed() >= again {
+            break;
+        }
+    }
     let secs = t.elapsed().as_secs_f64();
     over.store(true, Relaxed);
     if let Some(t) = tracer {
