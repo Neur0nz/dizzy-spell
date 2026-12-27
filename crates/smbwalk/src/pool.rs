@@ -54,14 +54,13 @@ pub const RETRY_AFTER: Duration = Duration::from_secs(600);
 pub const MOST_WAIT: Duration = Duration::from_secs(4 * 3600);
 /// How long a server we could not reach is left alone after the first failure.
 pub const REACH_AFTER: Duration = Duration::from_secs(30);
-/// Folders waiting on the least busy connection that call for another connection. Few, since a
-/// Samba server works through one connection's folders one after another: with a slow disk under
-/// it, a walk on one connection queues at a few in flight, which holds the walk's own limit
-/// there (`ingest::flight`), and it often had 16 late or never. With 4, 8,000 folders of Samba
-/// 3.6 and of 4.2 on simulated hard drives, both walked at once, took 8.8 s on average, with 16
-/// 13.1 s; on a processor held to a tenth of a core, 33 s and 27 s, where one connection and four
-/// round trips a folder took 32 s (2026-12-27).
-pub const GROW_AT: usize = 4;
+/// Folders waiting on the least busy connection that call for another connection. The fewest
+/// that can wait: a Samba server works through one connection's folders one after another, so
+/// more of them in flight on it list no faster, and the walk's own limit (`ingest::flight`),
+/// which asks just that, stays where it is. With 4, half the walks of 8,000 folders on a
+/// simulated hard drive never had more than 4 in flight, and they took 21 s on average; with 2,
+/// 13 s (Samba 3.6, 2026-12-27).
+pub const GROW_AT: usize = 2;
 /// The least time between two connections added to one server, so that one burst of folders
 /// adds one connection, and the next is added only if they still wait.
 const GROW_EVERY: Duration = Duration::from_secs(1);
