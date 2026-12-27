@@ -150,7 +150,7 @@ Every gap and padding is one of these steps, or a named size such as `row-pad`.
 
 | Token | px | What |
 |---|---|---|
-| `row` | 28 | A line of the first view; a result row by default (the list keeps the height in use) |
+| `row` | 28 | A line of the first view and of a folder's or archive's preview; a result row by default (the list keeps the height in use) |
 | `row-tall` | 44 | The least height of a row with a second line: the selected row where the Folder column has no room, with its folder under the name. From this height a photo's row shows its picture |
 | `header` | 28 | The header over the results, its hairline included (`touch-target` and the hairline on a tablet) |
 | `control` | 24 | Buttons and chips |
@@ -165,9 +165,10 @@ Every gap and padding is one of these steps, or a named size such as `row-pad`.
 Layout widths: row content stops at `content-max` (1100, which the size of the text makes 1283), and
 further out by what the columns past those of a new table need. The preview pane is `pane` (420)
 wide, can be dragged down to `pane-min` (300), is on by default from `preview-from` (1200), and lies
-over the list under `narrow` (900). In a line of the first view that holds the folder too, and in a
-phone's row of one line, the name gets at most `name-share` (60%); in the latter a folder under
-`folder-min` (120) is dropped.
+over the list under `narrow` (900). In a line of the first view or of an archive's preview that holds
+the folder too, and in a phone's row of one line, the name gets at most `name-share` (60%). Where that
+would leave the folder under `folder-min` (120), the name comes first: the phone's row drops the
+folder, and the others give it what the name leaves.
 
 ## The search line, the summon window and the preview
 
@@ -200,6 +201,11 @@ phone's row of one line, the name gets at most `name-share` (60%); in the latter
   box its preview will stand in. A phone's page opens on the tapped file at once.
 - **A picture** shows whole, as large as the pane allows and never larger than it is. One more than
   three times as high as it is wide takes the pane's width and scrolls.
+- **A folder or an archive** lists what it holds in lines that look as the results do: icon, name,
+  the archive's folder in `ink-faint`, and size. The date comes last, in its short or its long form,
+  once a name keeps the 220 px it has in the table. The first view's lines are drawn by the same code
+  (`crates/ui/src/view/plain.rs`). The lines are there to read, not to click, so on a touch screen
+  they are only as high as their text needs.
 - **Titles over a list with a scrollbar**, as in the disk space window: the scrollbar has its own 6
   px at the right whether it shows or not, so that figures stay under their titles.
 

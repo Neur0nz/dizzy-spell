@@ -627,19 +627,17 @@ fn listing(ask: &Ask, f: dizzy_preview::archive::Format) -> dizzy_preview::Resul
             } else {
                 crate::data::size(e.size)
             },
-            modified: match e.modified {
-                Some(When::Unix(t)) => crate::data::full_time(t),
-                Some(When::Local {
+            modified: e.modified.and_then(|when| match when {
+                When::Unix(t) => Some(t),
+                When::Local {
                     year,
                     month,
                     day,
                     hour,
                     minute,
-                }) => {
-                    format!("{year}-{month:02}-{day:02} {hour:02}:{minute:02}")
-                }
-                None => String::new(),
-            },
+                } => crate::data::unix_here(year.into(), [month, day, hour, minute]),
+            }),
+            file: None,
         })
         .collect();
     let more = match l.total {
@@ -695,8 +693,7 @@ fn folder(ask: &Ask) -> Loaded {
                 .as_ref()
                 .and_then(|m| m.modified().ok())
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| crate::data::full_time(d.as_secs() as i64))
-                .unwrap_or_default();
+                .map(|d| d.as_secs() as i64);
             Entry {
                 path: crate::data::shown(name).into_owned(),
                 dir: *is_dir,
@@ -705,6 +702,7 @@ fn folder(ask: &Ask) -> Loaded {
                     _ => String::new(),
                 },
                 modified,
+                file: Some(e.path()),
             }
         })
         .collect();

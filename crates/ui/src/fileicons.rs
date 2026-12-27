@@ -270,6 +270,15 @@ pub fn get(path: &Path, is_dir: bool, ext: &str) -> Option<Native> {
     }
 }
 
+/// The icon of a folder, or of the files with this extension, for an entry that is no file on the
+/// disk, as inside an archive. None for a type whose files each have their own.
+pub fn of_type(is_dir: bool, ext: &str) -> Option<Native> {
+    if !is_dir && own_icon(ext) {
+        return None;
+    }
+    get(Path::new(""), is_dir, ext)
+}
+
 /// The icon at another size than asked for, while that one is read: the window just came
 /// from a display with another scale. The largest, which shrinks best.
 fn at_hand(s: &State, path: &Path, is_dir: bool, ext: &str) -> Option<Native> {

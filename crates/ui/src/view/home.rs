@@ -84,13 +84,11 @@ pub(crate) fn home(app: &App, width: f32) -> El<'_> {
     };
     let mut list = column![];
     let mut last = None;
-    // A line's room for its name and folder (or description). A narrow window's (a phone's)
-    // time column is the result rows' short one.
+    // A narrow window's (a phone's) time column is the result rows' short one.
     let date_w = match app.narrow() {
         true => short_date(sz),
         false => long_date(sz),
     };
-    let room = (inner - sz.icon - date_w - 3.0 * COL_GAP).max(0.0);
     // On a phone, the whole line under the name's.
     let line_room = (inner - lead - COL_GAP).max(0.0);
     for (i, h) in app.home_entries().into_iter().enumerate() {
@@ -116,27 +114,15 @@ pub(crate) fn home(app: &App, width: f32) -> El<'_> {
                     continue;
                 }
                 // A saved filter's line has no time: its words take that column's room too.
-                let room = room + date_w;
-                let name = fit_text(&data::shown(&s.name), room * tk::NAME_SHARE, sz.body);
                 let what = s.described();
-                let left = room - sans_width(&name, sz.body);
-                let what = cut_text(&data::shown(&what), left, Cut::End, |s| {
-                    sans_width(s, sz.caption)
-                });
-                list = list.push(line(
-                    i,
-                    on,
-                    row![
-                        icon(icons::funnel(t.ink_muted), tk::sizes().icon),
-                        label(name, sz.body, t.ink).font(font),
-                        container(label(what, sz.caption, t.ink_faint))
-                            .width(Length::Fill)
-                            .clip(true),
-                    ]
-                    .spacing(COL_GAP)
-                    .align_y(Alignment::Center)
-                    .into(),
-                ));
+                let saved = Plain {
+                    icon: icon(icons::funnel(t.ink_muted), sz.icon),
+                    name: &data::shown(&s.name),
+                    font,
+                    place: Place::Words(&data::shown(&what)),
+                    ends: Vec::new(),
+                };
+                list = list.push(line(i, on, plain_row(t, saved, inner)));
             }
             Home::Opened(k) => {
                 if !matches!(last, Some(Home::Opened(_))) {
@@ -156,11 +142,7 @@ pub(crate) fn home(app: &App, width: f32) -> El<'_> {
                     at if app.narrow() => data::when_short(at),
                     at => data::when(at),
                 };
-                let ext = o
-                    .path
-                    .extension()
-                    .map(|e| e.to_string_lossy().to_ascii_lowercase())
-                    .unwrap_or_default();
+                let picture = file_icon(t, &o.path, o.is_dir, &ext_of(&o.path));
                 let folder = o
                     .path
                     .parent()
@@ -187,7 +169,7 @@ pub(crate) fn home(app: &App, width: f32) -> El<'_> {
                         (None, Some(when))
                     };
                     let content = two_lines(
-                        file_icon(t, &o.path, o.is_dir, &ext),
+                        picture,
                         (name.font(font).into(), name_end),
                         (folder.into(), folder_end),
                     );
@@ -195,25 +177,14 @@ pub(crate) fn home(app: &App, width: f32) -> El<'_> {
                     last = Some(h);
                     continue;
                 }
-                let name = fit_text(&name, room * tk::NAME_SHARE, tk::sizes().body);
-                let left = room - sans_width(&name, sz.body);
-                let name = data::name_shown(&name).into_owned();
-                let folder = folder_label(&folder, left, t.ink_faint);
-                list = list.push(line(
-                    i,
-                    on,
-                    row![
-                        file_icon(t, &o.path, o.is_dir, &ext),
-                        label(name, tk::sizes().body, t.ink).font(font),
-                        container(folder).width(Length::Fill).clip(true),
-                        container(mono(when, t.ink_muted).size(sz.caption))
-                            .width(date_w)
-                            .align_x(Alignment::End),
-                    ]
-                    .spacing(COL_GAP)
-                    .align_y(Alignment::Center)
-                    .into(),
-                ));
+                let opened = Plain {
+                    icon: picture,
+                    name: &name,
+                    font,
+                    place: Place::Folder(&folder),
+                    ends: vec![(when.into(), date_w)],
+                };
+                list = list.push(line(i, on, plain_row(t, opened, inner)));
             }
         }
         last = Some(h);
