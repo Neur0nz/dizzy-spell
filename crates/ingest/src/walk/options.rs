@@ -18,8 +18,8 @@ pub struct WalkOptions {
     /// not on the CPU: the walk takes about (folders x round trips per folder x round-trip
     /// time) / listings in flight, so more in flight hide the latency, until the server or
     /// the link queues them. How many it takes is found while walking (`flight`): from
-    /// `flight::START`, while listings take no longer than the least they have taken, more;
-    /// once they queue, fewer. A thread is started for each listing in flight, as the limit
+    /// `flight::START`, more while more list faster; once they
+    /// only queue, fewer. A thread is started for each listing in flight, as the limit
     /// grows, so a walk that settles low holds few threads. On a simulated share of
     /// 94k entries: at 5 ms round trips 2.55 s with a fixed 64, 1.66 s adapting; at
     /// 20 ms 8.77 s and 3.27 s; on a server that answers four requests at a time, the same

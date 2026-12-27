@@ -592,17 +592,17 @@ pub fn limit_words(w: &WalkNow) -> String {
         }
         Limit::ShareQueue => match waits {
             Some((wait, best)) => format!(
-                "Held back by the share: it answers slower than it can, each listing waiting \
-                 {wait} against {best} at best, so fewer are sent at once."
+                "Held back by the share: listings queue there, each listing waiting {wait} \
+                 against {best} before, so no more are sent at once."
             ),
-            None => "Held back by the share: it answers slower than it can, so fewer listings are \
-                 sent at once."
-                .into(),
+            None => {
+                "Held back by the share: listings queue there, so no more are sent at once.".into()
+            }
         },
         Limit::RoundTrips => match waits {
             Some((wait, best)) => format!(
-                "Held back by round trips to the share: each listing waits {wait} ({best} at \
-                 best), and more are sent at once while that holds."
+                "Held back by round trips to the share: each listing waits {wait} ({best} \
+                 before), and more are sent at once while that holds."
             ),
             None => {
                 "Held back by round trips to the share, while finding how many listings it takes \

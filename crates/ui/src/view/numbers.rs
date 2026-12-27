@@ -48,7 +48,7 @@ fn what_is_wrong_is_seen() {
     for bad in [
         "Catching up \u{b7} 0 found \u{b7} 0 a second",
         "Catching up, 0 so far",
-        "each listing waiting  against  at best",
+        "each listing waiting  against  before",
         "Live \u{b7} ",
         "\u{2026}",
         "Rescanning a share for 0 s.",
