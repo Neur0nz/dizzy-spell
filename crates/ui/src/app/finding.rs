@@ -376,12 +376,12 @@ fn number() -> u64 {
 static NONE: Places = Places::none();
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::testing::*;
 
     /// A window with these files in its list, the first of them read and shown in the pane.
-    fn window(files: &[(&str, String)]) -> (App, testkit::TempDir) {
+    pub fn window(files: &[(&str, String)]) -> (App, testkit::TempDir) {
         let dir = testkit::TempDir::new();
         let rows = files.iter().map(|(name, holds)| {
             let f = dir.join(name);
@@ -403,7 +403,7 @@ mod tests {
         (app, dir)
     }
 
-    fn choose(app: &mut App, i: usize) {
+    pub fn choose(app: &mut App, i: usize) {
         let task = app.update(Message::Select(i));
         run(app, task);
         assert!(app.shown.is_some());

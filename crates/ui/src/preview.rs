@@ -291,6 +291,11 @@ pub struct Lines {
     pub hex: bool,
 }
 
+/// The text of a line.
+pub fn text_of(line: &[Run]) -> String {
+    line.iter().map(|r| r.text.as_str()).collect()
+}
+
 impl Lines {
     /// Whether line `i` is in this window.
     pub fn has(&self, i: usize) -> bool {
@@ -425,11 +430,20 @@ impl Page {
 
 pub use dizzy_preview::doc::Kind as BlockKind;
 
+/// What stands between the cells in a table row of a document, which is a line of text.
+pub const CELLS: &str = "  │  ";
+
 /// A block of a document, its text made safe to lay out.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Block {
     pub kind: BlockKind,
     pub runs: Vec<DocRun>,
+}
+
+impl Block {
+    pub fn text(&self) -> String {
+        self.runs.iter().map(|r| r.text.as_str()).collect()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

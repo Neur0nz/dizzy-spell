@@ -1,5 +1,6 @@
 //! What a window does with each message, and what it is made with. The parts are in the modules.
 
+mod copying;
 pub(crate) mod drags;
 pub mod finding;
 mod first_view;
@@ -806,6 +807,7 @@ impl App {
             Message::PreviewLines(first, last) => return self.preview_lines(first, last),
             Message::PreviewMore => return self.preview_more(),
             Message::PreviewSheet(i) => return self.preview_sheet(i),
+            Message::CopyText(selected) => return self.copy_text(selected),
             Message::Find(m) => return self.find(m),
             Message::OpenLink(url) => return self.open_link(url),
             Message::PaneGrab => self.grab_pane(),

@@ -123,7 +123,7 @@ pub(super) fn in_block(
     row: usize,
     find: &Find,
 ) -> impl Iterator<Item = At> + use<> {
-    let text: String = blocks[row].runs.iter().map(|r| r.text.as_str()).collect();
+    let text = blocks[row].text();
     let found = find.all(&text).into_iter().enumerate();
     found.map(move |(nth, (from, _))| {
         let part = from as f32 / text.len() as f32;
@@ -616,7 +616,7 @@ fn document(ask: &Ask, f: dizzy_preview::doc::Format) -> dizzy_preview::Result<L
                     text: crate::data::shown_lines(&r.text.replace(
                         '\t',
                         if b.kind == BlockKind::TableRow {
-                            "  │  "
+                            super::CELLS
                         } else {
                             "    "
                         },

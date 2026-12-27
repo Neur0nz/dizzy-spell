@@ -29,6 +29,17 @@ found with `content:` it starts with those words.
 - A folder's preview has **Search inside its files** instead, which starts a `content:` search of
   that folder.
 
+## Copy from the previewed file
+
+Drag over the text of a preview to select it, and Ctrl+C copies it. A double click selects a word, a
+third click the line or paragraph, and Shift with a click goes on to there. Dragging past the edge
+scrolls. It works with a mouse in text, code, Markdown, Word files and slides. With nothing selected
+Ctrl+C copies the file's path.
+
+What is copied is what the file holds: tabs, line ends and all of a line that the preview shows cut.
+From Markdown and documents it is the words alone, a line for each paragraph, with tabs between the
+cells of a Word file's table.
+
 ## Scanned pages
 
 A PDF from a scanner holds pictures of pages, with no text to search. With **Read scanned pages** on

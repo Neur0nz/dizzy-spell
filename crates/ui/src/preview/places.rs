@@ -11,8 +11,9 @@ use std::sync::{Arc, PoisonError};
 use iced::Rectangle;
 
 use super::load::{in_block, markdown};
-use super::{Ask, Body, FileKey, Preview, Previews, MAX_DEPTH, SETTLE, TURNS};
+use super::{text_of, Ask, Body, FileKey, Preview, Previews, MAX_DEPTH, SETTLE, TURNS};
 use crate::found::{At, Find};
+use crate::select::Selected;
 use crate::textfile::Index;
 
 /// No more matches than these are told apart: of a letter there may be millions.
@@ -20,6 +21,9 @@ pub const MOST: usize = 10_000;
 /// The most bytes of a PDF's text kept while its file is selected, so that the next letter typed
 /// finds it read: it takes about 2 ms a page.
 const KEEP_TEXT: usize = 32 << 20;
+
+/// About how long a line of a file shown in hex is.
+const HEX_WIDE: usize = 80;
 
 /// Where the matches are, in their order.
 #[derive(Debug, Clone, Default)]
@@ -158,6 +162,39 @@ impl Previews {
         let slot = self.text_file(ask).ok()?;
         let index = slot.lock().ok()?.as_ref().map(|file| file.index.clone());
         index.or_else(|| Index::build(&ask.path, stopped).ok()?)
+    }
+
+    /// What is `selected` of the lines of `shown`, as its file has them, or, where that is over
+    /// `most` bytes or cannot be read, words that say so. For another thread: it reads the file.
+    pub fn copied(
+        &self,
+        shown: &Preview,
+        selected: Selected,
+        most: usize,
+    ) -> Result<String, &'static str> {
+        const UNREAD: &str = "The file could not be read";
+        const MUCH: &str = "That is too much text to copy at once";
+        let Body::Lines(lines) = &shown.body else {
+            return Err(UNREAD);
+        };
+        let (path, Selected { from, to }) = (&shown.ask.path, selected);
+        if lines.hex {
+            let rows = to.row - from.row + 1;
+            if rows.saturating_mul(HEX_WIDE) > most {
+                return Err(MUCH);
+            }
+            let read = dizzy_preview::hex::read(path, from.row as u64, rows);
+            let read = read.map_err(|_| UNREAD)?;
+            let rows = read.lines().enumerate();
+            return Ok(selected.of(rows.map(|(i, line)| (from.row + i, 0, line))));
+        }
+        if let Some(index) = self.index_of(&shown.ask, &|| false) {
+            let (from, to) = ((from.row, from.at), (to.row, to.at));
+            let text = index.between(path, from, to, most);
+            return text.map_err(|_| UNREAD)?.ok_or(MUCH);
+        }
+        let held = (lines.start..).zip(&lines.lines);
+        Ok(selected.of(held.map(|(row, line)| (row, 0, text_of(line)))))
     }
 
     fn in_pages(&self, ask: &Ask, find: &Find, stopped: &dyn Fn() -> bool, places: &mut Places) {
