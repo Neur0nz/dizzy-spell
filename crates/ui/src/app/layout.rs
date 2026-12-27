@@ -46,6 +46,8 @@ impl App {
         } else if self.list.row_count() == 0 && self.top.is_empty() {
             // The empty state's two lines and its margins.
             3.0 * tokens::ROW
+        } else if view::over_empty(self) {
+            view::above_list(self) - view::heading_height() + 3.0 * tokens::ROW
         } else {
             view::above_list(self) + self.list.rows_height() as f32
         };
@@ -72,7 +74,7 @@ impl App {
     /// pane beside the list, so the layout does not jump as matches come and go; the first view
     /// has none.
     pub fn pane_beside(&self) -> Option<f32> {
-        if self.narrow() || self.procs.is_some() {
+        if self.narrow() || !self.lists_files() {
             return None;
         }
         let sliding = self.motion.pane.moving(self.now);
@@ -108,7 +110,7 @@ impl App {
 
     /// The top hits that show over the list: as many as leave it room for a few rows
     /// (`LIST_LEAST`), but one at least. Rows made high for photos would else fill a low window
-    /// with them. Apps, which are in no list below, show as far as the window has room. The soft
+    /// with them. Apps and pages of the settings, which are in no list below, show as far as the window has room. The soft
     /// keyboard takes none away: the list would move as it comes and goes. Nor does the window
     /// as it is made lower or higher with a mouse, a row at a time, until the next search
     /// (`top_window`): each would move the list up or down. They scroll with it, so none of it
@@ -132,7 +134,9 @@ impl App {
         // Large text has taller headings.
         let headings = TOP_HEADINGS.max(2.0 * view::heading_height());
         let rows = |window: f32| ((window - around - headings) / row).max(0.0) as usize;
-        let apps = self.top.iter().take_while(|t| t.app).count();
+        // Top hits may stand before them.
+        let last = self.top.iter().rposition(|t| t.of != Top::Hit);
+        let apps = last.map_or(0, |k| k + 1);
         let apps = apps.min(rows(window.max(self.window_height)));
         let most = rows(window).saturating_sub(LIST_LEAST).max(apps).max(1);
         &self.top[..self.top.len().min(most)]
@@ -196,8 +200,12 @@ impl App {
         system::touch() && self.narrow()
     }
 
-    /// Whether the preview pane shows: in a paged window, while its page is open.
+    /// Whether the preview pane shows: in a paged window, while its page is open. Never beside a
+    /// list of other things than files.
     pub fn preview_on(&self) -> bool {
+        if !self.lists_files() {
+            return false;
+        }
         if self.paged() {
             return self.page;
         }
@@ -458,10 +466,15 @@ mod tests {
         // An app is nowhere else.
         let mut apps = found(true);
         for top in &mut apps.top[..3] {
-            top.app = true;
+            top.of = Top::App;
         }
         let _ = apps.update(Message::Table(Change::Rows(56.0)));
         assert_eq!(apps.top_hits().len(), 3);
+        // Nor is a page of the settings, which a file picked for the words stands before.
+        for (top, of) in apps.top.iter_mut().zip([Top::Hit, Top::Page, Top::Hit]) {
+            top.of = of;
+        }
+        assert_eq!(apps.top_hits().len(), 2);
         // Lower again, they are all back.
         let _ = app.update(Message::Table(Change::Rows(28.0)));
         assert_eq!((app.top_hits().len(), app.top_at), (5, Some(1)));

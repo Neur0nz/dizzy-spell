@@ -22,5 +22,6 @@ The same in the window and the command line:
 | `path:docs/*.pdf` | a pattern tested on the whole path |
 | `dc:7d`, `da:today`, `owner:alice`, `attrib:h` | created, last opened, owner, hidden or read-only: once Settings keeps them in the index |
 | `ps:`, `ps:chrome`, `kill:chrome` | what is running, in place of files: at the start of the search, in the window only (`proc:` is the same as `ps:`) |
+| `settings:`, `settings:sound` | [pages of the system's settings](system-settings.md), in place of files: at the start of the search, in the window only |
 | `using:"/a/file.txt"` | what has that file open, in the window only; the file's menu writes it |
 | `accents: résumé`, `noaccents: resume` | make accents count for this search, or not |

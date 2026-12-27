@@ -105,13 +105,18 @@ const GLASS_GROWS: f32 = 3.0;
 
 /// The filter words of the query as the field marks them.
 fn query_marks(app: &App, typed: &str) -> Vec<crate::field::Mark> {
-    // The words after `ps:` are of programs, and no filters.
-    if app.procs.is_some() {
-        let ask = appcore::procs::ask(typed).map(|a| crate::field::Mark {
-            word: a.name.0..typed.trim_end().len(),
-            names_end: a.name.1,
+    // The words after `ps:` are of programs, those after `settings:` of pages, and no filters.
+    let list = match app.asks_pages() {
+        Some(pages) => Some(pages.name),
+        None if app.procs.is_some() => appcore::procs::ask(typed).map(|a| a.name),
+        None => None,
+    };
+    if list.is_some() || app.procs.is_some() {
+        let mark = list.map(|(start, end)| crate::field::Mark {
+            word: start..typed.trim_end().len(),
+            names_end: end,
         });
-        return ask.into_iter().collect();
+        return mark.into_iter().collect();
     }
     engine::query::filter_words(typed)
         .into_iter()
@@ -271,7 +276,7 @@ pub(crate) fn query_line(app: &App) -> El<'_> {
         lit,
         Message::OpenMenu(MenuKind::Filter),
     );
-    if app.procs.is_none() {
+    if app.lists_files() {
         r = r.push(tip(t, filter, "Filter  Ctrl F", tooltip::Position::Bottom));
     }
     // On a phone, before anything is typed, a way to Settings in sight from the start (the

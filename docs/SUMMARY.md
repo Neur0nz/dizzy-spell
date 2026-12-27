@@ -9,6 +9,7 @@
 - [Search syntax](guide/search-syntax.md)
 - [Search inside files](guide/inside-files.md)
 - [Sums and commands](guide/sums-and-commands.md)
+- [System settings](guide/system-settings.md)
 - [Disk space](guide/disk-space.md)
 - [What is running](guide/processes.md)
 - [The command line](guide/command-line.md)

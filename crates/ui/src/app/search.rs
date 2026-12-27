@@ -13,8 +13,8 @@ impl App {
     /// A filter word typed in the query (`dm:7d `) becomes the same token the Filter menu
     /// makes, once something follows it.
     pub(crate) fn absorb_filters(&mut self) {
-        // The words after `ps:` are of programs.
-        if self.no_search() || self.asks_programs().is_some() {
+        // The words after `ps:` are of programs, those after `settings:` of pages.
+        if self.no_search() || self.asks_programs().is_some() || self.asks_pages().is_some() {
             return;
         }
         let pair = self.keyboards.filter_pair.clone();
@@ -178,12 +178,17 @@ impl App {
     /// Something else than results shows: nothing of a search is kept.
     pub(crate) fn rest(&mut self) {
         self.behind = true;
+        self.unsearch();
+        self.list.forget();
+    }
+
+    /// Let go of the run and of what it brought, but for the rows, which show until others come.
+    pub(crate) fn unsearch(&mut self) {
         self.let_known_go();
         self.stop_run();
         self.run = Run::default();
         self.next_seq();
         self.waiting = None;
-        self.list.forget();
         self.owes_frame |= self.counts.take().is_some();
         self.top.clear();
         self.set_top_at(None);
@@ -339,7 +344,8 @@ impl App {
         if let Some(w) = &self.space {
             return w.waiting();
         }
-        self.run.handle.is_some() && self.rows_seq != self.seq && self.list.fetching.is_some()
+        let runs = self.run.handle.is_some() || self.asks_pages().is_some();
+        runs && self.rows_seq != self.seq && self.list.fetching.is_some()
     }
 
     fn run(&mut self) -> Task<Message> {
@@ -353,6 +359,9 @@ impl App {
         self.rerun_began = None;
         if self.home() && self.unseen() {
             return self.rest_at_home();
+        }
+        if self.asks_pages().is_some() {
+            return self.list_pages();
         }
         if self.no_search() {
             let _ = self.rest_at_home();
@@ -437,11 +446,11 @@ impl App {
         let seq = self.seq;
         let engine = self.engine.clone();
         let words = self.list_words();
-        let order = self.order;
+        let (order, pages) = (self.order, self.names_pages());
         let all_apps = h.query().file_type == Some(FileType::Apps);
         if all_apps && words.is_empty() {
             return self.job(
-                move || top_rows(&engine, &h, &words, order),
+                move || top_rows(&engine, &h, &words, order, pages),
                 move |hits| Message::TopHits { seq, hits },
             );
         }
@@ -451,7 +460,7 @@ impl App {
             return self.suggest();
         }
         self.job(
-            move || top_rows(&engine, &h, &words, order),
+            move || top_rows(&engine, &h, &words, order, pages),
             move |hits| Message::TopHits { seq, hits },
         )
     }
@@ -932,13 +941,16 @@ mod tests {
         let mut app = App::blank(engine);
         let _ = app.update(Message::QueryChanged("sol".into()));
         let (seq, h) = (app.seq, app.run.handle.clone().unwrap());
-        let hits = top_rows(&app.engine, &h, &app.list_words(), app.order);
-        let names: Vec<(&str, bool)> = hits.iter().map(|t| (t.item.name.as_str(), t.app)).collect();
-        assert_eq!(names, [("Solitaire", true), ("solitaire notes.txt", false)]);
+        let hits = top_rows(&app.engine, &h, &app.list_words(), app.order, true);
+        let names: Vec<(&str, Top)> = hits.iter().map(|t| (t.item.name.as_str(), t.of)).collect();
+        assert_eq!(
+            names,
+            [("Solitaire", Top::App), ("solitaire notes.txt", Top::Hit)]
+        );
         // Largest first, the file is a row like any other; the app still is no row at all.
-        let hits_largest = top_rows(&app.engine, &h, &app.list_words(), Order::LARGEST);
+        let hits_largest = top_rows(&app.engine, &h, &app.list_words(), Order::LARGEST, true);
         assert_eq!(hits_largest.len(), 1);
-        assert!(hits_largest[0].app);
+        assert_eq!(hits_largest[0].of, Top::App);
         let _ = app.update(Message::TopHits { seq, hits });
         let top = app.selected_top().expect("the app takes the selection");
         assert_eq!(top.item.folder, "Games");
@@ -949,7 +961,7 @@ mod tests {
         // type:app with no words lists the apps.
         let _ = app.update(Message::QueryChanged("tp:app".into()));
         let h = app.run.handle.clone().unwrap();
-        let names: Vec<String> = top_rows(&app.engine, &h, &app.list_words(), app.order)
+        let names: Vec<String> = top_rows(&app.engine, &h, &app.list_words(), app.order, true)
             .into_iter()
             .map(|t| t.item.name)
             .collect();

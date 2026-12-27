@@ -144,6 +144,9 @@ fn slow_start(app: &App) -> Option<u32> {
 /// How many results the bottom bar counts. None with nothing typed, which lists saved filters
 /// and recent files, nor for a search that cannot be read.
 pub(crate) fn result_count(app: &App) -> Option<u64> {
+    if app.asks_pages().is_some() {
+        return (!app.waiting()).then_some(app.list.total as u64);
+    }
     let counts = app.counts.as_ref()?;
     // The run's own type: one typed in the query ("type:image") is no token.
     let run = app.run.handle.as_ref().and_then(|h| h.query().file_type);
@@ -236,7 +239,7 @@ fn footer_fit_of(app: &App, p: &FooterParts) -> FooterFit {
         status_words: true,
         count: true,
         read: Read::Whole,
-        order: true,
+        order: app.lists_files(),
     };
     for step in 0..9 {
         if width(fit) <= app.width {

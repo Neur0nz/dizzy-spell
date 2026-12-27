@@ -86,6 +86,9 @@ pub const PREF_MERGE_COPIES: &str = "merge_copies";
 pub const PREF_ANSWER_SUMS: &str = "answer_sums";
 /// Whether what follows a `>` is a command for a terminal: `on` (the default) or `off`.
 pub const PREF_RUN_COMMANDS: &str = "run_commands";
+/// Whether the pages of the system's settings that the words name show above the files: `on` (the
+/// default) or `off`.
+pub const PREF_FIND_PAGES: &str = "find_settings";
 /// Whether each search also runs as typed on the other keyboard layout: `on` or `off` (the
 /// default).
 pub const PREF_TWO_LAYOUTS: &str = "two_layouts";
@@ -135,6 +138,7 @@ pub struct Prefs {
     pub merge_copies: bool,
     pub answer_sums: bool,
     pub run_commands: bool,
+    pub find_pages: bool,
     pub two_layouts: bool,
     pub layouts: Vec<String>,
     pub show_usage: bool,
@@ -157,6 +161,7 @@ impl Prefs {
             merge_copies: is(PREF_MERGE_COPIES, "on"),
             answer_sums: !is(PREF_ANSWER_SUMS, "off"),
             run_commands: !is(PREF_RUN_COMMANDS, "off"),
+            find_pages: !is(PREF_FIND_PAGES, "off"),
             two_layouts: is(PREF_TWO_LAYOUTS, "on"),
             show_usage: is(PREF_SHOW_USAGE, "on"),
             animations: !is(PREF_ANIMATIONS, "off"),
@@ -525,6 +530,7 @@ mod tests {
             (PREF_MERGE_COPIES, "on"),
             (PREF_ANSWER_SUMS, "off"),
             (PREF_RUN_COMMANDS, "off"),
+            (PREF_FIND_PAGES, "off"),
             (PREF_TWO_LAYOUTS, "on"),
             (PREF_SHOW_USAGE, "on"),
         ] {
@@ -540,6 +546,7 @@ mod tests {
             merge_copies: true,
             answer_sums: false,
             run_commands: false,
+            find_pages: false,
             two_layouts: true,
             layouts: vec!["us".into(), "il".into()],
             show_usage: true,

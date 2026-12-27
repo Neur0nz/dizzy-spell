@@ -13,12 +13,15 @@
 //!   by their file names as the Start menu names them, and the Start menu's apps without a
 //!   file (Store apps such as Calculator), listed once in the background by `Get-StartApps`.
 //!
+//! The pages of the system's settings are read along with them (`crate::pages`).
+//!
 //! The catalog is read on first use, off the interface thread, and read again in the
 //! background when it is older than `FRESH` as searches use it (a few hundred small files:
 //! milliseconds). Matching ranks a name the words start, as a launcher does, over one that
 //! only holds them; uses of an app (`Engine::record_use` on its path) and what it was picked
 //! for count as they do for files. Uninstallers, help and web links rank lower.
 
+use crate::pages::{self, Page};
 use crate::usage::{rank::canonical, typed_key};
 use crate::{Engine, FileType, Query, Row};
 use index_core::{fold_name, Fold};
@@ -26,7 +29,7 @@ use oskit::lock;
 use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 /// How long a catalog is used before it is read again (in the background).
@@ -61,7 +64,7 @@ pub struct App {
 }
 
 impl App {
-    fn new(name: String, path: PathBuf, detail: String, keywords: Vec<String>) -> App {
+    pub(crate) fn new(name: String, path: PathBuf, detail: String, keywords: Vec<String>) -> App {
         App {
             used_as: canonical(&path),
             name,
@@ -98,11 +101,41 @@ enum Sources {
 #[derive(Default)]
 struct State {
     apps: Arc<Vec<App>>,
+    pages: Arc<Vec<Page>>,
     read_at: Option<Instant>,
     reading: bool,
     /// Windows apps without a file, from `Get-StartApps`, once listed.
     store: Option<Arc<Vec<App>>>,
     store_asked: bool,
+}
+
+/// What the usage history has of an app or a page of the settings.
+#[derive(Default)]
+pub(crate) struct Used {
+    /// What its uses add to its score.
+    adds: f64,
+    uses: u32,
+    last: Option<i64>,
+    /// What it gains from being picked for what is typed.
+    pub(crate) picked: f64,
+}
+
+impl Used {
+    /// `app` as found with the score `base` for its name.
+    pub(crate) fn hit(self, app: App, base: f64) -> AppHit {
+        AppHit {
+            row: app_row(&app),
+            app,
+            score: base + self.adds + self.picked,
+            uses: self.uses,
+            last_used: self.last,
+        }
+    }
+}
+
+/// The best first.
+pub(crate) fn by_score(a: &AppHit, b: &AppHit) -> std::cmp::Ordering {
+    b.score.total_cmp(&a.score)
 }
 
 /// The catalog an engine keeps.
@@ -124,10 +157,20 @@ impl Catalog {
     /// The apps now: read here the first time, then read again in the background once older
     /// than `FRESH`.
     fn apps(&self) -> Arc<Vec<App>> {
+        self.fresh().apps.clone()
+    }
+
+    /// The pages of the system's settings, read with the apps.
+    pub(crate) fn pages(&self) -> Arc<Vec<Page>> {
+        self.fresh().pages.clone()
+    }
+
+    fn fresh(&self) -> MutexGuard<'_, State> {
         let sources = lock(&self.sources).clone();
         let mut st = lock(&self.state);
         if st.read_at.is_none() {
-            st.apps = Arc::new(read(&sources, None));
+            let (apps, pages) = read(&sources, None);
+            (st.apps, st.pages) = (Arc::new(apps), Arc::new(pages));
             st.read_at = Some(Instant::now());
             if matches!(sources, Sources::System) && cfg!(windows) && !st.store_asked {
                 st.store_asked = true;
@@ -149,15 +192,15 @@ impl Catalog {
                 .name("dizzy-apps".into())
                 .spawn(move || {
                     let store = lock(&state).store.clone();
-                    let apps = read(&sources, store.as_deref().map(Vec::as_slice));
+                    let (apps, pages) = read(&sources, store.as_deref().map(Vec::as_slice));
                     let mut st = lock(&state);
-                    st.apps = Arc::new(apps);
+                    (st.apps, st.pages) = (Arc::new(apps), Arc::new(pages));
                     st.read_at = Some(Instant::now());
                     st.reading = false;
                 })
                 .ok();
         }
-        st.apps.clone()
+        st
     }
 
     /// Read apps from `folders` only, from now on, and read them now.
@@ -167,22 +210,26 @@ impl Catalog {
     }
 }
 
-/// The catalog from `sources`, with the Start menu's apps without a file added where known.
-fn read(sources: &Sources, store: Option<&[App]>) -> Vec<App> {
+/// The catalog from `sources`, with the Start menu's apps without a file added where known, and
+/// the pages of the system's settings.
+fn read(sources: &Sources, store: Option<&[App]>) -> (Vec<App>, Vec<Page>) {
     let folders = match sources {
         Sources::System => system_folders(),
         Sources::Folders(f) => f.clone(),
     };
-    let mut apps = Vec::new();
-    let mut ids = HashSet::new();
+    let mut found = Found::default();
     for f in &folders {
-        read_folder(f, f, &mut ids, &mut apps);
+        read_folder(f, f, &mut found);
     }
-    let apps = dedupe(apps);
-    match store {
+    if cfg!(windows) && matches!(sources, Sources::System) {
+        found.pages = pages::windows();
+    }
+    let apps = dedupe(found.apps);
+    let apps = match store {
         Some(s) => merged(&apps, s),
         None => apps,
-    }
+    };
+    (apps, found.pages)
 }
 
 /// Apps of `a`, then those of `b` whose names `a` does not have.
@@ -232,9 +279,18 @@ fn system_folders() -> Vec<PathBuf> {
     out
 }
 
+/// What the folders hold.
+#[derive(Default)]
+struct Found {
+    apps: Vec<App>,
+    pages: Vec<Page>,
+    /// The `.desktop` ids seen: the first wins.
+    ids: HashSet<String>,
+}
+
 /// Add the apps of `dir` and the folders beneath it (`root` is the folder the id of a
-/// `.desktop` file is relative to). `ids` holds the `.desktop` ids seen: the first wins.
-fn read_folder(root: &Path, dir: &Path, ids: &mut HashSet<String>, out: &mut Vec<App>) {
+/// `.desktop` file is relative to).
+fn read_folder(root: &Path, dir: &Path, out: &mut Found) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -244,7 +300,7 @@ fn read_folder(root: &Path, dir: &Path, ids: &mut HashSet<String>, out: &mut Vec
         let path = e.path();
         let Ok(ft) = e.file_type() else { continue };
         if ft.is_dir() {
-            read_folder(root, &path, ids, out);
+            read_folder(root, &path, out);
             continue;
         }
         let name = e.file_name().to_string_lossy().into_owned();
@@ -255,14 +311,20 @@ fn read_folder(root: &Path, dir: &Path, ids: &mut HashSet<String>, out: &mut Vec
                 .strip_prefix(root)
                 .map(|p| p.to_string_lossy().replace(['/', '\\'], "-"))
                 .unwrap_or(name.clone());
-            if !ids.insert(id) {
+            if !out.ids.insert(id) {
                 continue;
             }
-            if let Some(app) = std::fs::read_to_string(&path)
-                .ok()
-                .and_then(|text| desktop_app(&text, &path))
-            {
-                out.push(app);
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let e = DesktopEntry::parse(&text);
+            let desktops = desktops();
+            if !e.shows(&desktops) {
+                continue;
+            }
+            match e.get("NoDisplay") {
+                Some("true") => out.pages.extend(pages::of_desktop(&e, &path, &desktops)),
+                _ => out.apps.extend(e.app(&path)),
             }
         } else if let Some(n) = [".lnk", ".url", ".appref-ms"]
             .iter()
@@ -278,69 +340,26 @@ fn read_folder(root: &Path, dir: &Path, ids: &mut HashSet<String>, out: &mut Vec
                 .filter(|p| !p.as_os_str().is_empty())
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            out.push(App::new(n.to_string(), path, detail, Vec::new()));
+            out.apps
+                .push(App::new(n.to_string(), path, detail, Vec::new()));
         }
     }
 }
 
-/// The app a `.desktop` file shows on the menu, if it shows one.
-pub(crate) fn desktop_app(text: &str, path: &Path) -> Option<App> {
-    let e = DesktopEntry::parse(text);
-    if e.get("Type") != Some("Application")
-        || e.get("NoDisplay") == Some("true")
-        || e.get("Hidden") == Some("true")
-    {
-        return None;
-    }
-    let desktops: Vec<String> = std::env::var("XDG_CURRENT_DESKTOP")
-        .unwrap_or_default()
-        .split(':')
-        .filter(|d| !d.is_empty())
-        .map(str::to_ascii_lowercase)
-        .collect();
-    let listed = |key: &str| {
-        e.get(key).map(|v| {
-            v.split(';')
-                .any(|d| !d.is_empty() && desktops.contains(&d.to_ascii_lowercase()))
-        })
-    };
-    if listed("OnlyShowIn") == Some(false) || listed("NotShowIn") == Some(true) {
-        return None;
-    }
-    if let Some(t) = e.get("TryExec") {
-        oskit::program(t)?;
-    }
-    let name = e.localized("Name")?.trim().to_string();
-    if name.is_empty() {
-        return None;
-    }
-    let generic = e.localized("GenericName").unwrap_or_default();
-    let detail = if generic.is_empty() {
-        e.localized("Comment").unwrap_or_default()
-    } else {
-        generic.clone()
-    };
-    let mut keywords: Vec<String> = e
-        .localized("Keywords")
-        .unwrap_or_default()
-        .split(';')
-        .map(str::trim)
-        .filter(|k| !k.is_empty())
-        .map(String::from)
-        .collect();
-    if !generic.is_empty() {
-        keywords.push(generic);
-    }
-    Some(App::new(name, path.to_path_buf(), detail, keywords))
+/// The names of the desktop that runs, in small letters: "ubuntu", "gnome".
+fn desktops() -> Vec<String> {
+    let all = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    let all = all.split(':').filter(|d| !d.is_empty());
+    all.map(str::to_ascii_lowercase).collect()
 }
 
 /// The `[Desktop Entry]` group of a `.desktop` file, its values unescaped.
-struct DesktopEntry {
+pub(crate) struct DesktopEntry {
     pairs: Vec<(String, String)>,
 }
 
 impl DesktopEntry {
-    fn parse(text: &str) -> DesktopEntry {
+    pub(crate) fn parse(text: &str) -> DesktopEntry {
         let mut pairs = Vec::new();
         let mut inside = false;
         for line in text.lines() {
@@ -362,11 +381,55 @@ impl DesktopEntry {
         DesktopEntry { pairs }
     }
 
-    fn get(&self, key: &str) -> Option<&str> {
+    pub(crate) fn get(&self, key: &str) -> Option<&str> {
         self.pairs
             .iter()
             .find(|(k, _)| k == key)
             .map(|(_, v)| v.as_str())
+    }
+
+    /// Whether it is for something to start on one of these `desktops`: on the menu, unless it
+    /// says `NoDisplay`.
+    fn shows(&self, desktops: &[String]) -> bool {
+        let listed = |key: &str| {
+            self.get(key).map(|v| {
+                v.split(';')
+                    .any(|d| !d.is_empty() && desktops.contains(&d.to_ascii_lowercase()))
+            })
+        };
+        self.get("Type") == Some("Application")
+            && self.get("Hidden") != Some("true")
+            && listed("OnlyShowIn") != Some(false)
+            && listed("NotShowIn") != Some(true)
+            && self
+                .get("TryExec")
+                .is_none_or(|t| oskit::program(t).is_some())
+    }
+
+    /// What it starts, as an app, if it has a name.
+    pub(crate) fn app(&self, path: &Path) -> Option<App> {
+        let name = self.localized("Name")?.trim().to_string();
+        if name.is_empty() {
+            return None;
+        }
+        let generic = self.localized("GenericName").unwrap_or_default();
+        let detail = if generic.is_empty() {
+            self.localized("Comment").unwrap_or_default()
+        } else {
+            generic.clone()
+        };
+        let mut keywords: Vec<String> = self
+            .localized("Keywords")
+            .unwrap_or_default()
+            .split(';')
+            .map(str::trim)
+            .filter(|k| !k.is_empty())
+            .map(String::from)
+            .collect();
+        if !generic.is_empty() {
+            keywords.push(generic);
+        }
+        Some(App::new(name, path.to_path_buf(), detail, keywords))
     }
 
     /// `key` in the person's language (`LC_MESSAGES`, `LC_ALL` or `LANG`): `key[ll_CC]`,
@@ -452,11 +515,12 @@ fn parse_start_apps(text: &str) -> Vec<App> {
 }
 
 /// Whether opening `path` starts an app this module knows how to start (`launch`), rather
-/// than opening the file: a Windows app with no file, or a `.desktop` file (which a file
+/// than opening the file: a Windows app with no file, a page of its Settings, or a `.desktop` file (which a file
 /// opener would show as text).
 pub fn is_launcher(path: &Path) -> bool {
     let s = path.to_string_lossy();
     s.starts_with(SHELL_APPS)
+        || pages::is_link(path)
         || (!cfg!(windows)
             && path
                 .extension()
@@ -492,7 +556,7 @@ pub fn program_of(path: &Path) -> Option<PathBuf> {
 /// Start the app `path` names (see `is_launcher`). Blocks until it has been started.
 pub fn launch(path: &Path) -> io::Result<()> {
     let s = path.to_string_lossy();
-    if s.starts_with(SHELL_APPS) {
+    if s.starts_with(SHELL_APPS) || pages::is_link(path) {
         return spawn(std::process::Command::new("explorer.exe").arg(path));
     }
     let text = std::fs::read_to_string(path)?;
@@ -662,7 +726,7 @@ pub(crate) fn match_score(app: &App, words: &[Vec<u8>], fold: Fold) -> f64 {
 }
 
 /// Where the words of a folded name start: after anything that is not a letter or digit.
-fn word_starts(name: &[u8]) -> Vec<usize> {
+pub(crate) fn word_starts(name: &[u8]) -> Vec<usize> {
     let mut out = Vec::new();
     let mut prev_word = false;
     for (i, &b) in name.iter().enumerate() {
@@ -738,14 +802,12 @@ impl Engine {
         let not: Vec<Vec<u8>> = q.excluded.iter().map(|t| fold_name(t, fold)).collect();
         let key = typed_key(&q.terms);
         let catalog = self.shared.apps.apps();
-        let now = crate::now();
-        let nowf = now as f64;
-        let mut guard = self.usage();
-        guard.history.refresh();
-        let m = &guard.history.model;
-        let boosts = m.typed_boost(&key);
+        let used = self.app_use(&key, catalog.iter());
         let mut hits = Vec::new();
-        for app in catalog.iter() {
+        for (app, used) in catalog.iter().zip(used) {
+            let Some(used) = used else {
+                continue;
+            };
             let name = fold_name(app.name.as_bytes(), fold);
             if not.iter().any(|w| contains(&name, w)) {
                 continue;
@@ -758,51 +820,57 @@ impl Engine {
             if base == 0.0 {
                 continue;
             }
-            let item = m.id_of(&app.used_as).map(|id| (id, &m.items[id as usize]));
-            if item.is_some_and(|(_, it)| it.lowered) {
-                continue;
-            }
-            let (short, long, uses, last) = item.map_or((0.0, 0.0, 0, None), |(_, it)| {
-                (
-                    m.short(it, nowf),
-                    m.long(it, nowf),
-                    it.uses,
-                    (it.uses > 0).then_some(it.last),
-                )
-            });
-            let picked = item
-                .and_then(|(id, _)| boosts.get(&id))
-                .map_or(0.0, |b| b.0);
             // Shown with words only when the name starts with them or they were picked for
             // it: a word found inside a name is not what a person typing a name means.
-            if !all && base < 0.7 && picked == 0.0 {
+            if !all && base < 0.7 && used.picked == 0.0 {
                 continue;
             }
-            let mut score = base + 0.3 * short.ln_1p() + 0.1 * long.ln_1p() + picked;
-            if let Some(m) = minor(&app.name) {
-                // Above the results only when asked for by that word ("unin").
-                if !all && picked == 0.0 && !words.iter().any(|w| m.as_bytes().starts_with(w)) {
-                    continue;
-                }
-                score *= 0.5;
+            let least = minor(&app.name);
+            // Above the results only when asked for by that word ("unin").
+            let asked = |m: &str| words.iter().any(|w| m.as_bytes().starts_with(w));
+            if !all && used.picked == 0.0 && least.is_some_and(|m| !asked(m)) {
+                continue;
             }
-            hits.push(AppHit {
-                row: app_row(app),
-                app: app.clone(),
-                score,
-                uses,
-                last_used: last,
-            });
+            let mut hit = used.hit(app.clone(), base);
+            if least.is_some() {
+                hit.score *= 0.5;
+            }
+            hits.push(hit);
         }
-        drop(guard);
         hits.sort_by(|a, b| {
-            b.score
-                .total_cmp(&a.score)
+            by_score(a, b)
                 .then_with(|| a.app.name.to_lowercase().cmp(&b.app.name.to_lowercase()))
                 .then_with(|| a.app.path.cmp(&b.app.path))
         });
         hits.truncate(limit);
         hits
+    }
+
+    /// What the usage history has of each of `apps`, those never used too; none for one that the
+    /// person does not want to see. `key` is what is typed (`typed_key`).
+    pub(crate) fn app_use<'a>(
+        &self,
+        key: &str,
+        apps: impl Iterator<Item = &'a App>,
+    ) -> Vec<Option<Used>> {
+        let now = crate::now() as f64;
+        let mut guard = self.usage();
+        guard.history.refresh();
+        let m = &guard.history.model;
+        let boosts = m.typed_boost(key);
+        let of = |app: &App| {
+            let Some(id) = m.id_of(&app.used_as) else {
+                return Some(Used::default());
+            };
+            let it = &m.items[id as usize];
+            (!it.lowered).then(|| Used {
+                adds: 0.3 * m.short(it, now).ln_1p() + 0.1 * m.long(it, now).ln_1p(),
+                uses: it.uses,
+                last: (it.uses > 0).then_some(it.last),
+                picked: boosts.get(&id).map_or(0.0, |b| b.0),
+            })
+        };
+        apps.map(of).collect()
     }
 
     /// Read apps from these folders only, from now on, instead of the system's (for tests
@@ -852,6 +920,13 @@ mod tests {
     fn app(name: &str) -> App {
         let path = PathBuf::from(format!("/a/{name}.desktop"));
         App::new(name.into(), path, String::new(), Vec::new())
+    }
+
+    /// The app a `.desktop` file shows on the menu, if it shows one.
+    fn desktop_app(text: &str, path: &Path) -> Option<App> {
+        let e = DesktopEntry::parse(text);
+        let menu = e.shows(&[]) && e.get("NoDisplay") != Some("true");
+        e.app(path).filter(|_| menu)
     }
 
     fn score(name: &str, q: &str) -> f64 {
