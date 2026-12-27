@@ -13,11 +13,20 @@ updates:
     groups:
       cargo-minor:
         update-types: [minor, patch]
-    # vendor/ holds patched iced and winit copies; they move with the iced upgrade, by hand.
+    # vendor/ holds patched iced and winit copies; they move with the iced upgrade, by hand,
+    # and a zbus one, until the libraries that ask for zbus 5 have moved to 6.9.
     ignore:
       - dependency-name: "iced*"
       - dependency-name: "winit"
       - dependency-name: "cryoglyph"
+      - dependency-name: "zbus"
+      # What iced reads Markdown with: crates/ui measures with the same version what iced will read.
+      - dependency-name: "pulldown-cmark"
+      # The version that winit, softbuffer and global-hotkey ask for: another would be a second copy.
+      - dependency-name: "x11rb"
+      # 1.7.0 wakes twice a second for as long as the app runs (crates/ui/Cargo.toml).
+      - dependency-name: "blocking"
+        versions: ["1.7.0"]
   - package-ecosystem: github-actions
     directory: /
     target-branch: integration

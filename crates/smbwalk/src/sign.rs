@@ -4,7 +4,7 @@
 
 use aes::Aes128;
 use cmac::Cmac;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha256, Sha512};
 
 /// SP800-108 in counter mode with HMAC-SHA256, 128 bits out, as SMB 3 derives its keys.
@@ -53,7 +53,7 @@ pub fn verify(key: &[u8; 16], msg: &[u8]) -> bool {
 
 /// The CMAC of a message with its signature field taken as zeros.
 fn signature(key: &[u8; 16], msg: &[u8]) -> [u8; 16] {
-    let mut m = <Cmac<Aes128> as cmac::Mac>::new_from_slice(key).expect("a 16-byte key");
+    let mut m = Cmac::<Aes128>::new_from_slice(key).expect("a 16-byte key");
     m.update(&msg[..48]);
     m.update(&[0; 16]);
     m.update(&msg[64..]);
@@ -98,7 +98,7 @@ mod tests {
             0x6b, 0xc1, 0xbe, 0xe2, 0x2e, 0x40, 0x9f, 0x96, 0xe9, 0x3d, 0x7e, 0x11, 0x73, 0x93,
             0x17, 0x2a,
         ];
-        let mut m = <Cmac<Aes128> as cmac::Mac>::new_from_slice(&key).unwrap();
+        let mut m = Cmac::<Aes128>::new_from_slice(&key).unwrap();
         m.update(&msg);
         let tag = m.finalize().into_bytes();
         assert_eq!(

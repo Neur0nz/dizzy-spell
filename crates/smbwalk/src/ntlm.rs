@@ -2,7 +2,7 @@
 //! client signs in through Windows' own security package instead (`Auth`), as the signed-in
 //! user; this is for a lab Samba server and for Linux.
 
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use md5::Md5;
 
 type HmacMd5 = Hmac<Md5>;

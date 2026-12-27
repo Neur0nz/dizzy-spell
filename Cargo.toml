@@ -19,12 +19,12 @@ license = "MIT OR Apache-2.0"
 accesskit = "0.25"
 # `alloc` for the text store. A feature that one crate of the core asks for and another does not
 # has the steps of scripts/check.py build the index twice, so it is asked for here.
-aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 iced_winit = "0.14"
 # `extra_traits` as faultfs's fuser and the window's crates ask for it: see aes-gcm.
 libc = { version = "0.2", features = ["extra_traits"] }
-md-5 = "0.10"
+md-5 = "0.11"
 memchr = "2"
 mimalloc = { version = "0.1.52", default-features = false }
 proptest = "1"
@@ -86,3 +86,4 @@ iced_winit = { path = "vendor/iced_winit" }
 iced_tiny_skia = { path = "vendor/iced_tiny_skia" }
 iced_wgpu = { path = "vendor/iced_wgpu" }
 winit = { path = "vendor/winit" }
+zbus = { path = "vendor/zbus" }
