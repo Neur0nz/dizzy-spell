@@ -2,8 +2,9 @@
 //! whole compound, sealed with AES-128-GCM (3.1.1, when the server picks it) or AES-128-CCM,
 //! with keys derived from the session key as the signing key is.
 
+use aes::cipher::{array::ArraySize, Array};
 use aes::Aes128;
-use aes_gcm::aead::{AeadInPlace, KeyInit};
+use aes_gcm::aead::{AeadInOut, KeyInit};
 use aes_gcm::Aes128Gcm;
 use ccm::consts::{U11, U16};
 
@@ -89,17 +90,17 @@ impl Crypt {
         out[44..52].copy_from_slice(&session_id.to_le_bytes());
         let mut body = msg.to_vec();
         let (head, _) = out.split_at_mut(TRANSFORM);
-        let nonce = head[20..20 + n].to_vec();
+        let nonce = &head[20..20 + n];
         let tag = if self.cipher == AES_128_GCM {
             Aes128Gcm::new_from_slice(&self.enc)
                 .unwrap()
-                .encrypt_in_place_detached(nonce.as_slice().into(), &head[20..], &mut body)
+                .encrypt_inout_detached(of_size(nonce), &head[20..], body.as_mut_slice().into())
                 .expect("a message under 64 GB")
                 .to_vec()
         } else {
             Aes128Ccm::new_from_slice(&self.enc)
                 .unwrap()
-                .encrypt_in_place_detached(nonce.as_slice().into(), &head[20..], &mut body)
+                .encrypt_inout_detached(of_size(nonce), &head[20..], body.as_mut_slice().into())
                 .expect("a message under the CCM limit")
                 .to_vec()
         };
@@ -128,12 +129,22 @@ impl Crypt {
         let ok = if self.cipher == AES_128_GCM {
             Aes128Gcm::new_from_slice(&self.dec)
                 .unwrap()
-                .decrypt_in_place_detached(nonce.into(), aad, &mut body, tag.into())
+                .decrypt_inout_detached(
+                    of_size(nonce),
+                    aad,
+                    body.as_mut_slice().into(),
+                    of_size(tag),
+                )
                 .is_ok()
         } else {
             Aes128Ccm::new_from_slice(&self.dec)
                 .unwrap()
-                .decrypt_in_place_detached(nonce.into(), aad, &mut body, tag.into())
+                .decrypt_inout_detached(
+                    of_size(nonce),
+                    aad,
+                    body.as_mut_slice().into(),
+                    of_size(tag),
+                )
                 .is_ok()
         };
         if ok {
@@ -142,6 +153,11 @@ impl Crypt {
             Err("an encrypted answer that does not decrypt".into())
         }
     }
+}
+
+/// `bytes` as the nonce or tag of a cipher, whose size they have.
+fn of_size<N: ArraySize>(bytes: &[u8]) -> &Array<u8, N> {
+    bytes.try_into().expect("bytes of the cipher's size")
 }
 
 #[cfg(test)]

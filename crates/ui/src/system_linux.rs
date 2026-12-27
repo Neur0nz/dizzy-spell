@@ -398,4 +398,126 @@ mod tests {
         daemon.kill().unwrap();
         let _ = daemon.wait();
     }
+
+    /// A message as the bus sends it: its type, its flags, its header fields and a body of one
+    /// string or none.
+    fn message(kind: u8, flags: u8, fields: &[Vec<u8>], body: Option<&str>) -> Vec<u8> {
+        let body = body.map(string).unwrap_or_default();
+        let mut head = Vec::new();
+        for field in fields {
+            head.resize(head.len().next_multiple_of(8), 0);
+            head.extend(field);
+        }
+        let mut m = vec![b'l', kind, flags, 1];
+        for n in [body.len() as u32, 1, head.len() as u32] {
+            m.extend(n.to_le_bytes());
+        }
+        m.extend(head);
+        m.resize(m.len().next_multiple_of(8), 0);
+        m.extend(body);
+        m
+    }
+
+    fn string(s: &str) -> Vec<u8> {
+        let mut b = (s.len() as u32).to_le_bytes().to_vec();
+        b.extend(s.as_bytes());
+        b.push(0);
+        b
+    }
+
+    /// A header field: its code, and the signature and bytes of its value, which starts at a
+    /// multiple of 4.
+    fn field(code: u8, signature: &str, value: &[u8]) -> Vec<u8> {
+        let mut f = vec![code, signature.len() as u8];
+        f.extend(signature.as_bytes());
+        f.push(0);
+        f.resize(f.len().next_multiple_of(4), 0);
+        f.extend(value);
+        f
+    }
+
+    /// The bus's side of a connection: before it answers a call, but for the app's
+    /// first (Hello), it sends `odd`.
+    fn a_bus(mut end: std::os::unix::net::UnixStream, odd: &[u8]) -> std::io::Result<()> {
+        use std::io::{Read, Write};
+        let mut byte = [0];
+        end.read_exact(&mut byte)?;
+        loop {
+            let mut line = Vec::new();
+            while !line.ends_with(b"\r\n") {
+                end.read_exact(&mut byte)?;
+                line.push(byte[0]);
+            }
+            match &line[..5] {
+                b"AUTH " => end.write_all(b"OK 0123456789abcdef0123456789abcdef\r\n")?,
+                b"NEGOT" => end.write_all(b"AGREE_UNIX_FD\r\n")?,
+                _ => break, // BEGIN
+            }
+        }
+        let mut hello = true;
+        loop {
+            let mut head = [0; 16];
+            end.read_exact(&mut head)?;
+            let at = |i: usize| u32::from_le_bytes(head[i..i + 4].try_into().unwrap());
+            let rest = at(12).next_multiple_of(8) + at(4);
+            end.read_exact(&mut vec![0; rest as usize])?;
+            if !std::mem::take(&mut hello) {
+                end.write_all(odd)?;
+            }
+            let to = field(5, "u", &head[8..12]);
+            end.write_all(&message(
+                2,
+                1,
+                &[to, field(8, "g", b"\x01s\0")],
+                Some(":1.7"),
+            ))?;
+        }
+    }
+
+    /// The change to zbus in vendor/ (RUSTSEC-2026-0724): with the published one, each of these
+    /// messages ends the connection.
+    #[test]
+    fn header_fields_and_flags_nobody_knows_leave_the_bus_connected() {
+        let signal = |flags: u8, odd: Option<Vec<u8>>| {
+            let mut fields = vec![
+                field(1, "o", &string("/a")),
+                field(2, "s", &string("a.b")),
+                field(3, "s", &string("Odd")),
+            ];
+            fields.extend(odd);
+            message(4, flags, &fields, None)
+        };
+        // {"k": a file descriptor}: 16 bytes, their number before them and 4 to align them.
+        let mut dict = vec![16, 0, 0, 0, 0, 0, 0, 0];
+        dict.extend(string("k"));
+        dict.extend(b"\x01h\0\0\0\0\x03\0\0\0");
+        for (what, odd) in [
+            ("a string", signal(0, Some(field(10, "s", &string("x"))))),
+            // No such descriptor came with the message; the bus does not look.
+            (
+                "a descriptor",
+                signal(0, Some(field(200, "h", &[7, 0, 0, 0]))),
+            ),
+            ("a dict", signal(0, Some(field(11, "a{sv}", &dict)))),
+            ("a flag", signal(0x81, None)),
+        ] {
+            let (ours, bus) = std::os::unix::net::UnixStream::pair().unwrap();
+            let bus = std::thread::spawn(move || a_bus(bus, &odd));
+            let app = zbus::blocking::connection::Builder::async_io_unix_stream(ours)
+                .build()
+                .unwrap_or_else(|e| panic!("{what}: {e}"));
+            let mut heard = MessageIterator::from(&app);
+            for _ in 0..2 {
+                let said = app.call_method(None::<&str>, "/a", Some("a.b"), "Ask", &());
+                let said = said.unwrap_or_else(|e| panic!("{what}: {e}"));
+                assert_eq!(said.body().deserialize::<&str>().unwrap(), ":1.7");
+                let odd = heard.next().unwrap().unwrap();
+                assert_eq!(odd.header().member().unwrap(), "Odd", "{what}");
+                heard.next().unwrap().unwrap(); // the answer
+            }
+            drop((heard, app));
+            // Ends as the app goes.
+            assert!(bus.join().unwrap().is_err());
+        }
+    }
 }
