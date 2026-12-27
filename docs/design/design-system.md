@@ -207,6 +207,11 @@ folder, and the others give it what the name leaves.
   results. A file that is slow to
   read (a PDF, a large workbook) has a "…" for its count until that is known; in others it is
   known too soon for a word to do more than flash.
+- **Selected text** in a preview has `spell` at 30% over it (`styles::selected`), so that the marks of
+  words found show through. The selection goes over lines and paragraphs (`crates/ui/src/select.rs`),
+  and a line that goes on to the next has a sliver past its end, so that an empty one shows too. The
+  pointer is a text cursor over text and a hand over a link, whose press is the link's. A press
+  elsewhere, or another file, ends the selection. A finger scrolls and selects nothing.
 - **A picture** shows whole, as large as the pane allows and never larger than it is. One more than
   three times as high as it is wide takes the pane's width and scrolls.
 - **A folder or an archive** lists what it holds in lines that look as the results do: icon, name,

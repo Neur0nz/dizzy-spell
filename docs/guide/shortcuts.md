@@ -13,7 +13,7 @@ They follow your own Latin layout, and work while another one, such as Hebrew, i
 | Enter | open the selected file |
 | Ctrl+Enter | show it in its folder |
 | Ctrl+Shift+Enter | start the selected app as administrator (Windows) |
-| Ctrl+C, Ctrl+Shift+C | copy its path, or its name |
+| Ctrl+C, Ctrl+Shift+C | copy its path, or its name; Ctrl+C copies [text selected in the preview](inside-files.md#copy-from-the-previewed-file) first |
 | Shift+F10, Menu key | everything that can be done with it, as a right-click does |
 | Delete | move it to the Recycle Bin or Trash, once you clicked it or moved to it |
 | Shift+Delete | delete it for good, after asking |

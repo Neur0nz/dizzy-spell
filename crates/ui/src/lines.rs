@@ -7,8 +7,10 @@
 //! scrolls toward the pointer, faster the further it goes, until the button comes up; a
 //! middle click without a drag keeps scrolling that way until the next click, as browsers do.
 //!
+//! Its text can be selected with the mouse (`select`), past its edges too: it scrolls on then.
+//!
 //! The lines it holds are a window of the file (`preview::Lines`). When the view nears either
-//! end of the window it asks for the window around it (`on_need`), and draws lines not read
+//! end of the window it asks for the window around it (`Sends::need`), and draws lines not read
 //! yet as blank until it comes.
 
 use std::cell::{Cell, RefCell};
@@ -26,11 +28,12 @@ use iced::{
 };
 
 use crate::found::{scrolled, At, Goal, Marking};
-use crate::preview::{Lines, Run};
+use crate::preview::{text_of as text_in, Lines, Run};
+use crate::select::{self, Pos, Selected, Selecting, Unit};
 use crate::tokens::{self as tk, Tokens};
 use crate::wrap::forward;
 
-type P = <iced::Renderer as text::Renderer>::Paragraph;
+type P = crate::select::Para;
 
 /// Height of a line of text at `MEASURED_AT`.
 const LINE_H: f32 = 17.0;
@@ -68,7 +71,7 @@ pub struct View<'a, Message> {
     /// Which file: the view goes back to its top when this changes.
     file: u64,
     t: Tokens,
-    on_need: Box<dyn Fn(usize, usize) -> Message + 'a>,
+    sends: Sends<Message>,
     /// What is marked, where the match to show is, and a number for this match of these words in
     /// this file: the view scrolls there once for each.
     marking: Marking<'a>,
@@ -76,22 +79,28 @@ pub struct View<'a, Message> {
     goal: u64,
 }
 
-/// The lines of `lines` in a view that scrolls; `on_need(first, last)` asks for the window
-/// around lines `first..=last` when the view nears the end of the one it has. What `marking` says
-/// is marked, and for each new `goal` it scrolls to the match given with it.
+/// What the view says: that it nears the end of the window of lines it has, with the first and
+/// the last in view, and that what is selected is to be copied.
+pub struct Sends<Message> {
+    pub need: fn(usize, usize) -> Message,
+    pub copy: fn(Selected) -> Message,
+}
+
+/// The lines of `lines` in a view that scrolls. What `marking` says is marked, and for each new
+/// `goal` it scrolls to the match given with it.
 pub fn view<'a, Message: 'a>(
     lines: &'a Lines,
     file: u64,
     t: Tokens,
     marking: Marking<'a>,
     (goal, at): (u64, Option<At>),
-    on_need: impl Fn(usize, usize) -> Message + 'a,
+    sends: Sends<Message>,
 ) -> Element<'a, Message> {
     Element::new(View {
         lines,
         file,
         t,
-        on_need: Box::new(on_need),
+        sends,
         marking,
         at,
         goal,
@@ -123,8 +132,9 @@ struct State {
     /// A thumb being dragged, and where on it it was grabbed.
     drag: Option<(Bar, f32)>,
     auto: Option<Auto>,
-    /// Shift is down: the wheel scrolls sideways.
+    /// Shift is down: the wheel scrolls sideways, and a click selects as far as there.
     shift: bool,
+    selecting: Selecting,
     /// The body the window last checked it covers (`Lines` by address).
     checked: usize,
     /// The last goal scrolled to, and the last whose lines were asked for, with
@@ -338,7 +348,7 @@ impl<Message> View<'_, Message> {
         let short_above = l.start > 0 && first < l.start + MARGIN;
         let short_below = end < l.total && last + MARGIN > end;
         if short_above || short_below || l.grey {
-            shell.publish((self.on_need)(first, last));
+            shell.publish((self.sends.need)(first, last));
         }
     }
 
@@ -353,7 +363,7 @@ impl<Message> View<'_, Message> {
             let now = Some((self.goal, std::ptr::from_ref(self.lines) as usize));
             if s.sought != now {
                 s.sought = now;
-                shell.publish((self.on_need)(line, line));
+                shell.publish((self.sends.need)(line, line));
             }
             return true;
         }
@@ -386,6 +396,40 @@ impl<Message> View<'_, Message> {
             }
         }
         false
+    }
+
+    /// What `unit` takes at `p`: of the line there, or the nearest to it, if that is held.
+    fn at(&self, s: &State, b: Rectangle, p: Point, unit: Unit) -> Option<(Pos, Pos)> {
+        let p = select::into(p, b);
+        let y = f64::from(p.y - b.y - PAD_Y) + s.y;
+        let row = (y / f64::from(line_h())).max(0.0) as usize;
+        let row = row.min(self.lines.total.checked_sub(1)?);
+        if !self.lines.has(row) {
+            return None;
+        }
+        let mut paras = s.paras.borrow_mut();
+        let body = std::ptr::from_ref(self.lines) as usize;
+        paras.keep_for(body, self.goal, current_version());
+        let laid = paras.line(row, self.lines, self.marking, self.t);
+        let at = select::hit(&laid.para, Point::new(p.x - b.x - PAD_X + s.x, 0.0));
+        let text = text_in(&self.lines.lines[row - self.lines.start]);
+        Some(unit.at(row, 0, &text, at))
+    }
+
+    /// Where line `i`, laid out as `para`, is selected; where that goes on to the next line, a
+    /// little past its end.
+    fn selected(&self, s: &State, i: usize, para: &P) -> Vec<Rectangle> {
+        let Some(all) = s.selecting.selected().filter(|all| all.touches(i, 0)) else {
+            return Vec::new();
+        };
+        let len = chars(&self.lines.lines[i - self.lines.start]);
+        let part = all.within(i, 0, len).unwrap_or_default();
+        let mut boxes = select::boxes(para, part);
+        if all.to.row > i {
+            let end = Point::new(para.min_bounds().width, 0.0);
+            boxes.push(Rectangle::new(end, Size::new(advance(s) / 2.0, line_h())));
+        }
+        boxes
     }
 
     fn set_y(&self, s: &mut State, g: &Geo, y: f64) -> bool {
@@ -537,6 +581,12 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for View<'_, Message>
 
         let mut scrolled = false;
         match event {
+            _ if select::copies(event, shell) => {
+                if let Some(selected) = s.selecting.selected() {
+                    shell.publish((self.sends.copy)(selected));
+                    shell.capture_event();
+                }
+            }
             Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => s.shift = m.shift(),
             Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
                 if !cursor.is_over(b) {
@@ -563,6 +613,9 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for View<'_, Message>
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let Some(p) = cursor.position_over(b) else {
+                    if s.selecting.clear() {
+                        shell.request_redraw();
+                    }
                     return;
                 };
                 for (bar, lane) in [(Bar::Y, g.y_bar), (Bar::X, g.x_bar)] {
@@ -586,14 +639,26 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for View<'_, Message>
                     s.drag = Some((bar, grab));
                     scrolled = self.drag_to(s, &g, bar, grab, p);
                     shell.capture_event();
-                    shell.request_redraw();
                     break;
                 }
-            }
-            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if s.drag.is_some() => {
-                s.drag = None;
-                shell.capture_event();
+                if s.drag.is_none() {
+                    let unit = s.selecting.press(p);
+                    match self.at(s, b, p, unit) {
+                        Some(what) => s.selecting.take(what, s.shift),
+                        None => _ = s.selecting.clear(),
+                    }
+                }
                 shell.request_redraw();
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                if s.drag.take().is_some() {
+                    shell.capture_event();
+                    shell.request_redraw();
+                } else if let Some((p, unit)) = s.selecting.release() {
+                    let what = self.at(s, b, p, unit);
+                    s.selecting.to(what);
+                    shell.request_redraw();
+                }
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Middle)) => {
                 let Some(p) = cursor.position_over(b) else {
@@ -622,9 +687,21 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for View<'_, Message>
                         auto.moved = true;
                     }
                     shell.request_redraw();
+                } else if s.selecting.drag(*position) {
+                    shell.request_redraw();
                 }
             }
             Event::Window(window::Event::RedrawRequested(now)) => {
+                if let Some((p, unit)) = s.selecting.held() {
+                    let what = self.at(s, b, p, unit);
+                    s.selecting.to(what);
+                    if let Some(by) = s.selecting.scroll(*now, b) {
+                        let y = self.set_y(s, &g, s.y + f64::from(by.y));
+                        let x = self.set_x(s, &g, s.x + by.x);
+                        scrolled = y || x;
+                        shell.request_redraw();
+                    }
+                }
                 if let Some(auto) = s.auto {
                     let dt = auto
                         .last
@@ -641,7 +718,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for View<'_, Message>
                     let d = auto.at - auto.origin;
                     let y = self.set_y(s, &g, s.y + f64::from(speed(d.y) * dt));
                     let x = self.set_x(s, &g, s.x + speed(d.x) * dt);
-                    scrolled = y || x;
+                    scrolled |= y || x;
                     s.auto = Some(Auto {
                         last: Some(*now),
                         ..auto
@@ -709,8 +786,8 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for View<'_, Message>
                 if !l.has(i) {
                     continue;
                 }
-                let runs = &l.lines[i - l.start];
-                if runs.is_empty() {
+                let empty = l.lines[i - l.start].is_empty();
+                if empty && !s.selecting.selected().is_some_and(|all| all.touches(i, 0)) {
                     continue;
                 }
                 let laid = paras.line(i, l, self.marking, t);
@@ -724,7 +801,10 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for View<'_, Message>
                     };
                     renderer.fill_quad(mark, t.match_bg);
                 }
-                renderer.fill_paragraph(&laid.para, at, t.ink, clip);
+                select::show(renderer, t, at, &self.selected(s, i, &laid.para));
+                if !empty {
+                    renderer.fill_paragraph(&laid.para, at, t.ink, clip);
+                }
             }
             if l.capped && last + 1 >= l.total {
                 let y = line_y(l.total);
@@ -937,7 +1017,10 @@ mod tests {
             lines: &lines,
             file: 1,
             t: tk::LIGHT,
-            on_need: Box::new(|_, _| ()),
+            sends: Sends {
+                need: |_, _| (),
+                copy: |_| (),
+            },
             marking: Marking::of(&none),
             at: None,
             goal: 0,
@@ -1004,7 +1087,10 @@ mod tests {
             lines,
             file: 1,
             t: tk::LIGHT,
-            on_need: Box::new(|first, last| (first, last)),
+            sends: Sends {
+                need: |first, last| (first, last),
+                copy: |_| (0, 0),
+            },
             marking: Marking::of(&find),
             at: Some(At {
                 row: 7_500,

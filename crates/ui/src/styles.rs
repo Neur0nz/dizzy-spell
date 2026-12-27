@@ -460,6 +460,11 @@ pub fn choice(t: Tokens, on: bool) -> impl Fn(&Theme) -> container::Style {
     }
 }
 
+/// Selected text in a preview. It lies over the marks of the words found, which show through.
+pub fn selected(t: Tokens) -> Color {
+    Color { a: 0.3, ..t.spell }
+}
+
 /// A match: the soft highlight's rounding (`view::name_spans`), and in a preview a ring around the
 /// one the find line is at.
 pub fn hit_edge(t: Tokens, on: bool) -> Border {

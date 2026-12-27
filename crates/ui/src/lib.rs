@@ -45,6 +45,7 @@ mod procs;
 mod quiet;
 mod recycle;
 mod renderer;
+mod select;
 mod settings;
 mod sheetgrid;
 mod sheets;

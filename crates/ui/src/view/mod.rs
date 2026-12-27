@@ -68,9 +68,9 @@ pub(crate) use pane::float_width;
 pub(crate) use pane::FLOAT_LIST_MIN;
 use pane::{open_word, pane, pane_edge, shares, SHARE, SHOW_IN_FOLDER};
 use plain::{ext_of, plain_room, plain_row, Place, Plain};
-pub(crate) use preview::all_in_markdown;
 use preview::preview_box;
 pub(crate) use preview::Marks;
+pub(crate) use preview::{all_in_markdown, texts_in_markdown};
 use query::query_height;
 pub(crate) use query::{query_line, results_top, under_query, SUMMON_EDGE};
 pub(crate) use results::{

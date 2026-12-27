@@ -185,6 +185,8 @@ pub enum Message {
     PreviewLines(usize, usize),
     /// Show another sheet of the previewed workbook.
     PreviewSheet(usize),
+    /// Copy what is selected of the previewed file's text.
+    CopyText(crate::select::Selected),
     /// The find line of the preview pane.
     Find(finding::Msg),
     /// A link in a previewed document.
@@ -392,7 +394,7 @@ impl Message {
             | NoticeGone(_)
             // The preview.
             | TogglePreview | BackSwipe(_) | Preview(..) | PaneWaited(_) | PreviewMore | PreviewLines(..)
-            | PreviewSheet(_) | Find(_) | OpenLink(_)
+            | PreviewSheet(_) | CopyText(_) | Find(_) | OpenLink(_)
             // Settings, but for what is set there, and the status panel.
             | OpenSettings | OpenSettingsAt(_) | CloseSettings
             | IndexDisk(..) | SharesRead(_) | LayoutsRead(_) | RecordHotkey(_)

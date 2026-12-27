@@ -291,6 +291,11 @@ pub struct Lines {
     pub hex: bool,
 }
 
+/// The text of a line.
+pub fn text_of(line: &[Run]) -> String {
+    line.iter().map(|r| r.text.as_str()).collect()
+}
+
 impl Lines {
     /// Whether line `i` is in this window.
     pub fn has(&self, i: usize) -> bool {
@@ -430,6 +435,12 @@ pub use dizzy_preview::doc::Kind as BlockKind;
 pub struct Block {
     pub kind: BlockKind,
     pub runs: Vec<DocRun>,
+}
+
+impl Block {
+    pub fn text(&self) -> String {
+        self.runs.iter().map(|r| r.text.as_str()).collect()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
