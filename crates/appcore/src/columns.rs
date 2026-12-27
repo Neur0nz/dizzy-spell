@@ -61,7 +61,7 @@ const WIDEST: f32 = 4000.0;
 
 /// What Name can do with before another column drops: about 33 letters. Under its default it is
 /// the last to give, after the dates have gone short.
-const NAME_TIGHT: f32 = 220.0;
+pub const NAME_TIGHT: f32 = 220.0;
 
 /// In the order of `Column`.
 const FACTS: [Facts; Column::ALL.len()] = {

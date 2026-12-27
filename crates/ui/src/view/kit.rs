@@ -34,8 +34,17 @@ pub(crate) fn icon<'a>(h: svg::Handle, size: f32) -> El<'a> {
 
 /// An entry's icon: the system's, once read (see `fileicons`), our own by type until then.
 pub(crate) fn file_icon<'a>(t: Tokens, path: &Path, is_dir: bool, ext: &str) -> El<'a> {
+    drawn_icon(t, fileicons::get(path, is_dir, ext), is_dir, ext)
+}
+
+/// The same for an entry that is no file on the disk: its type's.
+pub(crate) fn type_icon<'a>(t: Tokens, is_dir: bool, ext: &str) -> El<'a> {
+    drawn_icon(t, fileicons::of_type(is_dir, ext), is_dir, ext)
+}
+
+fn drawn_icon<'a>(t: Tokens, read: Option<Native>, is_dir: bool, ext: &str) -> El<'a> {
     let size = tk::sizes().icon;
-    match fileicons::get(path, is_dir, ext).and_then(|i| i.on(t.dark)) {
+    match read.and_then(|i| i.on(t.dark)) {
         Some(Native::Raster(h)) => iced::widget::image(h).width(size).height(size).into(),
         Some(Native::Vector(h)) => icon(h, size),
         Some(Native::Pale(_)) | None => icon(icons::file(is_dir, ext, t.dark), size),

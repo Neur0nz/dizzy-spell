@@ -353,7 +353,8 @@ impl Body {
             }
             Body::Doc(blocks) => all(blocks, |b| all(&b.runs, |r| r.text.len())),
             Body::Listing { entries, .. } => {
-                all(entries, |e| e.path.len() + e.size.len() + e.modified.len())
+                let file = |e: &Entry| e.file.as_ref().map_or(0, |f| f.as_os_str().len());
+                all(entries, |e| e.path.len() + e.size.len() + file(e))
             }
         }
     }
@@ -432,7 +433,10 @@ pub struct Entry {
     pub dir: bool,
     /// "12 KB", empty for folders.
     pub size: String,
-    pub modified: String,
+    /// Unix seconds: worded as it is drawn, or one of yesterday would still say "Today".
+    pub modified: Option<i64>,
+    /// The file or folder itself, where it is one on the disk.
+    pub file: Option<PathBuf>,
 }
 
 /// How a file is previewed, from its name (and later its first bytes).
@@ -1003,7 +1007,8 @@ pub(crate) mod tests {
             [("receipts", true), ("A notes.txt", false), ("b.pdf", false)]
         );
         assert_eq!(entries[0].size, "");
-        assert!(!entries[1].size.is_empty() && !entries[1].modified.is_empty());
+        assert_eq!(entries[1].file, Some(f.join("A notes.txt")));
+        assert!(!entries[1].size.is_empty() && entries[1].modified.is_some());
         assert!(!p.more);
 
         // Past the depth asked for, scrolling to the end reads further.
@@ -1184,7 +1189,8 @@ pub(crate) mod tests {
                     path: text(MIB),
                     dir: false,
                     size: String::new(),
-                    modified: String::new(),
+                    modified: None,
+                    file: None,
                 }],
                 total: None,
             },

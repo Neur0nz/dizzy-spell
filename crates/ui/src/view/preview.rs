@@ -44,7 +44,7 @@ pub(crate) fn preview_box<'a>(
         Body::Picture(pic) => picture(t, pic, width, f32::INFINITY),
         Body::Pages(pages) => pdf_pages(t, pages, width, what, p.ask.px),
         Body::Doc(blocks) => doc_blocks(t, blocks, width, what, find),
-        Body::Listing { entries, total } => archive_listing(t, entries, *total, width, what),
+        Body::Listing { entries, total } => listing(t, entries, *total, width, what),
     };
     // Another file starts at its top.
     let file = hashed(&p.ask.path);
@@ -373,15 +373,9 @@ fn under<'a>(gap: f32, block: impl Into<El<'a>>) -> El<'a> {
         .into()
 }
 
-/// Between the lines of a listing.
-const LISTED_GAP: f32 = tk::SPACE_XS;
-
-/// Less room than this for the folder of a listed entry shows no more than a letter or two.
-const FOLDER_LEAST: f32 = 32.0;
-
-/// What an archive or a folder holds, a line an entry, with the count above. Only the lines
-/// in view are made: there may be thousands.
-fn archive_listing<'a>(
+/// What an archive or a folder holds, a line an entry, with the count above. The lines look as the
+/// results do. Only those in view are made: there may be thousands.
+fn listing<'a>(
     t: Tokens,
     entries: &'a [crate::preview::Entry],
     total: Option<usize>,
@@ -399,73 +393,84 @@ fn archive_listing<'a>(
     if entries.is_empty() {
         return col.into();
     }
-    // A line is as tall as its text.
-    let caption = iced::Pixels(tk::sizes().caption);
-    let high = text::LineHeight::default().to_absolute(caption).0;
-    let line = move |i: usize| entry_line(t, &entries[i], width);
-    let lines = crate::tall::rows(what, entries.len(), LISTED_GAP, move |_| high, line);
+    let (high, dates) = (listed_height(), Dates::that_fit(width));
+    let line = move |i: usize| entry_line(t, &entries[i], width, dates);
+    let lines = crate::tall::rows(what, entries.len(), 0.0, move |_| high, line);
     col.push(lines).into()
 }
 
-/// A listed entry, its name cut to a line's width: the name, then the folder it sits in,
-/// fainter, in the room the name leaves.
-struct Listed<'a> {
-    folder: &'a str,
-    name: String,
-    /// After a folder's name.
-    slash: &'static str,
-    /// What the name leaves.
-    left: f32,
-}
-
-impl Listed<'_> {
-    fn of(e: &crate::preview::Entry, width: f32) -> Listed<'_> {
-        let (folder, name) = e.path.rsplit_once('/').unwrap_or(("", &e.path));
-        let slash = if e.dir { "/" } else { "" };
-        let room = width - size_w() - tk::SPACE_MD - sans_width(slash, tk::sizes().caption);
-        let name = fit_text(name, room, tk::sizes().caption);
-        let left = room - sans_width(&name, tk::sizes().caption) - tk::SPACE_LG;
-        Listed {
-            folder,
-            name,
-            slash,
-            left,
-        }
-    }
-
-    /// The folder's room, where it shows.
-    fn folder_room(&self) -> Option<f32> {
-        (!self.folder.is_empty() && self.left > FOLDER_LEAST).then_some(self.left)
-    }
+/// How high a listed entry is: a result row with a mouse. No finger taps it, so on a touch screen
+/// it has the same air around its text and not a finger's height.
+fn listed_height() -> f32 {
+    tk::ROW + tk::line(tk::sizes().body) - tk::line(tk::BODY)
 }
 
 /// The room for a listed entry's size.
 fn size_w() -> f32 {
-    (SIZE_W * tk::sizes().caption / tk::MEASURED_AT).ceil()
+    (SIZE_W * tk::table_unit()).ceil()
 }
 
-/// An entry's line: the path (a folder's with a trailing slash) and its size.
-fn entry_line(t: Tokens, e: &crate::preview::Entry, width: f32) -> El<'_> {
-    let l = Listed::of(e, width);
-    let ink = if e.dir { t.ink_muted } else { t.ink };
-    let named = format!("{}{}", data::name_shown(&l.name), l.slash);
-    let inside = l
-        .folder_room()
-        .map(|room| folder_label(l.folder, room, t.ink_faint).into());
-    row![
-        container(
-            row![label(named, tk::sizes().caption, ink)]
-                .extend(inside)
-                .spacing(tk::SPACE_LG)
-        )
-        .width(Length::Fill)
-        .clip(true),
-        container(label(e.size.as_str(), tk::sizes().caption, t.ink_muted))
-            .width(size_w())
-            .align_x(Alignment::End),
-    ]
-    .spacing(tk::SPACE_MD)
-    .into()
+/// How a listing has its dates, all in one form.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Dates {
+    Long,
+    Short,
+    No,
+}
+
+impl Dates {
+    /// As long as leaves a name the least it has in the results before a column of them drops.
+    fn that_fit(width: f32) -> Dates {
+        let least = appcore::columns::NAME_TIGHT * tk::table_unit();
+        let fits = |d: &Dates| plain_room(width, [size_w(), d.width()]) >= least;
+        [Dates::Long, Dates::Short]
+            .into_iter()
+            .find(fits)
+            .unwrap_or(Dates::No)
+    }
+
+    fn width(self) -> f32 {
+        match self {
+            Dates::Long => long_date(tk::sizes()),
+            Dates::Short => short_date(tk::sizes()),
+            Dates::No => 0.0,
+        }
+    }
+
+    fn words(self, at: Option<i64>) -> String {
+        let words = match self {
+            Dates::Long => data::when,
+            _ => data::when_short,
+        };
+        at.map(words).unwrap_or_default()
+    }
+}
+
+/// An entry's line: its name, the folder of the archive it sits in, its size, and when it was
+/// modified where `dates` has room for that.
+fn entry_line(t: Tokens, e: &crate::preview::Entry, width: f32, dates: Dates) -> El<'_> {
+    let (folder, name) = e.path.rsplit_once('/').unwrap_or(("", &e.path));
+    let ext = ext_of(name.as_ref());
+    let mut ends = vec![(e.size.as_str().into(), size_w())];
+    if dates != Dates::No {
+        ends.push((dates.words(e.modified).into(), dates.width()));
+    }
+    let line = Plain {
+        icon: match &e.file {
+            Some(file) => file_icon(t, file, e.dir, &ext),
+            None => type_icon(t, e.dir, &ext),
+        },
+        name,
+        font: sans(),
+        place: match folder {
+            "" => Place::Nothing,
+            _ => Place::Folder(folder),
+        },
+        ends,
+    };
+    container(plain_row(t, line, width))
+        .center_y(listed_height())
+        .into()
 }
 
 /// A row of Markdown: an item, or one bullet of a list that is an item, as a file may be one long
@@ -764,10 +769,11 @@ mod tests {
             path: path.into(),
             dir: false,
             size: "12 KB".into(),
-            modified: String::new(),
+            modified: None,
+            file: None,
         };
         let entries = [entry(&long), entry("docs/plan.md")];
-        let el = archive_listing(app_tokens(), &entries, Some(2), 300.0, 0);
+        let el = listing(app_tokens(), &entries, Some(2), 300.0, 0);
         let all = placed_in(el, Size::new(300.0, 400.0));
         let name = all.iter().find(|(s, _)| s.contains('\u{2026}')).unwrap();
         assert!(name.0.ends_with(".txt"), "{}", name.0);
@@ -788,12 +794,13 @@ mod tests {
             "a/very-long-name-that-leaves-no-room-for-the-folder-it-sits-in-2026.txt",
             "just/leaves-the-folder-a-little-room.txt",
         ];
-        let entries: Vec<_> = (0..24)
+        let entries: Vec<_> = (0..18)
             .map(|i| crate::preview::Entry {
                 path: paths[i % paths.len()].into(),
                 dir: i % 5 == 3,
                 size: if i % 5 == 3 { "" } else { "12 KB" }.into(),
-                modified: String::new(),
+                modified: None,
+                file: None,
             })
             .collect();
         let t = app_tokens();
@@ -801,13 +808,14 @@ mod tests {
             crate::system::set_touch_for_test(touch);
             crate::system::set_text_scale_for_test(scale);
             for width in [220.0, 300.0, 520.0] {
-                let lines = entries.iter().map(|e| entry_line(t, e, width));
-                let lines = iced::widget::column(lines).spacing(LISTED_GAP);
-                let all = column![label("24 items", tk::sizes().caption, t.ink_muted), lines]
+                let dates = Dates::that_fit(width);
+                let lines = entries.iter().map(|e| entry_line(t, e, width, dates));
+                let lines = iced::widget::column(lines);
+                let all = column![label("18 items", tk::sizes().caption, t.ink_muted), lines]
                     .spacing(tk::SPACE_SM)
                     .width(width);
                 let size = Size::new(width, 2_000.0);
-                let listed = placed_in(archive_listing(t, &entries, Some(24), width, 0), size);
+                let listed = placed_in(listing(t, &entries, Some(18), width, 0), size);
                 let all = placed_in(all.into(), size);
                 assert_eq!(listed.len(), all.len());
                 for ((a, at), (b, there)) in listed.iter().zip(&all) {
@@ -823,6 +831,63 @@ mod tests {
         }
         crate::system::set_touch_for_test(false);
         crate::system::set_text_scale_for_test(1.0);
+    }
+
+    /// The entries of a folder look as the results do: as high, with the icon and the name as
+    /// large and in the same places.
+    #[test]
+    fn a_listed_line_is_laid_out_as_a_result_is() {
+        let t = app_tokens();
+        let (item, width) = (item("plan.md", "/d", ""), 600.0);
+        let entry = crate::preview::Entry {
+            path: item.name.clone(),
+            dir: false,
+            size: item.size.clone(),
+            modified: None,
+            file: None,
+        };
+        let row = result_row(t, &item, 0, false, width, false);
+        let row = lay(row, width + 2.0 * tk::ROW_PAD);
+        let line = lay(entry_line(t, &entry, width, Dates::No), width);
+        assert_eq!(line.size().height, row.size().height);
+
+        let [icon, lines] = cells(&row) else {
+            panic!("an icon and its lines: {row:?}")
+        };
+        let [own_icon, own_name, _, size] = cells(&line) else {
+            panic!("an icon, a name, a place and a size: {line:?}")
+        };
+        assert_eq!(own_icon.bounds(), icon.bounds());
+        assert_eq!(own_name.bounds().x, lines.bounds().x);
+        assert_eq!(own_name.size().height, lines.size().height);
+        assert_eq!(size.bounds().x + size.size().width, width);
+    }
+
+    /// The pane as it opens has no room for a date beside a name; one made wider has the short
+    /// one, then the long.
+    #[test]
+    fn a_listing_has_dates_where_names_keep_their_room() {
+        let forms = [300.0, tk::PANE, 480.0, 700.0].map(Dates::that_fit);
+        assert_eq!(forms, [Dates::No, Dates::No, Dates::Short, Dates::Long]);
+        let entry = crate::preview::Entry {
+            path: "plan.md".into(),
+            dir: false,
+            size: "12 KB".into(),
+            modified: Some(1_700_000_000),
+            file: None,
+        };
+        let shown = |width: f32| {
+            let el = listing(
+                app_tokens(),
+                std::slice::from_ref(&entry),
+                Some(1),
+                width,
+                0,
+            );
+            let texts = placed_in(el, Size::new(width, 100.0));
+            texts.iter().any(|(s, _)| s.contains("Nov 2023"))
+        };
+        assert!(!shown(300.0) && shown(480.0) && shown(700.0));
     }
 
     /// A photo taller than wide shows whole, with its size under it; a small picture at its own
@@ -864,7 +929,8 @@ mod tests {
                         path: "docs/plan.md".into(),
                         dir: false,
                         size: "12 KB".into(),
-                        modified: String::new(),
+                        modified: None,
+                        file: None,
                     };
                     n
                 ],

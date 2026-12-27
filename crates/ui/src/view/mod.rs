@@ -10,6 +10,7 @@ mod menu;
 #[cfg(test)]
 mod numbers;
 mod pane;
+mod plain;
 mod preview;
 mod query;
 #[cfg(test)]
@@ -65,6 +66,7 @@ pub(crate) use menu::{menu_entry_span, menu_list_room, sheet, sheet_title};
 pub(crate) use pane::float_width;
 pub(crate) use pane::FLOAT_LIST_MIN;
 use pane::{open_word, pane, pane_edge, shares, SHARE, SHOW_IN_FOLDER};
+use plain::{ext_of, plain_room, plain_row, Place, Plain};
 pub(crate) use preview::first_in_markdown;
 use preview::preview_box;
 use query::query_height;
