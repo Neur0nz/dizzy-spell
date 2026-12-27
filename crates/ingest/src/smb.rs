@@ -18,15 +18,19 @@
 //! Windows' client instead, so nothing changes but the speed:
 //! - a share it cannot connect or sign in to (SMB 1 only, another port, a mapping made with
 //!   other credentials that our sign-in is refused for), while the server is left alone;
-//! - a connection that fails later, until a new one is made;
+//! - a connection that fails later, until a new one is made: at once if the old one lasted,
+//!   and after longer and longer waits on a server that keeps dropping them;
+//! - folders on a server that says nothing for a few seconds, for a while;
+//! - a share whose every folder fails with us, for a while;
 //! - any folder it does not list to the end: refused (no permission, not found, a DFS link),
 //!   or with a name that is not valid UTF-16. Those are rare, and Windows' client gives the
 //!   answer the walk has always had for them.
 //!
 //! One answer is not handed to Windows' client: a server that says it is too busy
-//! (`smbwalk::BUSY`). Listing the folder again at once, another way, would add to the load it
-//! just refused; the walk's failure fails it instead, which halves the listings in flight and
-//! lists it again after a wait, as for a share that dropped for a moment.
+//! (`smbwalk::BUSY`) while other folders of ours are in flight. Listing the folder again at
+//! once, another way, would add to the load it just refused; the walk's failure fails it
+//! instead, which halves the listings in flight and lists it again after a wait, as for a share
+//! that dropped for a moment.
 
 use crate::find::Entry;
 use crate::tuning::tuning;

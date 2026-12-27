@@ -116,7 +116,9 @@ to seek there takes up to about a second.
   app was closed, and only those are listed. Elsewhere the folders are walked again, behind an
   index that already answers.
 - **Shares** (`net.rs`, `smb.rs`, `smbwalk`). Many listings in flight, fewer when the server
-  pushes back; what an unreachable server held stays in the index.
+  pushes back; what an unreachable server held stays in the index. On Windows our own client lists
+  them, and hands over to Windows' client by itself where a server drops it, goes silent or fails
+  its requests (`smbwalk::Servers`), then tries again later.
 - **With administrator rights**, when the person asks for it, a short-lived helper reads an NTFS
   drive's own table of files (`admin/`, `mft`).
 
