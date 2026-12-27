@@ -140,6 +140,12 @@ impl Selecting {
         (from < to).then_some(Selected { from, to })
     }
 
+    /// The last row it took anything of.
+    fn last_row(&self) -> Option<usize> {
+        let [a, b] = self.ends?;
+        Some(a.1.row.max(b.1.row))
+    }
+
     /// Where the pointer is with the button down, and what it takes there.
     pub fn held(&self) -> Option<(Point, Unit)> {
         Some((self.held?, self.unit))
@@ -494,29 +500,32 @@ impl<Message, L: Clone + 'static> Widget<Message, iced::Theme, iced::Renderer>
 }
 
 /// `content`, a scrollable with [`text`]s in it, whose text can be selected; `copy` says to copy
-/// what is. Where `rows`, a number for the file and how its text is told apart in rows, is
-/// another, nothing is selected.
+/// what is. Another `file` has nothing selected, and nor has one whose text up to there is told
+/// apart in other rows since: `lists` are the rows that are a list whole.
 pub fn area<'a, Message: 'a>(
     content: impl Into<Element<'a, Message>>,
-    rows: u64,
+    (file, lists): (u64, Vec<usize>),
     copy: fn(Selected) -> Message,
 ) -> Element<'a, Message> {
     Element::new(Area {
         content: content.into(),
-        rows,
+        file,
+        lists,
         copy,
     })
 }
 
 struct Area<'a, Message> {
     content: Element<'a, Message>,
-    rows: u64,
+    file: u64,
+    lists: Vec<usize>,
     copy: fn(Selected) -> Message,
 }
 
 #[derive(Default)]
 struct Held {
-    rows: u64,
+    file: u64,
+    lists: Vec<usize>,
     selecting: Selecting,
     shift: bool,
     /// The paragraphs show something as selected.
@@ -663,7 +672,8 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Area<'_, Message>
 
     fn state(&self) -> tree::State {
         tree::State::new(Held {
-            rows: self.rows,
+            file: self.file,
+            lists: self.lists.clone(),
             ..Held::default()
         })
     }
@@ -674,13 +684,14 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Area<'_, Message>
 
     fn diff(&self, tree: &mut Tree) {
         let held = tree.state.downcast_mut::<Held>();
-        if held.rows != self.rows {
-            *held = Held {
-                rows: self.rows,
-                shift: held.shift,
-                shown: held.shown,
-                ..Held::default()
-            };
+        let last = held.selecting.last_row();
+        let to_there = |lists: &[usize]| lists.partition_point(|&row| Some(row) <= last);
+        let had = &held.lists[..to_there(&held.lists)];
+        if held.file != self.file || had != &self.lists[..to_there(&self.lists)] {
+            held.selecting = Selecting::default();
+        }
+        if (held.file, &held.lists) != (self.file, &self.lists) {
+            (held.file, held.lists) = (self.file, self.lists.clone());
         }
         tree.diff_children(std::slice::from_ref(&self.content));
     }

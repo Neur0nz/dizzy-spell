@@ -306,6 +306,10 @@ mod tests {
         assert!(copied(&mut live).is_some());
         live.app.markdown = list(95);
         assert!(copied(&mut live).is_some());
+        // One further down leaves it.
+        let after = text(90) + "\nwords\n\n" + &text(200);
+        live.app.markdown = iced::widget::markdown::parse(&after).collect();
+        assert!(copied(&mut live).is_some());
         live.app.markdown = list(200);
         assert_eq!(copied(&mut live), None);
     }

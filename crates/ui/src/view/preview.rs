@@ -113,11 +113,14 @@ pub(crate) fn preview_box<'a>(
     });
     let goal = to.map(|to| Goal { id: goal, to });
     let scroll = crate::touch::pan(crate::lines::release_ends(scroll, file, goal));
-    let rows = match &p.body {
-        Body::Markdown(_) => hashed(&(file, whole_lists(items))),
-        _ => file,
+    let lists = match &p.body {
+        Body::Markdown(_) => whole_lists(items),
+        _ => Vec::new(),
     };
-    let framed = sunken(t, crate::select::area(scroll, rows, Message::CopyText));
+    let framed = sunken(
+        t,
+        crate::select::area(scroll, (file, lists), Message::CopyText),
+    );
     match &p.body {
         Body::Sheet(sheet) => column![framed, sheet_tabs(t, sheet)]
             .spacing(tk::SPACE_SM)
