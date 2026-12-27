@@ -5,8 +5,11 @@
 //! `smbflight <host> <port> <share> <user> <password>`.
 //! `MOST=n`: the most connections (default 4). `FIXED=n`: n connections from the start, each
 //! serving the share alone, as before the pool (`ingest::smb` until 2026-12-19). `MAX=n`: the
-//! controller's ceiling (default 256, the walk's `remote_threads`). Prints
-//! `mode secs folders entries failed busy connections peak_limit` as TSV.
+//! controller's ceiling (default 256, the walk's `remote_threads`). `DIRECT=port`: what our
+//! client does not list is listed over one connection to that port, in the place of Windows'
+//! client, so that a proxy that drops or holds connections can stand before `<port>` alone.
+//! `TRACE=file`: every 250 ms, `secs folders/s limit in_flight base_ms last_ms`. Prints
+//! `mode secs folders entries failed busy connections peak_limit fell_back` as TSV.
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::Arc;
 use std::time::Instant;
@@ -15,6 +18,17 @@ fn env(k: &str, d: usize) -> usize {
     std::env::var(k)
         .ok()
         .map_or(d, |v| v.parse().expect("a number"))
+}
+
+fn connect_to(
+    server: &str,
+    port: u16,
+    user: &str,
+    password: &str,
+) -> std::io::Result<smbwalk::Conn> {
+    let (domain, user) = user.split_once('\\').unwrap_or(("", user));
+    let mut auth = smbwalk::auth::Ntlm::new(user, domain, password);
+    smbwalk::Conn::connect(server, port, &mut auth, smbwalk::Want::default())
 }
 
 fn main() {
@@ -30,13 +44,15 @@ fn main() {
     let max = env("MAX", 256);
     let connect = {
         let (user, password) = (user.clone(), password.clone());
-        move |server: &str| {
-            let (domain, user) = user.split_once('\\').unwrap_or(("", &user));
-            let mut auth = smbwalk::auth::Ntlm::new(user, domain, &password);
-            smbwalk::Conn::connect(server, port, &mut auth, smbwalk::Want::default())
-        }
+        move |server: &str| connect_to(server, port, &user, &password)
     };
     let servers = smbwalk::Servers::new(Box::new(connect));
+    let fallback = std::env::var("DIRECT").ok().map(|p| {
+        let direct: u16 = p.parse().expect("a port");
+        let connect = move |server: &str| connect_to(server, direct, &a[3], &a[4]);
+        smbwalk::Servers::new(Box::new(connect))
+    });
+    let fell = AtomicU64::new(0);
     let listers: Vec<smbwalk::Lister> = (0..fixed)
         .map(|_| {
             let (domain, u) = user.split_once('\\').unwrap_or(("", &user));
@@ -52,11 +68,20 @@ fn main() {
             let k = next.fetch_add(1, Relaxed) % listers.len();
             return listers[k].list(dir);
         }
-        match servers.list(&host, &share, dir, most) {
+        let lost = || Err(std::io::Error::new(smbwalk::LOST, "no connection"));
+        let got = match servers.list(&host, &share, dir, most) {
             smbwalk::Listed::Done(got) => got,
-            smbwalk::Listed::Unavailable => {
-                Err(std::io::Error::new(smbwalk::LOST, "no connection"))
+            smbwalk::Listed::Unavailable => lost(),
+        };
+        match (&got, &fallback) {
+            (Err(e), Some(other)) if e.kind() != smbwalk::BUSY => {
+                fell.fetch_add(1, Relaxed);
+                match other.list(&host, &share, dir, 1) {
+                    smbwalk::Listed::Done(got) => got,
+                    smbwalk::Listed::Unavailable => lost(),
+                }
             }
+            _ => got,
         }
     };
     let flight = Arc::new(ingest::Flight::new(ingest::START, 1, max));
@@ -67,12 +92,39 @@ fn main() {
         AtomicU64::new(0),
     );
     let t = Instant::now();
+    let over = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let done = Arc::new(AtomicU64::new(0));
+    let tracer = std::env::var("TRACE").ok().map(|p| {
+        let (flight, over, done) = (flight.clone(), over.clone(), done.clone());
+        std::thread::spawn(move || {
+            use std::io::Write;
+            let mut f = std::fs::File::create(p).unwrap();
+            let mut last = 0;
+            while !over.load(Relaxed) {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                let (n, d) = (flight.now(), done.load(Relaxed));
+                writeln!(
+                    f,
+                    "{:.2}\t{}\t{}\t{}\t{:.1}\t{:.1}",
+                    t.elapsed().as_secs_f64(),
+                    (d - last) * 4,
+                    n.limit,
+                    n.in_flight,
+                    n.base.map_or(0.0, |b| b.as_secs_f64() * 1e3),
+                    n.last.map_or(0.0, |b| b.as_secs_f64() * 1e3)
+                )
+                .unwrap();
+                last = d;
+            }
+        })
+    });
     smbwalk::walk(
         "",
         max,
         &|dir| {
             let ticket = flight.enter();
             let got = list(dir);
+            done.fetch_add(1, Relaxed);
             // As the walk: a busy answer cuts to what the server took, another failure
             // counts against the round.
             match &got {
@@ -97,6 +149,10 @@ fn main() {
         },
     );
     let secs = t.elapsed().as_secs_f64();
+    over.store(true, Relaxed);
+    if let Some(t) = tracer {
+        t.join().unwrap();
+    }
     let conns = if fixed > 0 {
         fixed
     } else {
@@ -108,11 +164,12 @@ fn main() {
         format!("pool{most}")
     };
     println!(
-        "{mode}\t{secs:.2}\t{}\t{}\t{}\t{}\t{conns}\t{}",
+        "{mode}\t{secs:.2}\t{}\t{}\t{}\t{}\t{conns}\t{}\t{}",
         folders.load(Relaxed),
         entries.load(Relaxed),
         failed.load(Relaxed),
         busy.load(Relaxed),
-        flight.peak()
+        flight.peak(),
+        fell.load(Relaxed)
     );
 }

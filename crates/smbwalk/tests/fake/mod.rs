@@ -7,6 +7,7 @@ use smbwalk::{sign, wire};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -34,6 +35,10 @@ pub struct Ways {
     pub tamper: bool,
     /// Answers listings unencrypted and unsigned, on any session.
     pub bare: bool,
+    /// Closes each connection after this many frames.
+    pub cut_after: Option<usize>,
+    /// Says nothing, on any connection, while this is set.
+    pub mute: Arc<AtomicBool>,
 }
 
 impl Default for Ways {
@@ -47,6 +52,8 @@ impl Default for Ways {
             backwards: false,
             tamper: false,
             bare: false,
+            cut_after: None,
+            mute: Arc::default(),
         }
     }
 }
@@ -281,7 +288,16 @@ impl Session {
                 }
             }
         });
+        let mut frames = 0;
         while let Ok(frame) = rx.recv() {
+            while self.ways.mute.load(Relaxed) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            frames += 1;
+            if self.ways.cut_after.is_some_and(|n| frames > n) {
+                let _ = self.socket.shutdown(Shutdown::Both);
+                break;
+            }
             if let Err(e) = self.take(frame, &rx) {
                 self.seen.lock().unwrap().wrong.push(e.to_string());
                 let _ = self.socket.shutdown(Shutdown::Both);

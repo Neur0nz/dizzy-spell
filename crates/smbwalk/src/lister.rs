@@ -16,14 +16,18 @@
 //! rather than list it some other way at once, which would add to the load the server just
 //! refused. A status that ends the session (it expired, or the server dropped it) fails the
 //! connection, as a lost socket does, so that the caller signs in again.
+//!
+//! An old NAS may also stop answering on a connection without closing it. A folder asked for on
+//! one that has been silent for `SILENT_AFTER` fails with kind `SILENT` rather than wait out the
+//! socket's timeout, and so does every folder after it until the server is heard again.
 
 use crate::conn::{err, Conn};
 use crate::wire::{self, Entry};
 use std::collections::{HashMap, VecDeque};
 use std::io;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, Sender, SyncSender};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 /// The most closes sent as one compound.
@@ -46,6 +50,19 @@ const REFUSED_FOR: Duration = Duration::from_secs(60);
 /// shares among everyone 20 sessions, which an idle one should not hold for long. The share
 /// rescans of a share in use come sooner than this.
 pub const KEEP_IDLE: Duration = Duration::from_secs(600);
+
+/// How long a server may say nothing at all, with folders asked for, before those who wait list
+/// them another way: the socket's timeout is a minute, in which a walk would list nothing. A NAS
+/// that wakes its disks takes longer than this, and then its folders are asked for twice, once.
+pub const SILENT_AFTER: Duration = Duration::from_secs(5);
+
+/// A server that lets fewer requests than this be in flight on a connection grants few credits:
+/// each is used as it comes, for a smaller bundle or for the open alone, rather than kept until
+/// there are enough for a whole bundle.
+const FEW_CREDITS: usize = 48;
+
+/// Frames of answers after which the credits granted are taken as what the server grants.
+const FRAMES_TO_KNOW: u64 = 16;
 
 /// The most folders in flight on one connection: past what servers grant credits for
 /// (Windows ~670 folders, Samba 8192 credits), so that the credits decide.
@@ -116,15 +133,62 @@ pub fn status_error(status: u32) -> io::Error {
 pub struct Lister {
     req: Sender<Req>,
     wake: Sender<io::Result<Vec<u8>>>,
-    lost: Arc<AtomicBool>,
+    now: Arc<Now>,
     asked: AtomicUsize,
+    silent_after: Duration,
 }
 
-/// How a connection is kept while no folder is asked for (`Lister::keeping`).
+/// How long a connection is kept, and waited for (`Lister::keeping`).
 #[derive(Clone, Copy, Debug)]
-struct Keep {
-    echo_every: Duration,
-    idle: Duration,
+pub struct Keep {
+    /// An ECHO this often while no folder is asked for.
+    pub echo_every: Duration,
+    /// Closed after this long with no folder asked for.
+    pub idle: Duration,
+    /// Silent, with folders asked for, once nothing has been heard for this long.
+    pub silent_after: Duration,
+}
+
+impl Default for Keep {
+    fn default() -> Self {
+        Keep {
+            echo_every: ECHO_EVERY,
+            idle: KEEP_IDLE,
+            silent_after: SILENT_AFTER,
+        }
+    }
+}
+
+/// What the serving thread tells the callers of the connection.
+struct Now {
+    lost: AtomicBool,
+    /// Closed for having been idle: `lost`, but nothing went wrong.
+    idled: AtomicBool,
+    /// Folders wait for credits on a server that grants few.
+    starved: AtomicBool,
+    born: Instant,
+    /// Since when an answer is awaited, or the last frame came if that is later: in
+    /// microseconds since `born`, at least 1. 0 while none is awaited.
+    heard: AtomicU64,
+}
+
+impl Now {
+    fn micros(&self) -> u64 {
+        (self.born.elapsed().as_micros() as u64).max(1)
+    }
+
+    /// The server was heard, or is about to be asked with nothing awaited so far.
+    fn hear(&self) {
+        self.heard.store(self.micros(), Ordering::Relaxed);
+    }
+
+    /// How long an answer has been awaited with nothing heard.
+    fn silence(&self) -> Duration {
+        match self.heard.load(Ordering::Relaxed) {
+            0 => Duration::ZERO,
+            at => Duration::from_micros(self.micros().saturating_sub(at)),
+        }
+    }
 }
 
 struct Req {
@@ -132,6 +196,8 @@ struct Req {
     share: Option<String>,
     path: String,
     reply: SyncSender<io::Result<Vec<Entry>>>,
+    /// Gone once the caller has stopped waiting (`SILENT`): not sent any more.
+    wanted: Weak<()>,
 }
 
 /// A share as the serving thread knows it.
@@ -148,37 +214,46 @@ enum Tree {
 /// its own client instead.
 pub const LOST: io::ErrorKind = io::ErrorKind::ConnectionAborted;
 
+/// The kind of error for a listing on a connection the server has gone silent on
+/// (`SILENT_AFTER`). The connection may be heard again.
+pub const SILENT: io::ErrorKind = io::ErrorKind::TimedOut;
+
 impl Lister {
     /// Serve listings over `c`, on a thread of its own. While nothing is asked for, an ECHO
     /// every `ECHO_EVERY` keeps the connection, for `KEEP_IDLE`; then it is closed, and
     /// counts as lost.
     pub fn new(c: Conn) -> io::Result<Lister> {
-        Lister::keeping(c, ECHO_EVERY, KEEP_IDLE)
+        Lister::keeping(c, Keep::default())
     }
 
-    /// `new`, with an ECHO every `echo_every` while idle, closed after `idle` with nothing
-    /// asked for.
-    pub fn keeping(c: Conn, echo_every: Duration, idle: Duration) -> io::Result<Lister> {
-        let keep = Keep { echo_every, idle };
+    /// `new`, kept as `keep` says.
+    pub fn keeping(c: Conn, keep: Keep) -> io::Result<Lister> {
         let (req, rx) = channel();
         let wake = c.waker();
-        let lost = Arc::new(AtomicBool::new(false));
-        let l = lost.clone();
+        let now = Arc::new(Now {
+            lost: AtomicBool::new(false),
+            idled: AtomicBool::new(false),
+            starved: AtomicBool::new(false),
+            born: Instant::now(),
+            heard: AtomicU64::new(0),
+        });
+        let n = now.clone();
         std::thread::Builder::new()
             .name("dizzy-smb".into())
-            .spawn(move || serve(c, rx, &l, keep))?;
+            .spawn(move || serve(c, rx, &n, keep))?;
         Ok(Lister {
             req,
             wake,
-            lost,
+            now,
             asked: AtomicUsize::new(0),
+            silent_after: keep.silent_after,
         })
     }
 
     /// The entries of the folder at `path` in the share the connection was opened to (`a\b`,
     /// or "" for its top), `.` and `..` left out. A folder the server refuses fails with
     /// `status_error`'s kinds; every listing fails with kind `LOST` once the connection has
-    /// failed.
+    /// failed, and with kind `SILENT` while the server says nothing on it.
     pub fn list(&self, path: &str) -> io::Result<Vec<Entry>> {
         self.ask(None, path)
     }
@@ -192,10 +267,15 @@ impl Lister {
 
     fn ask(&self, share: Option<&str>, path: &str) -> io::Result<Vec<Entry>> {
         let lost = || io::Error::new(LOST, "the connection to the share was lost");
+        let silent = || io::Error::new(SILENT, "the server says nothing on the connection");
         if self.lost() {
             return Err(lost());
         }
+        if self.silent() {
+            return Err(silent());
+        }
         let (reply, answer) = sync_channel(1);
+        let wanted = Arc::new(());
         self.asked.fetch_add(1, Ordering::Relaxed);
         let got = (|| {
             self.req
@@ -203,11 +283,21 @@ impl Lister {
                     share: share.map(str::to_string),
                     path: path.to_string(),
                     reply,
+                    wanted: Arc::downgrade(&wanted),
                 })
                 .map_err(|_| lost())?;
             // The thread may be waiting for an answer from the server: wake it to send this.
             let _ = self.wake.send(Ok(Vec::new()));
-            answer.recv().map_err(|_| lost())?
+            loop {
+                // Until the server could be silent for long enough, had it said its last now.
+                let left = self.silent_after.saturating_sub(self.now.silence());
+                match answer.recv_timeout(left.max(Duration::from_millis(1))) {
+                    Ok(got) => return got,
+                    Err(RecvTimeoutError::Disconnected) => return Err(lost()),
+                    Err(RecvTimeoutError::Timeout) if self.silent() => return Err(silent()),
+                    Err(RecvTimeoutError::Timeout) => {}
+                }
+            }
         })();
         self.asked.fetch_sub(1, Ordering::Relaxed);
         got
@@ -220,7 +310,24 @@ impl Lister {
 
     /// Whether the connection failed: every listing fails from then on.
     pub fn lost(&self) -> bool {
-        self.lost.load(Ordering::Relaxed)
+        self.now.lost.load(Ordering::Relaxed)
+    }
+
+    /// Whether it is `lost` only for having been closed after a while with nothing to list.
+    pub fn idled(&self) -> bool {
+        self.now.idled.load(Ordering::Relaxed)
+    }
+
+    /// Whether folders were asked for and the server has said nothing for a while: every
+    /// listing fails until it is heard again.
+    pub fn silent(&self) -> bool {
+        self.now.silence() >= self.silent_after
+    }
+
+    /// Whether folders wait because the server grants this connection few credits: another
+    /// connection has credits of its own.
+    pub fn starved(&self) -> bool {
+        self.now.starved.load(Ordering::Relaxed)
     }
 }
 
@@ -238,27 +345,26 @@ enum Kind {
     First,
     /// A listing after which "no more files" ends the folder.
     Rest,
-    Close,
 }
 
-/// A request that waits for credits.
+/// A request to list more of an open folder that waits for credits.
 #[derive(Clone, Copy, Debug)]
-enum Later {
-    /// List more of an open folder (its file ID, flags).
-    Query([u8; 16], u8),
-    Close([u8; 16]),
+struct Later {
+    slot: usize,
+    file_id: [u8; 16],
+    flags: u8,
 }
 
 struct Folder {
     /// The tree ID of its share.
     tree: u32,
-    reply: Option<SyncSender<io::Result<Vec<Entry>>>>,
+    reply: SyncSender<io::Result<Vec<Entry>>>,
     entries: Vec<Entry>,
     file_id: Option<[u8; 16]>,
     /// The status the server refused the folder with, or a malformed answer.
     failed: Option<io::Error>,
-    /// Opened the plain way, its listings and close each waiting for the one before: a
-    /// bundle that did not fit the credits granted. Done when its close is answered.
+    /// Opened alone, its first listing still to be asked for: not even an open and one listing
+    /// fitted the credits granted.
     plain: bool,
     /// Answers still awaited for its open and listings; its close waits for all of them.
     awaited: u32,
@@ -266,11 +372,11 @@ struct Folder {
     more: Option<u8>,
 }
 
-fn serve(mut c: Conn, rx: Receiver<Req>, lost: &AtomicBool, keep: Keep) {
+fn serve(mut c: Conn, rx: Receiver<Req>, now: &Now, keep: Keep) {
     let mut slots: Vec<Option<Folder>> = Vec::new();
     let mut waiting: VecDeque<Req> = VecDeque::new();
-    if let Err(e) = serve_on(&mut c, &rx, &mut slots, &mut waiting, keep) {
-        lost.store(true, Ordering::Relaxed);
+    if let Err(e) = serve_on(&mut c, &rx, &mut slots, &mut waiting, now, keep) {
+        now.lost.store(true, Ordering::Relaxed);
         // Closed now: the server counts the session until then, and the lister may be kept
         // long after.
         drop(c);
@@ -278,9 +384,7 @@ fn serve(mut c: Conn, rx: Receiver<Req>, lost: &AtomicBool, keep: Keep) {
             let _ = reply.send(Err(io::Error::new(LOST, e.to_string())));
         };
         for f in slots.into_iter().flatten() {
-            if let Some(r) = f.reply {
-                fail(r);
-            }
+            fail(f.reply);
         }
         for r in waiting {
             fail(r.reply);
@@ -298,6 +402,7 @@ fn serve_on(
     rx: &Receiver<Req>,
     slots: &mut Vec<Option<Folder>>,
     waiting: &mut VecDeque<Req>,
+    now: &Now,
     keep: Keep,
 ) -> io::Result<()> {
     let buffer: u32 = if c.multi_credit() { 1 << 20 } else { 65536 };
@@ -306,8 +411,9 @@ fn serve_on(
     let first = buffer.min(FIRST);
     let mut free: Vec<usize> = Vec::new();
     let mut busy = 0usize;
-    let mut pending: HashMap<u64, (usize, Kind)> = HashMap::new();
-    let mut later: VecDeque<(usize, Later)> = VecDeque::new();
+    // What each request in flight is for; `None` for a close or an ECHO, which nothing waits on.
+    let mut pending: HashMap<u64, Option<(usize, Kind)>> = HashMap::new();
+    let mut later: VecDeque<Later> = VecDeque::new();
     let mut closes: Vec<(u32, [u8; 16])> = Vec::new();
     let mut parsed = Vec::new();
     let mut open = true;
@@ -316,6 +422,8 @@ fn serve_on(
     let mut trees: HashMap<String, Tree> = HashMap::new();
     let mut connecting: HashMap<u64, String> = HashMap::new();
     let own_tree = c.tree_id();
+    let mut frames = 0u64;
+    let mut most_granted = 0usize;
     // Since when nothing has been asked for, while nothing is.
     let mut quiet_since: Option<Instant> = None;
     loop {
@@ -333,8 +441,18 @@ fn serve_on(
                 }
             }
         }
+        if now.heard.load(Ordering::Relaxed) == 0 && !(waiting.is_empty() && pending.is_empty()) {
+            now.hear();
+        }
+        // Whether the server grants few credits: the most seen at hand and in use together (a
+        // request for a large listing uses several, and counts as one).
+        most_granted = most_granted.max(c.credits() as usize + pending.len() + connecting.len());
+        let few = most_granted < FEW_CREDITS;
         let granted = c.credits() as usize;
-        let idle = pending.is_empty() && connecting.is_empty();
+        // With folders to list, closes wait for a full batch: each batch is a round trip, which a
+        // server that grants few credits takes instead of a folder.
+        let idle =
+            pending.is_empty() && connecting.is_empty() && waiting.is_empty() && later.is_empty();
         if (closes.len() >= CLOSES_AT_ONCE || (!closes.is_empty() && idle)) && granted >= 1 {
             let n = closes.len().min(granted).min(CLOSES_AT_ONCE);
             let bodies: Vec<(u32, Vec<u8>)> = closes
@@ -346,47 +464,35 @@ fn serve_on(
                 .map(|(tree, b)| (*tree, wire::CLOSE, 1, b.as_slice()))
                 .collect();
             for id in c.send_each(&reqs, false)? {
-                pending.insert(id, (usize::MAX, Kind::Close));
+                pending.insert(id, None);
             }
         }
-        while let Some(&(slot, l)) = later.front() {
+        while let Some(&l) = later.front() {
             let credits = c.credits();
             let idle = pending.is_empty() && connecting.is_empty();
-            let (cost, size) = match l {
-                Later::Query(..) if credits >= u32::from(charge) => (charge, buffer),
-                // Nothing in flight will grant more credits: list with what is granted.
-                Later::Query(..) if credits >= 1 && idle => {
-                    let n = credits as u16;
-                    (n, buffer.min(u32::from(n) * 65536))
-                }
-                Later::Close(..) if credits >= 1 => (1, 0),
-                _ => break,
+            let (cost, size) = if credits >= u32::from(charge) {
+                (charge, buffer)
+            } else if credits >= 1 && (idle || few) {
+                // Nothing in flight will grant more credits, or not soon: list with what is
+                // granted, as every other folder waits behind this one.
+                let n = credits as u16;
+                (n, buffer.min(u32::from(n) * 65536))
+            } else {
+                break;
             };
             later.pop_front();
-            let tree = slots[slot].as_ref().map_or(own_tree, |f| f.tree);
-            match l {
-                Later::Query(id, flags) => {
-                    let ids = c.send_to(
-                        tree,
-                        &[(
-                            wire::QUERY_DIRECTORY,
-                            cost,
-                            wire::query_directory(id, flags, size),
-                        )],
-                        false,
-                    )?;
-                    pending.insert(ids[0], (slot, Kind::Rest));
-                }
-                Later::Close(id) => {
-                    let ids = c.send_to(tree, &[(wire::CLOSE, 1, wire::close(id))], false)?;
-                    pending.insert(ids[0], (slot, Kind::Close));
-                }
-            }
+            let tree = slots[l.slot].as_ref().map_or(own_tree, |f| f.tree);
+            let body = wire::query_directory(l.file_id, l.flags, size);
+            let ids = c.send_to(tree, &[(wire::QUERY_DIRECTORY, cost, body)], false)?;
+            pending.insert(ids[0], Some((l.slot, Kind::Rest)));
         }
         while later.is_empty() && busy < MOST_IN_FLIGHT {
             let Some(r) = waiting.pop_front() else {
                 break;
             };
+            if r.wanted.strong_count() == 0 {
+                continue;
+            }
             // The folder's share: connected, refused, or to connect to first.
             let tree = match &r.share {
                 None if own_tree != 0 => own_tree,
@@ -425,15 +531,17 @@ fn serve_on(
                     }
                 }
             };
-            let credits = c.credits();
-            let bundle = credits >= 3;
-            // A bundle that does not fit the credits granted, with nothing in flight to grant
-            // more, is opened the plain way: one credit for the open.
+            // The open and two listings; with fewer credits and no more to come soon, the open
+            // and one listing, or the open alone.
             let idle = pending.is_empty() && connecting.is_empty();
-            if !bundle && !(credits >= 1 && idle) {
-                waiting.push_front(r);
-                break;
-            }
+            let bundle = match c.credits() {
+                n @ (1 | 2) if idle || few => n,
+                0..=2 => {
+                    waiting.push_front(r);
+                    break;
+                }
+                _ => 3,
+            };
             let slot = free.pop().unwrap_or_else(|| {
                 slots.push(None);
                 slots.len() - 1
@@ -441,34 +549,45 @@ fn serve_on(
             let open_req = (wire::CREATE, 1, wire::create_dir(&r.path));
             slots[slot] = Some(Folder {
                 tree,
-                reply: Some(r.reply),
+                reply: r.reply,
                 entries: Vec::new(),
                 file_id: None,
                 failed: None,
-                plain: !bundle,
-                awaited: if bundle { 3 } else { 1 },
+                plain: bundle == 1,
+                awaited: bundle,
                 ended: false,
                 more: None,
             });
             busy += 1;
-            if bundle {
-                let q = |flags| {
-                    (
-                        wire::QUERY_DIRECTORY,
-                        1,
-                        wire::query_directory(wire::RELATED_FILE, flags, first),
-                    )
-                };
-                let ids = c.send_to(tree, &[open_req, q(wire::RESTART_SCANS), q(0)], true)?;
-                pending.insert(ids[0], (slot, Kind::Create));
-                pending.insert(ids[1], (slot, Kind::First));
-                pending.insert(ids[2], (slot, Kind::Rest));
-            } else {
-                let ids = c.send_to(tree, &[open_req], false)?;
-                pending.insert(ids[0], (slot, Kind::Create));
-            }
+            let q = |flags| {
+                (
+                    wire::QUERY_DIRECTORY,
+                    1,
+                    wire::query_directory(wire::RELATED_FILE, flags, first),
+                )
+            };
+            let (reqs, kinds): (Vec<_>, &[Kind]) = match bundle {
+                1 => (vec![open_req], &[Kind::Create]),
+                2 => (
+                    vec![open_req, q(wire::RESTART_SCANS)],
+                    &[Kind::Create, Kind::Rest],
+                ),
+                _ => (
+                    vec![open_req, q(wire::RESTART_SCANS), q(0)],
+                    &[Kind::Create, Kind::First, Kind::Rest],
+                ),
+            };
+            let ids = c.send_to(tree, &reqs, bundle > 1)?;
+            pending.extend(ids.into_iter().zip(kinds.iter().map(|k| Some((slot, *k)))));
         }
+        // The first answers grant the credits, so only later is a wait for them the server's way.
+        let starved = few && frames >= FRAMES_TO_KNOW && !(waiting.is_empty() && later.is_empty());
+        now.starved.store(starved, Ordering::Relaxed);
         if pending.is_empty() && connecting.is_empty() {
+            if !closes.is_empty() && waiting.is_empty() && later.is_empty() && c.credits() >= 1 {
+                // What waited has been let go of: the closes are next.
+                continue;
+            }
             if !later.is_empty() || busy > 0 {
                 return Err(err(format!(
                     "nothing in flight and {} credits granted: {busy} folders open, {} \
@@ -484,6 +603,7 @@ fn serve_on(
             if !open {
                 return Ok(());
             }
+            now.heard.store(0, Ordering::Relaxed);
             // Nothing to do: wait for a request (a wake-up frame comes with each), keeping the
             // connection with an ECHO now and then for a while.
             let since = *quiet_since.get_or_insert_with(Instant::now);
@@ -493,6 +613,7 @@ fn serve_on(
                     waiting.push_back(r);
                 }
                 Err(RecvTimeoutError::Timeout) if since.elapsed() >= keep.idle => {
+                    now.idled.store(true, Ordering::Relaxed);
                     return Err(io::Error::new(
                         LOST,
                         "closed after a while with nothing to list",
@@ -502,7 +623,7 @@ fn serve_on(
                     if c.credits() >= 1 {
                         let ids = c.send(&[(wire::ECHO, 1, wire::echo())], false)?;
                         // Answered like a batched close: nothing waits on it.
-                        pending.insert(ids[0], (usize::MAX, Kind::Close));
+                        pending.insert(ids[0], None);
                     }
                 }
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
@@ -513,6 +634,8 @@ fn serve_on(
         if frame.is_empty() {
             continue;
         }
+        now.hear();
+        frames += 1;
         for r in wire::responses(&frame).map_err(err)? {
             if r.interim() {
                 continue;
@@ -555,95 +678,80 @@ fn serve_on(
                 }
                 continue;
             }
-            let Some((slot, kind)) = pending.remove(&r.message_id) else {
+            let Some(Some((slot, kind))) = pending.remove(&r.message_id) else {
                 continue;
             };
-            if slot == usize::MAX {
-                continue;
-            }
             let Some(f) = slots[slot].as_mut() else {
                 continue;
             };
-            let mut done = kind == Kind::Close;
-            if kind != Kind::Close {
-                f.awaited -= 1;
-                match kind {
-                    Kind::Create => {
-                        let id = if r.status == wire::STATUS_SUCCESS {
-                            r.body().get(64..80).map(|s| s.try_into().unwrap())
-                        } else {
-                            None
-                        };
-                        if id.is_some() {
-                            f.file_id = id;
-                            if f.plain {
-                                f.more = Some(wire::RESTART_SCANS);
-                            }
-                        } else {
-                            if f.failed.is_none() {
-                                f.failed = Some(if r.status == wire::STATUS_SUCCESS {
-                                    err("an open answer too short to hold the file ID")
-                                } else {
-                                    status_error(r.status)
-                                });
-                            }
-                            f.ended = true;
+            f.awaited -= 1;
+            match kind {
+                Kind::Create => {
+                    let id = if r.status == wire::STATUS_SUCCESS {
+                        r.body().get(64..80).map(|s| s.try_into().unwrap())
+                    } else {
+                        None
+                    };
+                    if id.is_some() {
+                        f.file_id = id;
+                        if f.plain {
+                            f.more = Some(wire::RESTART_SCANS);
                         }
-                    }
-                    _ => {
+                    } else {
                         if f.failed.is_none() {
-                            match r.status {
-                                wire::STATUS_SUCCESS => {
-                                    parsed.clear();
-                                    let off = r.u16_at(2) as usize;
-                                    let len = r.u32_at(4) as usize;
-                                    match wire::entries(r.buffer(off, len), &mut parsed) {
-                                        Ok(()) => f.entries.append(&mut parsed),
-                                        Err(e) => f.failed = Some(err(e)),
-                                    }
-                                }
-                                wire::STATUS_NO_MORE_FILES => {}
-                                s => f.failed = Some(status_error(s)),
-                            }
-                        }
-                        if kind == Kind::Rest {
-                            if f.failed.is_some() || r.status != wire::STATUS_SUCCESS {
-                                f.ended = true;
+                            f.failed = Some(if r.status == wire::STATUS_SUCCESS {
+                                err("an open answer too short to hold the file ID")
                             } else {
-                                f.more = Some(0);
-                            }
+                                status_error(r.status)
+                            });
                         }
+                        f.ended = true;
                     }
                 }
-                if f.ended {
-                    if f.awaited == 0 {
-                        // Listed to the end, or failed: answer now, close after.
-                        if let Some(reply) = f.reply.take() {
-                            let got = match f.failed.take() {
-                                Some(e) => Err(e),
-                                None => Ok(std::mem::take(&mut f.entries)),
-                            };
-                            let _ = reply.send(got);
-                        }
-                        match f.file_id {
-                            Some(id) if f.plain => later.push_back((slot, Later::Close(id))),
-                            Some(id) => {
-                                closes.push((f.tree, id));
-                                done = true;
+                Kind::First | Kind::Rest => {
+                    if f.failed.is_none() {
+                        match r.status {
+                            wire::STATUS_SUCCESS => {
+                                parsed.clear();
+                                let off = r.u16_at(2) as usize;
+                                let len = r.u32_at(4) as usize;
+                                match wire::entries(r.buffer(off, len), &mut parsed) {
+                                    Ok(()) => f.entries.append(&mut parsed),
+                                    Err(e) => f.failed = Some(err(e)),
+                                }
                             }
-                            None => done = true,
+                            wire::STATUS_NO_MORE_FILES => {}
+                            s => f.failed = Some(status_error(s)),
                         }
                     }
-                } else if let (Some(flags), Some(id)) = (f.more, f.file_id) {
-                    f.more = None;
-                    f.awaited += 1;
-                    later.push_back((slot, Later::Query(id, flags)));
+                    if kind == Kind::Rest {
+                        if f.failed.is_some() || r.status != wire::STATUS_SUCCESS {
+                            f.ended = true;
+                        } else {
+                            f.more = Some(0);
+                        }
+                    }
                 }
             }
-            if done {
+            if f.ended && f.awaited == 0 {
+                // Listed to the end, or failed: answer now, close after.
+                let got = match f.failed.take() {
+                    Some(e) => Err(e),
+                    None => Ok(std::mem::take(&mut f.entries)),
+                };
+                let _ = f.reply.send(got);
+                closes.extend(f.file_id.map(|id| (f.tree, id)));
                 slots[slot] = None;
                 busy -= 1;
                 free.push(slot);
+            } else if let (false, Some(flags), Some(file_id)) = (f.ended, f.more, f.file_id) {
+                f.more = None;
+                f.awaited += 1;
+                later.push_back(Later {
+                    slot,
+                    file_id,
+                    flags,
+                });
             }
         }
     }
