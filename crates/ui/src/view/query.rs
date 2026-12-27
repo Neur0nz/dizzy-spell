@@ -1,7 +1,6 @@
 //! The query line and what stands under it: the other reading, and suggestions.
 
 use super::*;
-use crate::ease::Glyph;
 use crate::field::Field;
 use crate::suggest::{Offer, Source};
 
@@ -82,27 +81,6 @@ fn token<'a>(t: Tokens, kind: &'a str, value: String, most: f32, remove: Message
     container(chip).max_width(CHIP_MAX).clip(true).into()
 }
 
-/// The search glass that leads the query line: the app's spiral wand without its tile. Under
-/// the pointer it wakes: it grows a little, brightens and (on the GPU renderer) tilts.
-fn search_glass<'a>(t: Tokens) -> El<'a> {
-    let (rest, lit) = styles::glass(t);
-    let rest = Glyph {
-        size: GLASS,
-        color: rest,
-        tilt: 0.0,
-    };
-    let lit = Glyph {
-        size: GLASS + GLASS_GROWS,
-        color: lit,
-        tilt: if gpu() { -0.22 } else { 0.0 },
-    };
-    crate::ease::waking(icons::glass(), tk::CONTROL, rest, lit)
-}
-
-/// The search glass at rest, and how much it grows under the pointer.
-const GLASS: f32 = 18.0;
-const GLASS_GROWS: f32 = 3.0;
-
 /// The filter words of the query as the field marks them.
 fn query_marks(app: &App, typed: &str) -> Vec<crate::field::Mark> {
     // The words after `ps:` are of programs, those after `settings:` of pages, and no filters.
@@ -132,7 +110,8 @@ pub(crate) fn query_line(app: &App) -> El<'_> {
     // The glass and the filter tokens share one cell, so the field stays the line's second
     // child: iced keeps a widget's state by its place in the tree, and a token added before
     // the field (Tab or Right taking a filter) would otherwise take its focus away.
-    let mut lead = row![search_glass(t)]
+    let (rest, lit) = styles::glass(t);
+    let mut lead = row![crate::glass::glass(rest, lit)]
         .spacing(tk::SPACE_MD)
         .align_y(Alignment::Center);
 

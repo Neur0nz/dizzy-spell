@@ -24,6 +24,7 @@ mod fileicons;
 mod focus;
 mod fonts;
 mod found;
+mod glass;
 mod glide;
 mod icons;
 mod inside;
