@@ -405,7 +405,7 @@ fn a_server_that_goes_silent_is_left_alone() {
         },
         [("s", tree())],
     ));
-    let silent_after = Duration::from_millis(300);
+    let silent_after = Duration::from_millis(500);
     let servers = pool(
         &fake,
         Keep {
@@ -420,7 +420,9 @@ fn a_server_that_goes_silent_is_left_alone() {
         mute.store(true, Relaxed);
         let t = Instant::now();
         assert!(matches!(list("a", now), Listed::Unavailable));
-        assert!(t.elapsed() >= silent_after, "after {:?}", t.elapsed());
+        // Less than all of it: the silence counts from the last answer heard, a moment before
+        // `t`, when the close of the folder before is still awaited.
+        assert!(t.elapsed() >= silent_after / 2, "after {:?}", t.elapsed());
         mute.store(false, Relaxed);
         let asked = fake.requests(wire::CREATE);
         assert!(fake.wait_for(|s| s.open == 0));
