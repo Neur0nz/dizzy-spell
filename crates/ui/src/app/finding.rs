@@ -290,9 +290,10 @@ impl App {
         self.previews.look(look);
         let previews = self.previews.clone();
         let found = previews.places(p.clone(), f.find.clone(), look, f.seq);
-        Task::perform(found, move |found| {
+        let found = Task::perform(found, move |found| {
             Message::Find(Msg::Found(look, found.map(Box::new)))
-        })
+        });
+        Task::batch([focus, found])
     }
 
     fn found(&mut self, look: u64, found: Option<Box<Found>>) -> Task<Message> {
@@ -316,6 +317,12 @@ impl App {
             return self.same();
         }
         let Found { places, deeper } = found;
+        // Read further, Markdown may turn out to be nested too deep to lay out: it is lines then,
+        // which are looked through as such.
+        if matches!(&deeper, Some(p) if matches!(p.body, Body::Lines(_))) {
+            self.show(deeper);
+            return Task::none();
+        }
         // From where the last words' match was, the first of these: with each letter typed the
         // file moves on only as far as it must. The same words again stay at their match.
         let last = f.places.as_ref().and_then(|p| p.at.get(f.at));
@@ -519,6 +526,20 @@ mod tests {
         find(&mut app, "budget");
         assert_eq!(at(&app), (1, 1, Some(1_400)));
         assert!(app.shown.as_ref().unwrap().ask.depth > depth);
+    }
+
+    /// Nested deeper than can be laid out, but only further on than was read at first.
+    #[test]
+    fn markdown_that_turns_to_lines_is_looked_through() {
+        let nested = "> ".repeat(80) + "deep\n\na budget\n";
+        let (mut app, _dir) = window(&[("a.md", "nothing\n\n".repeat(1_400) + &nested)]);
+        assert!(matches!(
+            app.shown.as_ref().unwrap().body,
+            Body::Markdown(_)
+        ));
+        find(&mut app, "budget");
+        assert!(matches!(app.shown.as_ref().unwrap().body, Body::Lines(_)));
+        assert_eq!(at(&app), (1, 1, Some(2_802)));
     }
 
     #[test]
