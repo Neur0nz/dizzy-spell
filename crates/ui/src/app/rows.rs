@@ -103,9 +103,11 @@ impl App {
     pub fn why_line(&self) -> Option<String> {
         self.selected_top().map(|t| {
             let why = t.why.describe(now());
-            match (t.app, why.is_empty()) {
-                (true, true) => "An app from the system's menu".into(),
-                (true, false) => format!("App · {why}"),
+            match (t.of, why.is_empty()) {
+                (Top::App, true) => "An app from the system's menu".into(),
+                (Top::App, false) => format!("App · {why}"),
+                (Top::Page, true) => "A page of the system's settings".into(),
+                (Top::Page, false) => format!("Setting · {why}"),
                 // Said as why it is a top hit, so the line is not read as news.
                 _ => match why.chars().next() {
                     Some(c) => format!("Top hit: {}{}", c.to_lowercase(), &why[c.len_utf8()..]),
@@ -136,10 +138,11 @@ impl App {
 
     /// Leave out top hits that the results already show among their first rows: the same
     /// file twice, a row apart, says nothing. A top hit that was selected hands the selection
-    /// to its row in the results. Apps stay: they are not rows of the results.
+    /// to its row in the results. Apps and pages of the settings stay: they are not rows
+    /// of the results.
     pub(crate) fn drop_echoed_top(&mut self) {
         let echoed = |s: &Self, t: &TopItem| {
-            !t.app
+            t.of == Top::Hit
                 && (0..ECHO_ROWS).any(|i| {
                     s.list
                         .fresh(i)

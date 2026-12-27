@@ -10,7 +10,7 @@ with the code: if one disagrees with it, the document is wrong, so fix it.
 |---|---|
 | Downloads, the first start, taking it out again | [Installing](guide/install.md) |
 | Results, columns, folders to index, settings | [The window](guide/window.md), [keyboard shortcuts](guide/shortcuts.md) |
-| Everything you can type | [Search syntax](guide/search-syntax.md), [sums and commands](guide/sums-and-commands.md) |
+| Everything you can type | [Search syntax](guide/search-syntax.md), [sums and commands](guide/sums-and-commands.md), [system settings](guide/system-settings.md) |
 | The text in documents | [Search inside files](guide/inside-files.md) |
 | What fills the disk, what is running | [Disk space](guide/disk-space.md), [what is running](guide/processes.md) |
 | `dizzy` in the terminal, `dz` to jump to folders | [The command line](guide/command-line.md) |

@@ -34,6 +34,7 @@ impl App {
             MergeCopies(false),
             AnswerSums(true),
             RunCommands(true),
+            FindPages(true),
             ShowUsage(false),
             Memory(Default::default()),
             // Changes not applied yet go first, so that the folders stay as they are in use.
@@ -456,6 +457,7 @@ impl App {
             }
             settings::Msg::AnswerSums(on) => return self.set_answer_sums(on),
             settings::Msg::RunCommands(on) => return self.set_run_commands(on),
+            settings::Msg::FindPages(on) => return self.set_find_pages(on),
             settings::Msg::MergeCopies(on) => return self.merge_copies(on),
             settings::Msg::ShowUsage(on) => return self.set_show_usage(on),
             settings::Msg::Memory(m) => return self.set_memory(m),
@@ -544,6 +546,7 @@ mod tests {
             Message::Settings(Msg::MergeCopies(true)),
             Message::Settings(Msg::AnswerSums(false)),
             Message::Settings(Msg::RunCommands(false)),
+            Message::Settings(Msg::FindPages(false)),
             Message::Settings(Msg::ShowUsage(true)),
             Message::Settings(Msg::Memory(engine::MemorySettings {
                 limit: engine::MemoryLimit::Bytes(2 << 30),
@@ -601,7 +604,7 @@ mod tests {
         assert_eq!(app.settings.draft, defaults);
         assert_eq!(engine.memory_settings(), Default::default());
         assert!(!engine.match_accents() && !app.merge_copies && !app.show_usage);
-        assert!(app.answer_sums && app.run_commands);
+        assert!(app.answer_sums && app.run_commands && app.find_pages);
         assert!(!app.keyboards.two_layouts && motion::wanted());
         assert_eq!(app.pane_width, None);
         assert_eq!(app.table, Table::default());

@@ -240,9 +240,15 @@ phone a few of the same columns under each name ("On a touch screen", below).
 - **No header.** A folder right after the name then starts where the name ends.
 - **Top hits** show in the Newest order only: above any other they would look like a mistake in it.
   They leave the list room for three rows, and there is always one: in the summon window all five
-  show at Normal, two at Tall. Apps, which the list has not, show as far as there is room.
+  show at Normal, two at Tall. Apps and pages of the system's settings, which the list has not, show
+  as far as there is room.
+- **Pages of the system's settings** stand between the apps and the top hits, under a heading of
+  their own, two at most, with a gear and where in Settings they are. A top hit picked or pinned for
+  the words typed goes above them until one of them has been opened, so that Enter still opens it.
+- **Apps and pages with no file under them** stand over the words that say that no name matches, and
+  Enter is for them.
 - **One scroll.** What stands over the results (an answer or a command, the other keyboard layout's
-  rows, apps, top hits) is the start of the list, not a part of its own beside it: the wheel, a
+  rows, apps, pages of the settings, top hits) is the start of the list, not a part of its own beside it: the wheel, a
   finger, the arrows and the scrollbar take it out of view with the rows, and the results then have
   the whole height. Only the query line, the column titles and the bottom bar stay. A block added
   there goes in the column over the rows in `view/results.rs` and has its height counted in
@@ -384,6 +390,13 @@ with a mouse and keyboard only.
 - **Esc** clears a line that was typed. Where a key or a menu showed the list, it takes the words
   typed after `ps:` first, then goes back to the search from before, or puts away the window that the
   shortcut summoned.
+
+## The system's settings
+
+`settings:` puts the pages of the system's settings in the place of the results, as rows of the same
+list (`crates/ui/src/app/pages.rs`): a gear, the page's name, and where in Settings it is. They have
+no size or date, so there are no titles, no order to choose, no filters and no preview. The bar has
+how many there are. A page's menu holds only Open and Copy name.
 
 ## Menus
 

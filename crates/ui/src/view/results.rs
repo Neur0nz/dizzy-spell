@@ -42,6 +42,7 @@ pub(crate) fn results(app: &App, width: f32) -> El<'_> {
         column![
             or_empty(lead(app, row_w)),
             or_empty(other_block(app, &look, row_w, inner)),
+            or_empty(top_hits(app, &look, row_w, inner).filter(|_| over_empty(app))),
         ]
         .into()
     });
@@ -57,6 +58,11 @@ pub(crate) fn results(app: &App, width: f32) -> El<'_> {
 /// empty but unknown.)
 fn no_list(app: &App) -> bool {
     app.list.is_empty() || app.no_search()
+}
+
+/// Whether apps or pages of the settings stand over the empty state: no file has their name.
+pub(crate) fn over_empty(app: &App) -> bool {
+    no_list(app) && !app.home() && !app.no_search() && !app.top_hits().is_empty()
 }
 
 /// The height of the line over the results that is no file (`app::lead`), with the room around it.
@@ -190,11 +196,11 @@ fn other_height(app: &App) -> f32 {
     tk::SPACE_XS + other_heading_height() + rows.sum::<f32>() + line + heading_height()
 }
 
-/// Where top hit `k` ends, from the top of the first heading over them: "Apps" and "Top hits"
-/// stand over theirs.
+/// Where top hit `k` ends, from the top of the first heading over them: each kind has one over
+/// its own.
 fn top_hit_ends(app: &App, k: usize) -> f32 {
     let hits = &app.top_hits()[..=k];
-    let headings = 1 + usize::from(hits[0].app != hits[k].app);
+    let headings = 1 + hits.windows(2).filter(|w| w[0].of != w[1].of).count();
     let row = |(k, top): (usize, &crate::TopItem)| {
         above_row(
             app,
@@ -580,9 +586,13 @@ fn top_hits<'a>(app: &'a App, look: &Look, row_w: f32, inner: f32) -> Option<El<
     };
     let mut c = column![];
     for (k, top) in hits.iter().enumerate() {
-        // Apps come first, under their own heading, then the top hits of the index.
-        if k == 0 || top.app != hits[k - 1].app {
-            c = c.push(heading(if top.app { "Apps" } else { "Top hits" }));
+        // Each kind is under a heading of its own (`appcore::search::top_rows` has their order).
+        if k == 0 || top.of != hits[k - 1].of {
+            c = c.push(heading(match top.of {
+                Top::App => "Apps",
+                Top::Page => "System settings",
+                Top::Hit => "Top hits",
+            }));
         }
         let selected = app.top_at == Some(k) && !app.on_lead() && app.shows_selection();
         let (at, item) = (RowAt::Top(k), &top.item);
@@ -597,7 +607,9 @@ fn top_hits<'a>(app: &'a App, look: &Look, row_w: f32, inner: f32) -> Option<El<
             ..Padding::ZERO
         }));
     }
-    c = c.push(heading("All matches"));
+    if !no_list(app) {
+        c = c.push(heading("All matches"));
+    }
     Some(c.into())
 }
 
@@ -656,10 +668,10 @@ mod tests {
             let name = |i| format!("report-{i}.txt");
             (0..n).map(|i| item(&name(i), "/home", "report")).collect()
         };
-        let hit = |app: bool, k: usize| crate::TopItem {
+        let hit = |of: Top, k: usize| crate::TopItem {
             item: item(&format!("report-top-{k}.txt"), "/home", "report"),
             why: engine::Why::default(),
-            app,
+            of,
         };
         let nothing = |_: &mut App| {};
         // No room for the folder, which then stands under the selected name.
@@ -687,19 +699,34 @@ mod tests {
             usize,
             &'a dyn Fn(&mut App),
         );
-        let cases: [Case; 12] = [
+        let cases: [Case; 13] = [
             (4, 0, vec![], true, 0, &nothing),
             (3, 2, vec![], true, 0, &nothing),
             (6, 0, vec![], false, 0, &nothing),
-            (3, 0, vec![hit(false, 0)], true, 0, &nothing),
-            (3, 0, vec![hit(true, 0), hit(false, 1)], true, 0, &nothing),
+            (3, 0, vec![hit(Top::Hit, 0)], true, 0, &nothing),
+            (
+                3,
+                0,
+                vec![hit(Top::App, 0), hit(Top::Hit, 1)],
+                true,
+                0,
+                &nothing,
+            ),
+            (
+                3,
+                0,
+                vec![hit(Top::App, 0), hit(Top::Page, 1), hit(Top::Hit, 2)],
+                true,
+                0,
+                &nothing,
+            ),
             (3, 0, vec![], true, 2, &nothing),
             (4, 0, vec![], true, 0, &no_folder),
-            (3, 0, vec![hit(false, 0)], true, 0, &no_folder),
+            (3, 0, vec![hit(Top::Hit, 0)], true, 0, &no_folder),
             (4, 0, vec![], true, 0, &banner),
             (4, 0, vec![], true, 0, &long_banner),
             (3, 0, vec![], true, 0, &answer),
-            (2, 0, vec![hit(false, 0)], true, 0, &answer),
+            (2, 0, vec![hit(Top::Hit, 0)], true, 0, &answer),
         ];
         for (i, (n, close, top, header, other, more)) in cases.into_iter().enumerate() {
             let case = format!(
@@ -852,7 +879,7 @@ mod tests {
             app.top = vec![crate::TopItem {
                 item: item("quay.pdf", "/home/ada", "q"),
                 why: Default::default(),
-                app: false,
+                of: Top::Hit,
             }];
             see(&mut app, "top hits came");
             app.top.clear();
@@ -918,7 +945,7 @@ mod tests {
             app.top = vec![crate::TopItem {
                 item: item("notes.txt", "/home/ada", "notes"),
                 why: Default::default(),
-                app: false,
+                of: Top::Hit,
             }];
             let heights = [24.0, 28.0, 44.0, 56.0];
             let drags = [None, Some((7, 36.0)), Some((6, 60.0)), Some((9, 24.0))];
@@ -956,7 +983,7 @@ mod tests {
         let hit = |k: usize| crate::TopItem {
             item: item(&format!("notes-top-{k}.txt"), "/home/ada", "notes"),
             why: Default::default(),
-            app: k == 0,
+            of: if k == 0 { Top::App } else { Top::Hit },
         };
         app.top = (0..3).map(hit).collect();
         app.fit_list();

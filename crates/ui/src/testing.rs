@@ -163,7 +163,7 @@ pub(crate) fn top_hits(app: &App, paths: &[&str]) -> Message {
             .map(|p| TopItem {
                 item: Item::new(row(p), &[]),
                 why: engine::Why::default(),
-                app: false,
+                of: Top::Hit,
             })
             .collect(),
     }

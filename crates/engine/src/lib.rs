@@ -26,6 +26,7 @@ pub mod layout;
 mod limit;
 mod memory;
 mod overview;
+pub mod pages;
 mod pattern;
 mod prefault;
 mod profile;

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use engine::{ParseError, Query};
 
 use crate::filters::{self, Filter};
-use crate::suggest::{self, Offer, Source};
+use crate::suggest::{self, Lists, Offer, Source};
 
 #[derive(Debug, Clone, Default)]
 pub struct QueryLine {
@@ -22,8 +22,8 @@ pub struct QueryLine {
     pub past: Vec<String>,
     /// Suggestions being stepped through with Tab, until something else is typed.
     pub cycle: Option<Cycle>,
-    /// Whether the line may list the running programs (`procs::ask`): in the search window only.
-    pub programs: bool,
+    /// What the line may list in place of files.
+    pub lists: Lists,
 }
 
 /// Suggestions being stepped through with Tab: the choices, the one written in, and the
@@ -105,7 +105,7 @@ impl QueryLine {
         if self.cycle.is_some() {
             return None;
         }
-        suggest::offer(&self.text, &self.past, self.programs)
+        suggest::offer(&self.text, &self.past, self.lists)
     }
 
     /// The grey text after the caret: what taking the first suggestion adds.
@@ -127,7 +127,7 @@ impl QueryLine {
     /// it has no value yet (`owner:`), or a suggestion would complete it (`type:im`).
     pub fn completes(&self, word: &str) -> bool {
         let filter = |o: Offer| !matches!(o.source, Source::Past);
-        let offered = || suggest::offer(&self.text, &self.past, self.programs).is_some_and(filter);
+        let offered = || suggest::offer(&self.text, &self.past, self.lists).is_some_and(filter);
         self.text.ends_with(word) && (word.ends_with(':') || offered())
     }
 
@@ -149,7 +149,7 @@ impl QueryLine {
                 return Tab::Nothing;
             }
             self.cycle = None;
-            return match suggest::offer(&self.text, &self.past, self.programs) {
+            return match suggest::offer(&self.text, &self.past, self.lists) {
                 Some(o) => self.start_cycle(o),
                 None => Tab::Nothing,
             };

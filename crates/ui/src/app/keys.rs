@@ -7,7 +7,7 @@ impl App {
     pub(crate) fn set_text(&mut self, q: String) -> Task<Message> {
         // Pasted direction marks would keep a word from matching (see the function).
         self.line.text = data::without_direction_controls(&q).into_owned();
-        self.read_programs_name();
+        self.read_list_name();
         self.absorb_filters();
         if let Some(w) = &mut self.space {
             w.typing = true;
@@ -27,7 +27,7 @@ impl App {
             _ => format!("{query} "),
         };
         self.line.filters.clear();
-        self.read_programs_name();
+        self.read_list_name();
         self.absorb_filters();
     }
 

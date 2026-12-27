@@ -3,7 +3,7 @@
 //! line above the query. Tab writes the first in, and Tab again swaps in the next in place
 //! (`App::tab`); the arrows and Enter stay on the results.
 
-use crate::{filters, procs};
+use crate::{filters, pages, procs};
 use engine::FileType;
 
 /// Where the choices come from, which names the line above the query.
@@ -64,12 +64,35 @@ pub fn rest_after<'a>(typed: &str, text: &'a str) -> Option<&'a str> {
     Some(&text[at..])
 }
 
+/// What a query line may list in place of files: in the search window only.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Lists {
+    /// The running programs (`procs::ask`).
+    pub programs: bool,
+    /// The pages of the system's settings (`pages::ask`).
+    pub pages: bool,
+}
+
+impl Lists {
+    /// Whether `text` asks for one of them.
+    fn ask(self, text: &str) -> bool {
+        (self.programs && procs::ask(text).is_some()) || (self.pages && pages::ask(text).is_some())
+    }
+
+    /// The names to suggest for one that starts as `start`.
+    fn names(self, start: &str) -> impl Iterator<Item = &'static str> + '_ {
+        let pages = pages::NAME.starts_with(&start.to_ascii_lowercase());
+        let programs = procs::suggestions(start).filter(move |_| self.programs);
+        programs.chain((self.pages && pages).then_some(pages::NAME))
+    }
+}
+
 /// What to suggest for the query text `text`: the names of a filter being named, the values of
 /// one whose colon is written, or else past searches (best first) that hold each typed word at
-/// the start of one of theirs. `programs`: whether the line may list the
-/// running programs (`procs::ask`). None when there is nothing to offer.
-pub fn offer(text: &str, past: &[String], programs: bool) -> Option<Offer> {
-    if text.trim().is_empty() || text.starts_with('@') || (programs && procs::ask(text).is_some()) {
+/// the start of one of theirs. `lists`: what the line may list in place of files. None when
+/// there is nothing to offer.
+pub fn offer(text: &str, past: &[String], lists: Lists) -> Option<Offer> {
+    if text.trim().is_empty() || text.starts_with('@') || lists.ask(text) {
         return None;
     }
     let last = filters::spans(text).pop().filter(|r| r.end == text.len());
@@ -77,9 +100,8 @@ pub fn offer(text: &str, past: &[String], programs: bool) -> Option<Offer> {
         let word = &text[r.clone()];
         let before = &text[..r.start];
         if let Some(rest) = filters::pending(word) {
-            // Only a line that begins with it lists programs.
-            let listed = programs && before.trim().is_empty();
-            let names = procs::suggestions(rest).filter(|_| listed);
+            // Only a line that begins with one lists something else.
+            let names = lists.names(rest).filter(|_| before.trim().is_empty());
             let choices: Vec<Choice> = engine::layout::filter_suggestions(rest)
                 .into_iter()
                 .chain(names)
@@ -230,7 +252,7 @@ mod tests {
 
     #[test]
     fn past_searches_that_go_on_from_the_words_come_first() {
-        let o = offer("inv", &past(), false).unwrap();
+        let o = offer("inv", &past(), Lists::default()).unwrap();
         assert_eq!(o.source, Source::Past);
         assert_eq!(o.ghost("inv"), Some("oice 2025"));
         assert_eq!(
@@ -238,27 +260,29 @@ mod tests {
             ["invoice 2025", "inventory ext:xlsx ", "Invoices scan"]
         );
         // Words in another order still find it, but it cannot be grey text.
-        let o = offer("2025 inv", &past(), false).unwrap();
+        let o = offer("2025 inv", &past(), Lists::default()).unwrap();
         assert_eq!(texts(Some(o.clone())), ["invoice 2025"]);
         assert_eq!(o.ghost("2025 inv"), None);
         // Case aside, the grey text keeps the past search's own letters.
         assert_eq!(
-            offer("INVOICES", &past(), false).unwrap().ghost("INVOICES"),
+            offer("INVOICES", &past(), Lists::default())
+                .unwrap()
+                .ghost("INVOICES"),
             Some(" scan")
         );
     }
 
     #[test]
     fn nothing_is_offered_for_what_is_typed_already_or_for_nothing() {
-        assert_eq!(offer("report", &past(), false), None);
-        assert_eq!(offer("  ", &past(), false), None);
-        assert_eq!(offer("@inv", &past(), false), None);
-        assert_eq!(offer("zebra", &past(), false), None);
+        assert_eq!(offer("report", &past(), Lists::default()), None);
+        assert_eq!(offer("  ", &past(), Lists::default()), None);
+        assert_eq!(offer("@inv", &past(), Lists::default()), None);
+        assert_eq!(offer("zebra", &past(), Lists::default()), None);
     }
 
     #[test]
     fn a_leading_colon_offers_filter_names() {
-        let o = offer("report :d", &past(), false).unwrap();
+        let o = offer("report :d", &past(), Lists::default()).unwrap();
         assert_eq!(o.source, Source::Names);
         assert_eq!(
             texts(Some(o.clone())),
@@ -269,35 +293,47 @@ mod tests {
             None,
             "the colon moves, so no grey text"
         );
-        assert_eq!(offer("report :zz", &past(), false), None);
+        assert_eq!(offer("report :zz", &past(), Lists::default()), None);
     }
 
     #[test]
     fn a_filter_with_its_colon_offers_its_values_used_ones_first() {
-        let o = offer("report ext:", &past(), false).unwrap();
+        let o = offer("report ext:", &past(), Lists::default()).unwrap();
         assert_eq!(o.source, Source::Values("ext"));
         assert_eq!(o.choices[0].text, "report ext:xlsx");
         assert_eq!(o.choices[1].text, "report ext:pdf");
         assert_eq!(o.ghost("report ext:"), Some("xlsx"));
         assert_eq!(
-            texts(offer("ext:p", &past(), false)),
+            texts(offer("ext:p", &past(), Lists::default())),
             ["ext:pdf", "ext:png", "ext:pptx"]
         );
-        assert_eq!(offer("type:", &past(), false).unwrap().choices.len(), 6);
-        assert_eq!(texts(offer("tp:a", &past(), false)), ["tp:app"]);
         assert_eq!(
-            texts(offer("size:>1", &past(), false)),
+            offer("type:", &past(), Lists::default())
+                .unwrap()
+                .choices
+                .len(),
+            6
+        );
+        assert_eq!(texts(offer("tp:a", &past(), Lists::default())), ["tp:app"]);
+        assert_eq!(
+            texts(offer("size:>1", &past(), Lists::default())),
             ["size:>1mb", "size:>10mb", "size:>100mb", "size:>1gb"]
         );
         // A value typed in full is not offered again; a name with no values offers nothing.
-        assert_eq!(texts(offer("dm:7d", &past(), false)), Vec::<String>::new());
-        assert_eq!(offer("owner:", &past(), false), None);
+        assert_eq!(
+            texts(offer("dm:7d", &past(), Lists::default())),
+            Vec::<String>::new()
+        );
+        assert_eq!(offer("owner:", &past(), Lists::default()), None);
     }
 
     #[test]
     fn every_value_offered_is_a_filter_the_window_reads() {
         for name in ["ext", "type", "tp", "dm", "dc", "da", "size"] {
-            for c in offer(&format!("{name}:"), &past(), false).unwrap().choices {
+            for c in offer(&format!("{name}:"), &past(), Lists::default())
+                .unwrap()
+                .choices
+            {
                 assert!(engine::parse(&c.text, 0).is_ok(), "{}", c.text);
                 if name != "dc" && name != "da" {
                     assert!(filters::Filter::parse(&c.text).is_some(), "{}", c.text);
@@ -307,12 +343,24 @@ mod tests {
     }
 
     #[test]
-    fn only_a_line_that_may_list_programs_is_offered_their_names() {
-        let listed = |text: &str, programs| {
-            let o = offer(text, &past(), programs);
-            o.is_some_and(|o| o.choices.iter().any(|c| c.label == "ps:"))
+    fn only_a_line_that_may_list_something_else_is_offered_its_names() {
+        let listed = |text: &str, label: &str, programs, pages| {
+            let o = offer(text, &past(), Lists { programs, pages });
+            o.is_some_and(|o| o.choices.iter().any(|c| c.label == label))
         };
-        assert!(listed(":", true) && listed(":p", true));
-        assert!(!listed(":", false) && !listed("report :", true));
+        for (label, start, programs, pages) in [
+            ("ps:", ":p", true, false),
+            ("settings:", ":set", false, true),
+        ] {
+            assert!(listed(":", label, programs, pages), "{label}");
+            assert!(listed(start, label, programs, pages), "{label}");
+            assert!(!listed(":", label, !programs, !pages), "{label}");
+            assert!(!listed("report :", label, true, true), "{label}");
+        }
+        let both = Lists {
+            programs: true,
+            pages: true,
+        };
+        assert_eq!(offer("settings:wi", &["settings:wifi".into()], both), None);
     }
 }

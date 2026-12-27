@@ -87,7 +87,8 @@ impl App {
     /// Whether the header stands over the results: only while rows show, not over the first view
     /// or an empty list.
     pub fn header_shows(&self) -> bool {
-        self.headed() && !self.home() && self.list.row_count() > 0
+        let files = !self.home() && self.asks_pages().is_none();
+        self.headed() && files && self.list.row_count() > 0
     }
 
     /// The selected row's folder shows under it where there is no room for the column, and the list
@@ -318,7 +319,7 @@ mod tests {
         app.top = vec![TopItem {
             item: long,
             why: Default::default(),
-            app: false,
+            of: Top::Hit,
         }];
         app.fit_list();
         assert!(app.widest(&app.table_now(), Column::Name).unwrap() > 2.0 * before);

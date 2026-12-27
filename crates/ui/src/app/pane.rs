@@ -144,14 +144,14 @@ impl App {
     }
 
     /// Whether the selected entry gets a preview read (a folder's is what it holds): not an
-    /// app or an app's launcher (no file a person wants to read; in the first view, an opened
+    /// app, an app's launcher or a page of the settings (no file a person wants to read; in the first view, an opened
     /// app is its launcher). The pane shows their actions at once rather than waiting.
     pub fn previewable(&self) -> bool {
-        let app = self.selected_top().is_some_and(|t| t.app);
+        let app = self.selected_top().is_some_and(|t| t.of != Top::Hit);
         let home = self.home();
         self.selected_item().is_some_and(|i| {
             let r = &i.row;
-            !app && !(home && engine::apps::is_launcher(&r.path))
+            !app && !i.page && !(home && engine::apps::is_launcher(&r.path))
         })
     }
 
@@ -333,8 +333,11 @@ impl App {
         self.shown = p;
     }
 
-    /// Show or hide the preview pane.
+    /// Show or hide the preview pane, where there is one.
     pub(crate) fn toggle_preview(&mut self) -> Task<Message> {
+        if !self.lists_files() {
+            return Task::none();
+        }
         let on = self.preview_on();
         self.preview = Some(!on);
         // Beside the list it slides; over it (a narrow window) it just shows.

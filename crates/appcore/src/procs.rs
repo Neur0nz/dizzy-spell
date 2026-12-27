@@ -12,6 +12,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use engine::layout::Pair;
+
+use crate::pages;
 pub use procs::{holders, Id, No, Process, Reader, Snapshot};
 
 /// Whether this system's programs can be listed: not a phone's, which shows an app only itself.
@@ -99,17 +101,27 @@ pub fn using(path: &Path) -> String {
     format!("{USING}:\"{}\"", path.display())
 }
 
-/// Why `line` cannot be answered outside the window, if it lists programs.
+/// Why `line` cannot be answered outside the window, if it lists programs or the pages of the
+/// system's settings.
 pub fn only_in_window(line: &str) -> Option<String> {
-    let name = &line[..ask(line)?.name.1];
-    let name = name.trim_start();
-    Some(format!("{name} lists what is running in the window only"))
+    let (end, what) = match (ask(line), pages::ask(line)) {
+        (Some(a), _) => (a.name.1, "what is running"),
+        (_, Some(a)) => (a.name.1, "the pages of the system's settings"),
+        _ => return None,
+    };
+    let name = line[..end].trim_start();
+    Some(format!("{name} lists {what} in the window only"))
 }
 
 /// Rewrite the name at the start of `line` as `ask` reads it: typed on the other keyboard layout
 /// of `pair` (`פד:` is `ps:`), or with a colon before it as filters may be (`:ps:`). The words
 /// after it stay: they may be in either language (`List::search`).
 pub fn read_name(line: &mut String, pair: Option<&Pair>) {
+    read_own_name(line, pair, &NAMES.map(|(n, _)| n));
+}
+
+/// `read_name` for the `names` of any list that takes the place of files.
+pub(crate) fn read_own_name(line: &mut String, pair: Option<&Pair>, names: &[&str]) {
     let start = line.len() - line.trim_start().len();
     let rest = &line[start..];
     let bare = rest.strip_prefix(':').unwrap_or(rest);
@@ -117,8 +129,8 @@ pub fn read_name(line: &mut String, pair: Option<&Pair>) {
         return;
     };
     let latin = pair.map_or_else(|| name.to_string(), |p| p.to_latin(name));
-    let known = |n: &(&str, Enter)| latin.eq_ignore_ascii_case(n.0);
-    if (bare.len() < rest.len() || latin != name) && NAMES.iter().any(known) {
+    let known = |n: &&str| latin.eq_ignore_ascii_case(n);
+    if (bare.len() < rest.len() || latin != name) && names.iter().any(known) {
         let end = start + (rest.len() - bare.len()) + name.len();
         line.replace_range(start..end, &latin);
     }
@@ -1010,6 +1022,7 @@ mod tests {
         let told = only_in_window(" ps: fox").unwrap();
         assert_eq!(told, "ps: lists what is running in the window only");
         assert_eq!(only_in_window("fox ps:"), None);
+        assert!(only_in_window("settings:wifi").is_some_and(|w| w.starts_with("settings: ")));
     }
 
     #[test]

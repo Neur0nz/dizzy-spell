@@ -95,6 +95,13 @@ fn run_as_admin(path: &Path, name: &str) -> Acted {
 /// Check the entry still exists (the engine's check), then carry out `action`. Blocks: run it
 /// off the interface thread.
 pub(crate) fn act(action: Action, row: &Row) -> Acted {
+    // Nor has a page of Windows' Settings, but its name.
+    if engine::pages::is_link(&row.path) && action != Action::CopyName {
+        return match action {
+            Action::Open => start_app(&row.path, &row.name),
+            _ => Acted::Notice(Some(format!("{} is a page of the settings", row.name))),
+        };
+    }
     // An app may have no file (Windows).
     if engine::apps::is_launcher(&row.path) {
         let shell = row
