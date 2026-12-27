@@ -14,7 +14,7 @@ download: its release was locked before the files were attached. 0.5.1 is the sa
 ## [0.7.0] - 2026-12-27
 
 The Windows key alone can open the search, text on Windows is drawn by Windows itself, and the
-window keeps still while you type. An old NAS that serves badly is listed much faster.
+window keeps still while you type. An old NAS that serves badly is left to Windows' own listing.
 
 ### Added
 - **The Windows key opens the search,** if you turn on "Open search with the Windows key" in
@@ -34,8 +34,8 @@ window keeps still while you type. An old NAS that serves badly is listed much f
 ### Fixed
 - **Slow listing on an old NAS,** on Windows. "Fast share listing" now leaves a server that goes
   silent, keeps dropping the connection or fails every folder to Windows' own listing for a while,
-  by itself, and tries it again later. One that allows few requests at once is asked in a better
-  way: in a test with an old Samba server, 8,000 folders took 7 seconds, down from 51 (#35).
+  by itself, and tries it again later. One that allows few requests at once is listed faster: in a
+  test with an old version of Samba, 8,000 folders took 7 seconds, down from 51 (#35).
 - Parts of the window no longer move while you type: the order button in the bottom bar, the field
   of the Actions menu, the preview under its folder names, and the results, which the top hits could
   push down a moment after they showed (#33).
