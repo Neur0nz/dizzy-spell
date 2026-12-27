@@ -479,27 +479,38 @@ mod tests {
     #[test]
     fn header_fields_and_flags_nobody_knows_leave_the_bus_connected() {
         let signal = |flags: u8, odd: Option<Vec<u8>>| {
-            let mut fields = vec![
+            let mut fields = Vec::from_iter(odd);
+            fields.extend([
                 field(1, "o", &string("/a")),
                 field(2, "s", &string("a.b")),
                 field(3, "s", &string("Odd")),
-            ];
-            fields.extend(odd);
+            ]);
             message(4, flags, &fields, None)
         };
-        // {"k": a file descriptor}: 16 bytes, their number before them and 4 to align them.
-        let mut dict = vec![16, 0, 0, 0, 0, 0, 0, 0];
-        dict.extend(string("k"));
-        dict.extend(b"\x01h\0\0\0\0\x03\0\0\0");
-        for (what, odd) in [
-            ("a string", signal(0, Some(field(10, "s", &string("x"))))),
-            // No such descriptor came with the message; the bus does not look.
+        // Arrays in each other, the last one empty: of each, how many bytes it holds.
+        let deep = format!("{}y", "a".repeat(32));
+        let lengths: Vec<u8> = (0..32u32)
+            .rev()
+            .flat_map(|n| (4 * n).to_le_bytes())
+            .collect();
+        // With whether the app hears of it. It need not of the last two, which the bus lets by.
+        for (what, odd, heard_of) in [
+            ("a flag", signal(0x81, None), true),
             (
-                "a descriptor",
-                signal(0, Some(field(200, "h", &[7, 0, 0, 0]))),
+                "a string",
+                signal(0, Some(field(10, "s", &string("x")))),
+                true,
             ),
-            ("a dict", signal(0, Some(field(11, "a{sv}", &dict)))),
-            ("a flag", signal(0x81, None)),
+            (
+                "a file descriptor that did not come",
+                signal(0, Some(field(200, "h", &[7, 0, 0, 0]))),
+                false,
+            ),
+            (
+                "as many arrays in each other as may be",
+                signal(0, Some(field(11, &deep, &lengths))),
+                false,
+            ),
         ] {
             let (ours, bus) = std::os::unix::net::UnixStream::pair().unwrap();
             let bus = std::thread::spawn(move || a_bus(bus, &odd));
@@ -511,9 +522,12 @@ mod tests {
                 let said = app.call_method(None::<&str>, "/a", Some("a.b"), "Ask", &());
                 let said = said.unwrap_or_else(|e| panic!("{what}: {e}"));
                 assert_eq!(said.body().deserialize::<&str>().unwrap(), ":1.7");
-                let odd = heard.next().unwrap().unwrap();
-                assert_eq!(odd.header().member().unwrap(), "Odd", "{what}");
-                heard.next().unwrap().unwrap(); // the answer
+                if heard_of {
+                    let odd = heard.next().unwrap().unwrap();
+                    assert_eq!(odd.header().member().unwrap(), "Odd", "{what}");
+                }
+                let answer = heard.next().unwrap().unwrap();
+                assert_eq!(answer.message_type(), message::Type::MethodReturn, "{what}");
             }
             drop((heard, app));
             // Ends as the app goes.

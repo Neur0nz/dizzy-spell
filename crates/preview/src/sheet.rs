@@ -247,7 +247,7 @@ fn grid_of<R: Read + Seek, F: Read + Seek>(
 /// have calamine copy one long text many times over: only a limit on the process would stop that.
 ///
 /// An .xls is no zip and passes: calamine holds all the cells between the first and the last of
-/// each of its sheets.
+/// each of its sheets, up to 100 million.
 fn within_reason(path: &Path) -> Result<Option<Vec<u8>>> {
     /// The copy holds this many cut parts at most.
     const MOST_LONG: usize = 4;

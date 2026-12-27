@@ -1,6 +1,6 @@
 use serde::{
     Deserialize, Deserializer, Serialize, Serializer,
-    de::{DeserializeSeed, Error, IgnoredAny, MapAccess, SeqAccess, Unexpected, Visitor},
+    de::{Error, IgnoredAny, SeqAccess, Unexpected, Visitor},
     ser::{SerializeSeq, SerializeStruct},
 };
 use std::{borrow::Cow, num::NonZeroU32};
@@ -199,90 +199,14 @@ impl<'de> Visitor<'de> for FieldVisitor {
                 ));
             }
             FieldCode::Unknown => visitor
-                .next_element_seed(Skip(&Signature::Variant))?
-                .map(|()| None),
+                .next_element::<IgnoredAny>()?
+                .map(|_| None),
             _ => visitor.next_element()?.map(Some),
         };
 
         value
             .map(|value| Field(code, value))
             .ok_or_else(|| V::Error::invalid_length(1, &self))
-    }
-}
-
-/// Goes past a value of this signature without looking at what it holds.
-///
-/// `IgnoredAny` would do, but for file descriptors: one that did not come with the message is an
-/// error to it, and the bus passes an unknown field that names one on unchecked.
-#[derive(Clone, Copy)]
-struct Skip<'s>(&'s Signature);
-
-impl<'de> DeserializeSeed<'de> for Skip<'_> {
-    type Value = ();
-
-    fn deserialize<D>(self, deserializer: D) -> Result<(), D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        match self.0 {
-            Signature::Variant | Signature::Array(_) | Signature::Structure(_) => {
-                deserializer.deserialize_seq(self)
-            }
-            Signature::Dict { .. } => deserializer.deserialize_map(self),
-            #[cfg(unix)]
-            Signature::Fd => deserializer.deserialize_u32(IgnoredAny).map(|_| ()),
-            _ => deserializer.deserialize_ignored_any(IgnoredAny).map(|_| ()),
-        }
-    }
-}
-
-impl<'de> Visitor<'de> for Skip<'_> {
-    type Value = ();
-
-    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "a value of signature `{}`", self.0)
-    }
-
-    fn visit_seq<V>(self, mut visitor: V) -> Result<(), V::Error>
-    where
-        V: SeqAccess<'de>,
-    {
-        match self.0 {
-            Signature::Variant => {
-                let signature = visitor
-                    .next_element::<Signature>()?
-                    .ok_or_else(|| V::Error::invalid_length(0, &self))?;
-                visitor
-                    .next_element_seed(Skip(&signature))?
-                    .ok_or_else(|| V::Error::invalid_length(1, &self))
-            }
-            Signature::Structure(fields) => {
-                for (i, field) in fields.iter().enumerate() {
-                    visitor
-                        .next_element_seed(Skip(field))?
-                        .ok_or_else(|| V::Error::invalid_length(i, &self))?;
-                }
-                Ok(())
-            }
-            Signature::Array(item) => {
-                while visitor.next_element_seed(Skip(item))?.is_some() {}
-                Ok(())
-            }
-            _ => Err(V::Error::invalid_type(Unexpected::Seq, &self)),
-        }
-    }
-
-    fn visit_map<V>(self, mut visitor: V) -> Result<(), V::Error>
-    where
-        V: MapAccess<'de>,
-    {
-        let Signature::Dict { key, value } = self.0 else {
-            return Err(V::Error::invalid_type(Unexpected::Map, &self));
-        };
-        while visitor.next_key_seed(Skip(key))?.is_some() {
-            visitor.next_value_seed(Skip(value))?;
-        }
-        Ok(())
     }
 }
 

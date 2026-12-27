@@ -96,6 +96,30 @@ pub trait ReadHalf: std::fmt::Debug + Send + Sync + 'static {
         already_received_bytes: &mut Vec<u8>,
         #[cfg(unix)] already_received_fds: &mut Vec<OwnedFd>,
     ) -> crate::Result<Message> {
+        loop {
+            let message = self
+                .receive_readable(
+                    seq,
+                    already_received_bytes,
+                    #[cfg(unix)]
+                    already_received_fds,
+                )
+                .await?;
+            if let Some(message) = message {
+                return Ok(message);
+            }
+        }
+    }
+
+    /// The next message, or `None` for one whose header fields could not be read. All of it is
+    /// off the socket then, so the one after it can be.
+    #[doc(hidden)]
+    async fn receive_readable(
+        &mut self,
+        seq: u64,
+        already_received_bytes: &mut Vec<u8>,
+        #[cfg(unix)] already_received_fds: &mut Vec<OwnedFd>,
+    ) -> crate::Result<Option<Message>> {
         #[cfg(unix)]
         let mut fds = vec![];
         let mut bytes = if already_received_bytes.len() < MIN_MESSAGE_SIZE {
@@ -195,7 +219,9 @@ pub trait ReadHalf: std::fmt::Debug + Send + Sync + 'static {
             let ctxt = Context::new_dbus(endian, PRIMARY_HEADER_SIZE);
             let encoded_fields =
                 serialized::Data::new(&bytes[PRIMARY_HEADER_SIZE..header_len], ctxt);
-            let fields: crate::message::Fields<'_> = encoded_fields.deserialize()?.0;
+            let Ok((fields, _)) = encoded_fields.deserialize::<crate::message::Fields<'_>>() else {
+                return Ok(None);
+            };
             let num_required_fds = match fields.unix_fds {
                 Some(num_fds) => num_fds as usize,
                 _ => 0,
@@ -218,7 +244,11 @@ pub trait ReadHalf: std::fmt::Debug + Send + Sync + 'static {
         let bytes = serialized::Data::new_fds(bytes, ctxt, fds);
         #[cfg(not(unix))]
         let bytes = serialized::Data::new(bytes, ctxt);
-        Message::from_raw_parts(bytes, seq)
+        match Message::from_raw_parts(bytes, seq) {
+            Ok(message) => Ok(Some(message)),
+            Err(crate::Error::Variant(_)) => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 
     /// Attempt to receive bytes from the socket.

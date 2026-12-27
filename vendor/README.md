@@ -379,12 +379,14 @@ cargo-deny does not look at a crate in this folder, so nothing warns of a later 
 
 - `src/message/field_code.rs` and `src/message/fields.rs`: a header field with a code that zbus does
   not know is skipped, as the D-Bus specification has it. Upstream took the message for a broken one
-  and stopped reading, so any program on the session's bus could end the app's connection, and with
-  it the tray icon, the screen reader's and the desktop's answers. Code 0 is still an error.
-  Its value is gone past by its signature alone (`Skip`): a field that names a file descriptor the
-  message did not bring would otherwise be an error still, and the bus passes one on.
+  and stopped reading, so another program on the session's bus could end the app's connection, and
+  with it the tray icon, the screen reader's and the desktop's answers. Code 0 is still an error.
+- `src/connection/socket/mod.rs` (`receive_readable`): a message whose header fields cannot be read
+  is dropped, and the next one read. zvariant 5 still fails on some that are allowed: an unknown
+  field that names a file descriptor the message did not bring, or one that nests 32 arrays.
 - `src/message/header.rs`, `known_flags`: a flag that zbus does not know is left out of the message's.
-  Upstream stopped reading there too.
+  Upstream stopped reading there too, and this one every bus passes on; unknown fields only some do
+  (dbus-broker, and dbus-daemon before 1.13).
 
 ## tesseract and leptonica
 

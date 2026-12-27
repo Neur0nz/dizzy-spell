@@ -13,12 +13,12 @@ updates:
     groups:
       cargo-minor:
         update-types: [minor, patch]
-    # vendor/ holds patched iced and winit copies; they move with the iced upgrade, by hand.
+    # vendor/ holds patched iced and winit copies; they move with the iced upgrade, by hand,
+    # and a zbus one, until the libraries that ask for zbus 5 have moved to 6.9.
     ignore:
       - dependency-name: "iced*"
       - dependency-name: "winit"
       - dependency-name: "cryoglyph"
-      # vendor/ too, until the libraries that ask for zbus 5 have moved to 6.9.
       - dependency-name: "zbus"
       # What iced reads Markdown with: crates/ui measures with the same version what iced will read.
       - dependency-name: "pulldown-cmark"
