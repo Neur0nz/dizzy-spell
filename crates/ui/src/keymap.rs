@@ -46,10 +46,13 @@ pub(crate) fn on_event(
                 // Android's Back key goes back as Esc does.
                 Key::Named(Named::Escape | Named::BrowserBack | Named::GoBack) => Press::Esc,
                 Key::Named(Named::F12) => Press::F12,
+                Key::Named(Named::F3) if modifiers.shift() => Press::ShiftF3,
+                Key::Named(Named::F3) => Press::F3,
                 Key::Named(Named::ContextMenu) => Press::Menu,
                 Key::Named(Named::F10) if modifiers.shift() => Press::Menu,
                 Key::Named(Named::Enter) if ctrl && modifiers.shift() => Press::CtrlShiftEnter,
                 Key::Named(Named::Enter) if ctrl => Press::CtrlEnter,
+                Key::Named(Named::Enter) if modifiers.shift() => Press::ShiftEnter,
                 Key::Named(Named::Enter) => Press::Enter,
                 Key::Named(Named::Tab) if !ctrl && !modifiers.shift() => Press::Tab,
                 Key::Named(Named::Tab) if !ctrl => Press::ShiftTab,

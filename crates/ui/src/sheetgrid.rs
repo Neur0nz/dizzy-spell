@@ -18,7 +18,7 @@ use iced::advanced::widget::{tree, Tree, Widget};
 use iced::alignment::Vertical;
 use iced::{mouse, Border, Color, Element, Font, Length, Pixels, Point, Rectangle, Size};
 
-use crate::found::Find;
+use crate::found::{At, Find, Marking};
 use crate::tokens::Tokens;
 
 type Paragraph = <iced::Renderer as text::Renderer>::Paragraph;
@@ -166,13 +166,16 @@ fn span(edges: &[f32], from: f32, to: f32) -> (usize, usize) {
     (a, b.max(a))
 }
 
+/// Where the matches in a cell are, each with whether it is the current one.
+type Marks = Vec<(Rectangle, bool)>;
+
 /// The cells with a match drawn so far, laid out. A renderer draws a paragraph after the widget
 /// is done, so it has to be kept.
 #[derive(Default)]
 struct Marked {
     of: Option<Of>,
-    /// By row and column: the text, and where in it the matches are.
-    cells: HashMap<(u32, u32), (Paragraph, Vec<Rectangle>)>,
+    /// By row and column.
+    cells: HashMap<(u32, u32), (Paragraph, Marks)>,
 }
 
 /// What `Marked` holds for: the sheet by its address, and what else tells how a cell looks.
@@ -180,6 +183,7 @@ struct Marked {
 struct Of {
     sheet: usize,
     find: Find,
+    on: Option<(usize, usize)>,
     ink: Color,
     fonts: Version,
 }
@@ -190,12 +194,12 @@ const KEEP_MARKED: usize = 2_000;
 pub struct Grid<'a> {
     drawn: &'a Drawn,
     t: Tokens,
-    find: &'a Find,
+    marking: Marking<'a>,
 }
 
-/// `drawn`, with what `find` finds in its cells marked.
-pub fn grid<'a>(drawn: &'a Drawn, t: Tokens, find: &'a Find) -> Grid<'a> {
-    Grid { drawn, t, find }
+/// `drawn`, with what `marking` says marked in its cells.
+pub fn grid<'a>(drawn: &'a Drawn, t: Tokens, marking: Marking<'a>) -> Grid<'a> {
+    Grid { drawn, t, marking }
 }
 
 /// Light text on a dark fill, dark on a light one.
@@ -232,18 +236,19 @@ impl Grid<'_> {
         }
     }
 
-    /// A cell's text laid out from its left with `hits` marked, and where in it those are.
+    /// A cell's text laid out from its left with `hits` marked, `on` as the current one, and where
+    /// in it those are.
     fn marked(
         &self,
         p: &Placed,
-        hits: &[(usize, usize)],
+        (hits, on): (&[(usize, usize)], Option<usize>),
         width: f32,
         ink: Color,
-    ) -> (Paragraph, Vec<Rectangle>) {
+    ) -> (Paragraph, Marks) {
         let look = &self.drawn.looks[p.look as usize];
         let spans: Vec<text::Span<'_, (), Font>> =
             vec![text::Span::new(p.text.as_str()).color(ink)];
-        let (spans, marked) = crate::found::mark_at(self.t, spans, hits);
+        let (spans, marked) = crate::found::mark_at(self.t, spans, hits, on);
         let para = Paragraph::with_spans(text::Text {
             content: spans.as_slice(),
             bounds: Size::new(width, UNBOUNDED),
@@ -259,7 +264,11 @@ impl Grid<'_> {
                 text::Wrapping::None
             },
         });
-        let marks = marked.iter().flat_map(|&i| para.span_bounds(i)).collect();
+        let bounds = |&(i, on): &(usize, bool)| {
+            let bounds = para.span_bounds(i).into_iter();
+            bounds.map(move |b| (b, on))
+        };
+        let marks = marked.iter().flat_map(bounds).collect();
         (para, marks)
     }
 
@@ -351,7 +360,8 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Grid<'_> {
         let mut marked = tree.state.downcast_ref::<RefCell<Marked>>().borrow_mut();
         let of = Of {
             sheet: std::ptr::from_ref(d) as usize,
-            find: self.find.clone(),
+            find: self.marking.find.clone(),
+            on: self.marking.on.map(|at| (at.row, at.nth)),
             ink: t.match_ink,
             fonts: current_version(),
         };
@@ -447,11 +457,13 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Grid<'_> {
                 };
                 let ink = self.ink(look, p.ink);
                 let hits = match kept.contains_key(&(p.row, p.col)) {
-                    false => self.find.all(&p.text),
+                    false => self.marking.find.all(&p.text),
                     true => Vec::new(),
                 };
                 if !hits.is_empty() {
-                    let marked = self.marked(p, &hits, width, ink);
+                    let cell = |at: &At| d.cells.get(at.row).is_some_and(|c| std::ptr::eq(c, p));
+                    let on = self.marking.on.filter(cell).map(|at| at.nth);
+                    let marked = self.marked(p, (&hits, on), width, ink);
                     kept.insert((p.row, p.col), marked);
                 }
                 let content = text::Text {
@@ -491,10 +503,10 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Grid<'_> {
                         },
                     );
                     renderer.with_layer(clip, |renderer| {
-                        for mark in marks {
+                        for (mark, on) in marks {
                             let mark = Quad {
                                 bounds: *mark + (corner - Point::ORIGIN),
-                                border: crate::styles::hit_edge(),
+                                border: crate::styles::hit_edge(t, *on),
                                 ..Quad::default()
                             };
                             renderer.fill_quad(mark, t.match_bg);

@@ -25,7 +25,7 @@ use iced::{
     keyboard, mouse, window, Element, Event, Length, Pixels, Point, Rectangle, Size, Vector,
 };
 
-use crate::found::{scrolled, At, Find, Goal};
+use crate::found::{scrolled, At, Goal, Marking};
 use crate::preview::{Lines, Run};
 use crate::tokens::{self as tk, Tokens};
 use crate::wrap::forward;
@@ -69,21 +69,21 @@ pub struct View<'a, Message> {
     file: u64,
     t: Tokens,
     on_need: Box<dyn Fn(usize, usize) -> Message + 'a>,
-    /// What is marked, where the first match is, and a number for these words in this file: the
-    /// view scrolls there once for each.
-    find: &'a Find,
+    /// What is marked, where the match to show is, and a number for this match of these words in
+    /// this file: the view scrolls there once for each.
+    marking: Marking<'a>,
     at: Option<At>,
     goal: u64,
 }
 
 /// The lines of `lines` in a view that scrolls; `on_need(first, last)` asks for the window
-/// around lines `first..=last` when the view nears the end of the one it has. What `find` finds
+/// around lines `first..=last` when the view nears the end of the one it has. What `marking` says
 /// is marked, and for each new `goal` it scrolls to the match given with it.
 pub fn view<'a, Message: 'a>(
     lines: &'a Lines,
     file: u64,
     t: Tokens,
-    find: &'a Find,
+    marking: Marking<'a>,
     (goal, at): (u64, Option<At>),
     on_need: impl Fn(usize, usize) -> Message + 'a,
 ) -> Element<'a, Message> {
@@ -92,7 +92,7 @@ pub fn view<'a, Message: 'a>(
         file,
         t,
         on_need: Box::new(on_need),
-        find,
+        marking,
         at,
         goal,
     })
@@ -156,8 +156,8 @@ struct Paras {
 
 struct Laid {
     para: P,
-    /// Where in it the marked words are.
-    marks: Vec<Rectangle>,
+    /// Where in it the marked words are, and which are of the current match.
+    marks: Vec<(Rectangle, bool)>,
 }
 
 impl Paras {
@@ -174,7 +174,7 @@ impl Paras {
     }
 
     /// Line `i` of `lines`, which has it, laid out unless it is already.
-    fn line(&mut self, i: usize, lines: &Lines, find: &Find, t: Tokens) -> &Laid {
+    fn line(&mut self, i: usize, lines: &Lines, marking: Marking<'_>, t: Tokens) -> &Laid {
         self.laid.entry(i).or_insert_with(|| {
             let runs = &lines.lines[i - lines.start];
             self.chars += chars(runs);
@@ -182,9 +182,13 @@ impl Paras {
                 .iter()
                 .map(|r| text::Span::new(r.text.as_str()).color_maybe(r.color))
                 .collect();
-            let (spans, marked) = crate::found::mark_at(t, spans, &hits(i, lines, find));
+            let (hits, on) = hits(i, lines, marking);
+            let (spans, marked) = crate::found::mark_at(t, spans, &hits, on);
             let para = P::with_spans(text_of(spans.as_slice()));
-            let marks = marked.iter().flat_map(|&k| para.span_bounds(k));
+            let marks = marked.iter().flat_map(|&(k, on)| {
+                let bounds = para.span_bounds(k).into_iter();
+                bounds.map(move |b| (b, on))
+            });
             Laid {
                 marks: marks.collect(),
                 para,
@@ -218,14 +222,16 @@ fn chars(runs: &[Run]) -> usize {
     runs.iter().map(|r| r.text.len()).sum()
 }
 
-/// Where in line `i` the matches are: of one that goes on over lines, what is in this one.
-fn hits(i: usize, lines: &Lines, find: &Find) -> Vec<(usize, usize)> {
+/// Where in line `i` the matches are, of one that goes on over lines what is in this one, and
+/// which of them is the current one.
+fn hits(i: usize, lines: &Lines, marking: Marking<'_>) -> (Vec<(usize, usize)>, Option<usize>) {
+    let find = marking.find;
     if find.is_empty() {
-        return Vec::new();
+        return (Vec::new(), None);
     }
     let on = find.lines_on();
     let mut text = String::new();
-    let mut own = 0..0;
+    let (mut own, mut current) = (0..0, 0..0);
     for k in (i.saturating_sub(on)..=i + on).filter(|&k| lines.has(k)) {
         let from = text.len();
         let runs = &lines.lines[k - lines.start];
@@ -233,12 +239,24 @@ fn hits(i: usize, lines: &Lines, find: &Find) -> Vec<(usize, usize)> {
         if k == i {
             own = from..text.len();
         }
+        if marking.on.is_some_and(|at| at.row == k) {
+            current = from..text.len() + 1;
+        }
         text.push('\n');
     }
-    let found = find.all(&text).into_iter();
-    let found = found.map(|(a, b)| (a.max(own.start), b.min(own.end)));
-    let found = found.filter(|(a, b)| a < b);
-    found.map(|(a, b)| (a - own.start, b - own.start)).collect()
+    let all = find.all(&text);
+    let mut starts = all.iter().filter(|(a, _)| current.contains(a));
+    let current = marking.on.and_then(|at| starts.nth(at.nth)).copied();
+    let mut on = None;
+    let mut found = Vec::new();
+    for hit in all {
+        let (a, b) = (hit.0.max(own.start), hit.1.min(own.end));
+        if a < b {
+            on = on.or((Some(hit) == current).then_some(found.len()));
+            found.push((a - own.start, b - own.start));
+        }
+    }
+    (found, on)
 }
 
 /// Where the parts of the view are, for a state and bounds.
@@ -324,7 +342,7 @@ impl<Message> View<'_, Message> {
         }
     }
 
-    /// Scroll to the first match, once for each goal. Whether it waits for the lines there: a
+    /// Scroll to the match to show, once for each goal. Whether it waits for the lines there: a
     /// pane opened again may hold those of another place.
     fn reach(&self, s: &mut State, b: Rectangle, shell: &mut Shell<'_, Message>) -> bool {
         let line = self.at.map(|at| at.row).filter(|&i| i < self.lines.total);
@@ -347,10 +365,11 @@ impl<Message> View<'_, Message> {
                 self.goal,
                 current_version(),
             );
-            let laid = paras.line(line, self.lines, self.find, self.t);
+            let laid = paras.line(line, self.lines, self.marking, self.t);
             s.measured
                 .set(s.measured.get().max(laid.para.min_bounds().width));
-            laid.marks.first().copied()
+            let on = laid.marks.iter().find(|(_, on)| *on);
+            on.or(laid.marks.first()).map(|(mark, _)| *mark)
         };
         let g = self.geo(s, b);
         // In f64, as the lines are drawn; near the view, what is left fits an f32.
@@ -694,13 +713,13 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for View<'_, Message>
                 if runs.is_empty() {
                     continue;
                 }
-                let laid = paras.line(i, l, self.find, t);
+                let laid = paras.line(i, l, self.marking, t);
                 widest = widest.max(laid.para.min_bounds().width);
                 let at = Point::new(left, line_y(i));
-                for &mark in &laid.marks {
+                for &(mark, on) in &laid.marks {
                     let mark = Quad {
                         bounds: mark + (at - Point::ORIGIN),
-                        border: crate::styles::hit_edge(),
+                        border: crate::styles::hit_edge(t, on),
                         ..Quad::default()
                     };
                     renderer.fill_quad(mark, t.match_bg);
@@ -889,6 +908,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for ReleaseEnds<'_, M
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::found::Find;
     use iced::advanced::text::Difference;
 
     /// A font loaded after lines were laid out (one with characters they show as boxes) lays
@@ -910,13 +930,15 @@ mod tests {
             widest: 20,
             capped: false,
             grey: false,
+            hex: false,
         };
+        let none = Find::default();
         let mut v = View {
             lines: &lines,
             file: 1,
             t: tk::LIGHT,
             on_need: Box::new(|_, _| ()),
-            find: &Find::default(),
+            marking: Marking::of(&none),
             at: None,
             goal: 0,
         };
@@ -974,6 +996,7 @@ mod tests {
             widest: 4,
             capped: false,
             grey: false,
+            hex: false,
         };
         let (top, other, there) = (held(0), held(64), held(6_976));
         let find = Find::new(&["text".into()]);
@@ -982,10 +1005,11 @@ mod tests {
             file: 1,
             t: tk::LIGHT,
             on_need: Box::new(|first, last| (first, last)),
-            find: &find,
+            marking: Marking::of(&find),
             at: Some(At {
                 row: 7_500,
                 part: 0.0,
+                nth: 0,
             }),
             goal: 1,
         };
@@ -1029,13 +1053,14 @@ mod tests {
                 widest: len,
                 capped: false,
                 grey: false,
+                hex: false,
             };
             let mut paras = Paras::default();
             (0..400)
                 .map(|first| {
                     let last = first + view - 1;
                     for i in first..=last {
-                        paras.line(i, &lines, &Find::default(), tk::LIGHT);
+                        paras.line(i, &lines, Marking::of(&Find::default()), tk::LIGHT);
                     }
                     paras.tidy(first, last, &lines);
                     assert!((first..=last).all(|i| paras.laid.contains_key(&i)));

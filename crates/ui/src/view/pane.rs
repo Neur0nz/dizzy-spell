@@ -1,5 +1,6 @@
 //! The preview pane: beside the list, over it, or the whole page of a phone.
 
+use super::find_line::{find_button, find_line};
 use super::rows::DOT;
 use super::*;
 use crate::Action;
@@ -51,12 +52,15 @@ pub(crate) fn pane<'a>(app: &'a App) -> El<'a> {
     } else {
         kind.to_string()
     };
+    // What a file with text in it can be looked through with stands beside the name.
+    let finds = app.can_find();
+    let find_room = if finds { HIDE } else { 0.0 };
     // On a touch screen the whole name wraps, as there is no tooltip to show it whole.
     let wraps = touch && !short;
     let name = if wraps {
         r.name.clone()
     } else {
-        fit_text(&r.name, inner - 48.0, s.heading)
+        fit_text(&r.name, inner - 48.0 - find_room, s.heading)
     };
     let cut = name != r.name;
     let name = data::name_shown(&name).into_owned();
@@ -105,10 +109,12 @@ pub(crate) fn pane<'a>(app: &'a App) -> El<'a> {
         let level = ((tap - tk::line(s.heading) - under) / 2.0).max(0.0);
         // Its arrow, not the room around it, is in line with what stands under it.
         let out = (s.target - s.icon) / 2.0;
-        container(
-            row![back, container(title).padding(Padding::ZERO.top(level))].spacing(tk::SPACE_XS),
-        )
-        .padding(Padding::ZERO.left(-out))
+        let find = finds.then(|| find_button(t, tap, s.icon));
+        let title = container(title).padding(Padding::ZERO.top(level));
+        let row = row![back, title].push(find).spacing(tk::SPACE_XS);
+        // So is the glass, at the other side.
+        let right = if finds { -out } else { 0.0 };
+        container(row).padding(Padding::ZERO.left(-out).right(right))
     } else {
         let (hide_box, mark) = if touch {
             (tap, tk::ICON)
@@ -123,8 +129,10 @@ pub(crate) fn pane<'a>(app: &'a App) -> El<'a> {
             .flat_eased(t, tk::RADIUS_MD, false);
         let hide = crate::a11y::named(hide, Role::Button, "Hide preview");
         let hide = tip(t, hide, "Hide preview  Ctrl I", tooltip::Position::Left);
+        let find = finds.then(|| find_button(t, hide_box, if touch { mark } else { FIND_MARK }));
+        let buttons = row![].push(find).push(hide);
         container(
-            row![title, hide]
+            row![title, buttons]
                 .spacing(tk::SPACE_MD)
                 .align_y(Alignment::Center),
         )
@@ -244,7 +252,13 @@ pub(crate) fn pane<'a>(app: &'a App) -> El<'a> {
         about = about.push(column(facts).spacing(tk::SPACE_XXS));
     }
     let about = (!short).then(|| about.into());
-    let content = column![head, or_empty(about)].spacing(gap);
+    // The find line over the content, in the same place of the tree whatever is under it, so that
+    // it keeps its focus from file to file.
+    let line = app.find_line().map(|f| find_line(app, f));
+    let finding = line.is_some();
+    let line = line.map(|l| container(l).padding(Padding::ZERO.top(gap)).into());
+    let head = column![head, or_empty(about)].spacing(gap);
+    let content = column![column![head, or_empty(line)]].spacing(gap);
 
     // The file's content takes the room left under the facts, and scrolls on its own.
     // This entry's preview, once read, if it has something to show.
@@ -270,10 +284,14 @@ pub(crate) fn pane<'a>(app: &'a App) -> El<'a> {
             .on_press(Message::Open)
             .primary_eased(t, tk::RADIUS_SM);
         let share = (touch && shares(r)).then(|| other(SHARE));
+        // Its files are looked through by the search, whose list has room for what is found.
+        let inside = (r.row.is_dir && app.engine.reads_files())
+            .then(|| (SEARCH_FILES, Message::SearchFilesIn(r.row.path.clone())));
         (!in_bar).then(|| {
             row![open]
                 .push(share)
                 .push((!r.page).then(|| other(SHOW_IN_FOLDER)))
+                .push(inside.map(other))
                 .spacing(tk::SPACE_SM)
                 .align_y(Alignment::Center)
                 .wrap()
@@ -292,16 +310,10 @@ pub(crate) fn pane<'a>(app: &'a App) -> El<'a> {
     // Still being read (an app never is, and has its actions at once): the box what comes will
     // stand in, so that it does not go and come back while arrowing through slow files.
     let waits = app.pane_waits();
-    let boxed = waits && (r.row.is_dir || crate::preview::Kind::of(&r.row.path).boxed());
+    let boxed = waits && (r.row.is_dir || finding || crate::preview::Kind::of(&r.row.path).boxed());
     let content = match shown {
         Some(p) => content
-            .push(over(preview_box(
-                t,
-                p,
-                &app.markdown,
-                inner,
-                app.preview_at,
-            )))
+            .push(over(preview_box(t, p, &app.markdown, inner, app.marks(p))))
             .height(Length::Fill),
         None if boxed => content
             .push(over(sunken(t, Space::new()).into()))
@@ -367,12 +379,16 @@ pub(crate) fn shares(item: &Item) -> bool {
 
 pub(crate) const SHARE: (&str, Message) = ("Share", Message::Act(Action::Share));
 pub(crate) const SHOW_IN_FOLDER: (&str, Message) = ("Show in folder", Message::Reveal);
+/// On a folder: a search for words in the files under it.
+const SEARCH_FILES: &str = "Search inside its files";
 
 /// The pane's padding at the left and right.
 const PANE_PAD: f32 = tk::SPACE_XL;
 /// The hide button at the pane's top right, and its cross.
 const HIDE: f32 = 28.0;
 const HIDE_MARK: f32 = 10.0;
+/// The glass of the find button before it.
+const FIND_MARK: f32 = 16.0;
 /// The width of a fact's key ("Modified") in the pane.
 const FACT_KEY: f32 = 64.0;
 /// In a narrow window, the floating pane leaves this much of the list showing.

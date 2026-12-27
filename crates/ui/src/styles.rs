@@ -460,9 +460,13 @@ pub fn choice(t: Tokens, on: bool) -> impl Fn(&Theme) -> container::Style {
     }
 }
 
-/// The match in a name: the soft highlight's rounding (`view::name_spans`).
-pub fn hit_edge() -> Border {
-    border(Color::TRANSPARENT, 0.0, tk::RADIUS_SM)
+/// A match: the soft highlight's rounding (`view::name_spans`), and in a preview a ring around the
+/// one the find line is at.
+pub fn hit_edge(t: Tokens, on: bool) -> Border {
+    match on {
+        true => border(t.spell, 1.5, tk::RADIUS_SM),
+        false => border(Color::TRANSPARENT, 0.0, tk::RADIUS_SM),
+    }
 }
 
 /// The result list's scrollbar thumb: `hairline`, `border_strong` while under the pointer or
