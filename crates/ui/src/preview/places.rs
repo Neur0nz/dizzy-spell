@@ -62,6 +62,7 @@ impl Places {
     fn cut(mut self) -> Self {
         self.more |= self.at.len() > MOST;
         self.at.truncate(MOST);
+        self.at.shrink_to_fit();
         let most = self.at.len();
         self.boxes.retain(|b| b.0 < most);
         self
@@ -90,8 +91,8 @@ impl Previews {
         self.look.store(look, Ordering::Relaxed);
     }
 
-    /// What `find` finds in the file `shown` is of, read on another thread. Nothing when it could
-    /// not be read, or a newer look or selection than `seq` came.
+    /// What `find` finds in the file `shown` is of, read on another thread; in one that cannot be
+    /// read, none. Nothing when it was given up, for a newer look or selection than `seq`.
     pub async fn places(
         self: Arc<Self>,
         shown: Arc<Preview>,
@@ -107,7 +108,8 @@ impl Previews {
         TURNS
             .take(stale, move || {
                 let look = || previews.find_all(&shown, &find, look, seq);
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(look)).unwrap_or_default()
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(look))
+                    .unwrap_or_else(|_| Some(Found::default()))
             })
             .await
     }
@@ -126,13 +128,14 @@ impl Previews {
         let mut deeper = None;
         match &shown.body {
             Body::Lines(_) => {
-                let index = self.index_of(ask, &stopped)?;
-                let found = index.all(&ask.path, find, MOST + 1, stopped).ok()?;
+                let index = self.index_of(ask, &stopped);
+                let all = |index: Index| index.all(&ask.path, find, MOST + 1, stopped).ok();
                 let part = 0.0;
-                let at = found.into_iter().map(|(row, nth)| At { row, part, nth });
+                let found = index.and_then(all).into_iter().flatten();
+                let at = found.map(|(row, nth)| At { row, part, nth });
                 places.at = at.collect();
             }
-            Body::Pages(_) => self.in_pages(ask, find, &stopped, &mut places)?,
+            Body::Pages(_) => self.in_pages(ask, find, &stopped, &mut places),
             _ => {
                 if shown.more {
                     let ask = Ask {
@@ -157,14 +160,10 @@ impl Previews {
         index.or_else(|| Index::build(&ask.path, stopped).ok()?)
     }
 
-    fn in_pages(
-        &self,
-        ask: &Ask,
-        find: &Find,
-        stopped: &dyn Fn() -> bool,
-        places: &mut Places,
-    ) -> Option<()> {
-        let doc = self.document(ask).ok()?;
+    fn in_pages(&self, ask: &Ask, find: &Find, stopped: &dyn Fn() -> bool, places: &mut Places) {
+        let Ok(doc) = self.document(ask) else {
+            return;
+        };
         for row in 0..doc.pages() {
             if stopped() || places.at.len() > MOST {
                 break;
@@ -183,7 +182,6 @@ impl Previews {
                 places.at.push(At { row, part, nth });
             }
         }
-        Some(())
     }
 
     fn page_text(

@@ -67,7 +67,7 @@ pub(crate) fn find_line<'a>(app: &'a App, f: &'a Finding) -> El<'a> {
     let ink = if some { t.ink_muted } else { t.ink_faint };
     let at = tooltip::Position::Bottom;
     let go = |picture, forward, name, tips| {
-        let msg = some.then_some(Msg::Next(forward));
+        let msg = some.then_some(Msg::Press(forward));
         tool(t, picture, [button, mark], msg, name, tips, at)
     };
     let (before, next) = ("Previous match", "Next match");
@@ -97,7 +97,7 @@ fn count(app: &App, f: &Finding) -> String {
     }
     // Most files are looked through before the next frame, and a word for that short would only
     // flash.
-    let long = matches!(app.shown.as_deref(), Some(p) if matches!(p.body, Body::Pages(_)));
+    let long = app.shown.as_ref().is_some_and(|p| p.ask.heavy());
     match f.count() {
         _ if long && f.is_due() => "\u{2026}".into(),
         None => String::new(),
@@ -292,5 +292,17 @@ mod tests {
         let second = near(&painted_now(&live.app, 1280.0, 800.0)).expect("a ring");
         assert!(second > first + 10, "{first} and {second}");
         assert!(live.texts().iter().any(|(s, _)| s == "2 of 2"));
+    }
+
+    /// The settings stand where the whole window did, and the field comes back without the focus.
+    #[test]
+    fn a_field_that_was_away_has_no_focus() {
+        let mut live = window();
+        click(&mut live, HINT);
+        let _ = live.app.update(Message::OpenSettings);
+        live.frame();
+        let _ = live.app.update(Message::CloseSettings);
+        live.frame();
+        assert!(!live.app.finding.as_ref().expect("the line").focused);
     }
 }

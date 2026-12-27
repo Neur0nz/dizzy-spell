@@ -688,13 +688,15 @@ impl App {
                 self.page = !self.page;
                 self.back = None;
             }
-            // The page follows the gesture only with nothing over it: Back closes a menu or the
-            // settings (drawn in the page's place, which stays set under them) first.
+            // The page follows the gesture only with nothing over it: Back closes a menu, the
+            // find line or the settings (drawn in the page's place, which stays set under them) first.
             Message::BackSwipe(backswipe::Back::Moving {
                 progress,
                 from_left,
             }) => {
-                let bare = self.page_shown() && self.menu.is_none() && !self.settings_open;
+                let over = self.menu.is_some() || self.settings_open;
+                let finding = self.finding.as_ref().is_some_and(|f| f.focused);
+                let bare = self.page_shown() && !over && !finding;
                 self.back = bare.then_some((progress, from_left));
                 // A sheet goes down a little with it, but not from a page of a menu, where Back
                 // leads to the menu's first entries.

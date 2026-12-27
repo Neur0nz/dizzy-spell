@@ -548,7 +548,7 @@ impl App {
                     .with(Glyph::Preview),
             );
         }
-        if files && self.findable() && (!self.paged() || self.page_shown()) {
+        if files && !self.settings_open && self.findable() && (!self.paged() || self.page_shown()) {
             let find = Message::Find(finding::Msg::Open);
             let e = Entry::new(Group::View, "Find in the preview", find);
             v.push(e.keys("F3").with(Glyph::LookInside));

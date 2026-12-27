@@ -259,7 +259,8 @@ The pane's find line (`crates/ui/src/app/finding.rs`) marks with the same code t
 it, and goes from match to match. Where the matches are is looked up apart from the preview and off
 the interface thread (`crates/ui/src/preview/places.rs`):
 
-- A text file and a PDF are read whole, wherever the pane is in them. A document, a table and
+- A text file (each line as far as it is shown) and a PDF are read whole, wherever the pane is in
+  them. A document, a table and
   Markdown are read as far as the pane shows any, and the pane then shows them that far, as a match
   it could not go to would only confuse.
 - A match is told by its row (line, block, cell or page) and which one of that row it is. The views

@@ -24,8 +24,8 @@ through the results, so the same words can be looked for in one file after anoth
 found with `content:` it starts with those words.
 
 - It works in text, code, Markdown, Word files, slides, spreadsheets and PDFs. Text files and PDFs
-  are looked through whole; of the others, as much as the preview shows, and of a workbook the sheet
-  on show. Scanned pages have no text to find.
+  are looked through whole, but for what is past the 2,000 characters shown of a line; of the
+  others, as much as the preview shows, and of a workbook the sheet on show. Scanned pages have no text to find.
 - A folder's preview has **Search inside its files** instead, which starts a `content:` search of
   that folder.
 

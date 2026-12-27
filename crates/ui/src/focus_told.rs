@@ -29,9 +29,10 @@ struct Told<'a, Message> {
     say: fn(bool) -> Message,
 }
 
-/// What was last said, or need not be.
+/// What was last said, or need not be. A field that was away says it anew: the window may take it
+/// to have the focus still.
 #[derive(Default)]
-struct Said(bool);
+struct Said(Option<bool>);
 
 /// Whether the field has the focus.
 struct Focused(bool);
@@ -84,8 +85,8 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Told<'_, Message>
         let content = self.content.as_widget_mut();
         content.operate(inner, layout, renderer, &mut now);
         let said = tree.state.downcast_mut::<Said>();
-        if said.0 != now.0 {
-            said.0 = now.0;
+        if said.0 != Some(now.0) {
+            said.0 = Some(now.0);
             if !esc {
                 shell.publish((self.say)(now.0));
             }

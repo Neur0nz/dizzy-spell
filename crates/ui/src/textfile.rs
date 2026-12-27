@@ -243,7 +243,8 @@ impl Index {
         Ok(())
     }
 
-    /// Every match in the file, in order: its line, and how many others start before it there.
+    /// Every match in the lines as they are shown, in order: its line, and how many others start
+    /// before it there.
     /// No more than `most` and a few; what there is so far once it is `stopped`.
     pub fn all(
         &self,
@@ -258,6 +259,7 @@ impl Index {
             if find.first(text).is_none() {
                 return found.len() < most;
             }
+            let text = &*as_shown(text);
             let (mut row, mut from) = (line, 0);
             for (at, _) in find.all(text) {
                 row += memchr::memchr_iter(b'\n', &text.as_bytes()[from..at]).count();
@@ -301,6 +303,25 @@ impl Index {
         }
         Ok(out)
     }
+}
+
+/// `text` with its lines cut as `tidy` does.
+fn as_shown(text: &str) -> std::borrow::Cow<'_, str> {
+    let cut = |line: &str| line.char_indices().nth(LINE_CHARS).map(|(at, _)| at);
+    if text.lines().all(|line| line.len() <= LINE_CHARS) {
+        return text.into();
+    }
+    let mut shown = String::new();
+    for line in text.split_inclusive('\n') {
+        match cut(line.trim_end_matches(['\r', '\n'])) {
+            Some(at) => {
+                shown.push_str(&line[..at]);
+                shown.push_str("\u{2026}\n");
+            }
+            None => shown.push_str(line),
+        }
+    }
+    shown.into()
 }
 
 /// A line made ready to draw: tabs as four spaces, cut at `LINE_CHARS`.
@@ -494,6 +515,21 @@ mod tests {
         let ix = index(&p, 52);
         assert_eq!((ix.lines, ix.end, ix.capped), (10, 50, true));
         assert_eq!(ix.read(&p, 9, 5).unwrap(), ["0009"]);
+    }
+
+    /// Matches past what is shown of a line are none to go to.
+    #[test]
+    fn every_match_that_shows_is_found() {
+        let dir = testkit::TempDir::new();
+        let f = dir.join("a.txt");
+        let long = "é".repeat(LINE_CHARS - 8);
+        std::fs::write(&f, format!("a b a\n{long}a a a a a a a\r\n\nb a")).unwrap();
+        let ix = Index::build(&f, || false).unwrap().unwrap();
+        let find = crate::found::Find::new(&["a".into()]);
+        let all = ix.all(&f, &find, 100, || false).unwrap();
+        let shown = [(0, 0), (0, 1), (1, 0), (1, 1), (1, 2), (1, 3), (3, 0)];
+        assert_eq!(all, shown);
+        assert!(ix.all(&f, &find, 100, || true).unwrap().is_empty());
     }
 
     #[test]

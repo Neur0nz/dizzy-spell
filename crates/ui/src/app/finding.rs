@@ -18,14 +18,17 @@ pub struct Finding {
     find: Find,
     /// Whether what is typed goes to it.
     pub focused: bool,
-    /// What the last look was for, and its number.
-    looked: Option<Look>,
+    /// What is to be looked through for what, and whether that was done or is under way.
+    of: Option<Look>,
+    asked: bool,
+    /// The number of the look under way, and of the selection as it began; 0 without one.
     look: u64,
+    seq: u64,
     /// What it found, or, until it has (`due`), what the one before did.
     places: Option<Places>,
     due: bool,
-    /// Which of those is the current one, and how often that was chosen: it is scrolled to each
-    /// time, also where it is the same.
+    /// Which of those is the current one, and a number for each time one was chosen: it is
+    /// scrolled to each time, also where it is the same.
     at: usize,
     step: u64,
 }
@@ -71,6 +74,21 @@ impl Finding {
         self.at + 1
     }
 
+    /// There is something else to look through, or for, than there was; the look under way, for
+    /// that, is over.
+    fn turn_to(&mut self, of: Option<Look>) {
+        let last = std::mem::replace(&mut self.of, of);
+        let pair = last.as_ref().zip(self.of.as_ref());
+        let here = pair.is_some_and(|(a, b)| (&a.file.0, a.part) == (&b.file.0, b.part));
+        let again = here && pair.is_some_and(|(a, b)| a.find == b.find);
+        // The matches in another file, or on another sheet, are none here.
+        if !here || self.find.is_empty() {
+            (self.places, self.at) = (None, 0);
+        }
+        self.due |= !again;
+        (self.asked, self.look) = (false, 0);
+    }
+
     #[cfg(test)]
     pub fn look(&self) -> u64 {
         self.look
@@ -95,6 +113,8 @@ pub enum Msg {
     Text(String),
     /// To the next match, or the one before.
     Next(bool),
+    /// The same by a button of the line, whose press took the focus from the field.
+    Press(bool),
     Close,
     /// Typing goes to the line now, or no longer.
     Focus(bool),
@@ -169,7 +189,17 @@ impl App {
                     return self.same();
                 }
                 f.at = (f.at + if forward { 1 } else { n - 1 }) % n;
-                f.step += 1;
+                f.step = number();
+            }
+            Msg::Press(forward) => {
+                let next = self.find(Msg::Next(forward));
+                // A finger's tap put the soft keyboard away, which leaves more of the file in
+                // sight.
+                let Some(f) = self.finding.as_mut().filter(|_| !system::touch()) else {
+                    return next;
+                };
+                f.focused = true;
+                return Task::batch([next, operation::focus(self.find_id())]);
             }
             Msg::Focus(on) => {
                 if let Some(f) = &mut self.finding {
@@ -217,6 +247,7 @@ impl App {
         }
         self.previews.look(0);
         self.preview_at = None;
+        self.back = None;
         self.to_query()
     }
 
@@ -226,53 +257,65 @@ impl App {
         // A phone's page is opened for one entry at a time.
         if self.finding.is_some() && self.paged() && !self.page_shown() {
             self.finding = None;
+            self.previews.look(0);
         }
         // The line goes from over a folder or a picture, and the focus with it.
         let gone = self.finding.as_ref().is_some_and(|f| f.focused) && !self.can_find();
-        if let Some(f) = self.finding.as_mut().filter(|_| gone) {
-            f.focused = false;
-            return self.to_query();
-        }
-        let shown = self.shown.as_ref().filter(|p| p.body.is_text());
-        let (Some(f), Some(p)) = (&mut self.finding, shown) else {
-            return Task::none();
+        let focus = match self.finding.as_mut().filter(|_| gone) {
+            Some(f) => {
+                f.focused = false;
+                self.to_query()
+            }
+            None => Task::none(),
         };
-        let look = Look::of(p, &f.find);
-        if f.looked.as_ref() == Some(&look) {
-            return Task::none();
+        let Some(f) = &mut self.finding else {
+            return focus;
+        };
+        let shown = self.shown.as_ref().filter(|p| p.body.is_text());
+        let of = shown.map(|p| Look::of(p, &f.find));
+        if f.of != of {
+            f.turn_to(of);
+            self.previews.look(0);
         }
-        let last = f.looked.as_ref();
-        let here = last.is_some_and(|l| (&l.file.0, l.part) == (&look.file.0, look.part));
-        let again = here && last.is_some_and(|l| l.find == look.find);
-        // The matches in another file, or on another sheet, are none here.
-        if !here || f.find.is_empty() {
-            (f.places, f.at) = (None, 0);
+        // More of the file is being read, or another part of it, or it is on its way out: what
+        // comes of that is looked through.
+        if f.asked || f.find.is_empty() || self.asking.is_some() || self.pane_held() {
+            return focus;
         }
-        f.due |= !again;
-        // More of the file is being read, or another part of it: that is looked through then.
-        if self.asking.is_some() {
-            return Task::none();
-        }
-        f.looked = Some(look);
-        f.look = LOOKS.fetch_add(1, Ordering::Relaxed);
-        self.previews.look(f.look);
-        if f.find.is_empty() {
-            return Task::none();
-        }
+        let (Some(f), Some(p)) = (&mut self.finding, shown) else {
+            return focus;
+        };
+        (f.asked, f.look, f.seq) = (true, number(), self.preview_seq);
         let look = f.look;
+        self.previews.look(look);
         let previews = self.previews.clone();
-        let found = previews.places(p.clone(), f.find.clone(), look, self.preview_seq);
+        let found = previews.places(p.clone(), f.find.clone(), look, f.seq);
         Task::perform(found, move |found| {
             Message::Find(Msg::Found(look, found.map(Box::new)))
         })
     }
 
     fn found(&mut self, look: u64, found: Option<Box<Found>>) -> Task<Message> {
+        let (held, seq) = (self.pane_held(), self.preview_seq);
         let Some(f) = self.finding.as_mut().filter(|f| f.look == look) else {
             return self.same();
         };
-        // A file that cannot be read has none.
-        let Found { places, deeper } = found.map_or_else(Found::default, |f| *f);
+        f.look = 0;
+        let found = match found {
+            Some(found) => *found,
+            // Given up for another selection, though this file is still or again the one shown.
+            None if f.seq != seq => {
+                f.asked = false;
+                return self.same();
+            }
+            None => Found::default(),
+        };
+        // Another part of the file is on its way, or another file: see `follow_find`.
+        if found.deeper.is_some() && (held || self.asking.is_some()) {
+            f.asked = false;
+            return self.same();
+        }
+        let Found { places, deeper } = found;
         // From where the last words' match was, the first of these: with each letter typed the
         // file moves on only as far as it must. The same words again stay at their match.
         let last = f.places.as_ref().and_then(|p| p.at.get(f.at));
@@ -281,16 +324,11 @@ impl App {
         f.at = if next < places.at.len() { next } else { 0 };
         f.places = Some(places);
         if std::mem::take(&mut f.due) {
-            f.step += 1;
+            f.step = number();
         }
         if let Some(deeper) = deeper {
-            if self.asking.is_some() {
-                // Another part of the file is on its way, which is looked through in turn.
-                f.looked = None;
-            } else {
-                f.looked = Some(Look::of(&deeper, &f.find));
-                self.show(Some(deeper));
-            }
+            f.of = Some(Look::of(&deeper, &f.find));
+            self.show(Some(deeper));
         }
         Task::none()
     }
@@ -320,8 +358,12 @@ impl App {
     }
 }
 
-/// The number of the next look: windows share nothing of a look, but a number tells them apart.
-static LOOKS: AtomicU64 = AtomicU64::new(1);
+/// A number not given before, for a look or a step: a line opened again starts at none that the
+/// view has scrolled for already.
+fn number() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
 
 /// The matches of words still looked for.
 static NONE: Places = Places::none();
@@ -539,5 +581,79 @@ mod tests {
         assert_eq!(at(&app).1, 89);
         say(&mut app, Msg::Text(String::new()));
         assert_eq!(app.finding.as_ref().unwrap().count(), None);
+    }
+
+    /// The look for the file before ends with it: what it read on of that does not come up over
+    /// the one shown now, and gone back to, the file is looked through anew.
+    #[test]
+    fn a_look_ends_with_its_file() {
+        let paragraphs = "nothing\n\n".repeat(1_400) + "a budget\n";
+        let (mut app, _dir) = window(&[("a.md", paragraphs), ("d.png", "no picture".into())]);
+        key(&mut app, Press::F3);
+        let first = app.update(Message::Find(Msg::Text("budget".into())));
+        choose(&mut app, 1);
+        run(&mut app, first);
+        let shown = &app.shown.as_ref().unwrap().ask.path;
+        assert!(shown.ends_with("d.png"), "{shown:?}");
+        let again = app.update(Message::Select(0));
+        let _ = app.update(Message::Select(1));
+        let back = app.update(Message::Select(0));
+        run(&mut app, again);
+        run(&mut app, back);
+        assert_eq!(at(&app), (1, 1, Some(1_400)));
+    }
+
+    /// Given up for a new selection that was this file again, a look is made again; a file that
+    /// cannot be read has no matches, and is not tried for ever.
+    #[test]
+    fn a_look_given_up_is_made_again() {
+        let (mut app, _dir) = window(&[("a.txt", text(90, &[3]))]);
+        key(&mut app, Press::F3);
+        let _ = app.update(Message::Find(Msg::Text("budget".into())));
+        let look = app.finding.as_ref().unwrap().look;
+        app.preview_seq += 1;
+        let again = app.update(Message::Find(Msg::Found(look, None)));
+        assert!(app.finding.as_ref().unwrap().look > look);
+        run(&mut app, again);
+        assert_eq!(at(&app), (1, 1, Some(3)));
+        let _ = app.update(Message::Find(Msg::Text("nothing".into())));
+        let look = app.finding.as_ref().unwrap().look;
+        let _ = app.update(Message::Find(Msg::Found(look, None)));
+        assert_eq!(at(&app).1, 0);
+        assert_eq!(app.finding.as_ref().unwrap().look, 0);
+    }
+
+    /// While more of the file is being read nothing is looked for, and then the words as they
+    /// are by then, also where those are the ones from before.
+    #[test]
+    fn words_changed_and_changed_back_are_looked_for() {
+        let (mut app, _dir) = window(&[("a.txt", text(90, &[3, 50]))]);
+        find(&mut app, "budget");
+        app.asking = app.shown.as_ref().map(|p| p.ask.clone());
+        say(&mut app, Msg::Text("budgets".into()));
+        say(&mut app, Msg::Text("budget".into()));
+        assert!(app.finding.as_ref().unwrap().is_due());
+        app.asking = None;
+        let task = app.update(Message::Noop);
+        run(&mut app, task);
+        assert_eq!(at(&app), (1, 2, Some(3)));
+    }
+
+    /// Opened again, or gone to by a button, the match is scrolled to.
+    #[test]
+    fn each_step_scrolls() {
+        let (mut app, _dir) = window(&[("a.txt", text(90, &[3]))]);
+        let mut steps = Vec::new();
+        for _ in 0..2 {
+            find(&mut app, "budget");
+            steps.push(app.finding.as_ref().unwrap().step);
+            say(&mut app, Msg::Focus(false));
+            say(&mut app, Msg::Press(true));
+            let f = app.finding.as_ref().unwrap();
+            assert!(f.focused, "the button gives the focus back");
+            steps.push(f.step);
+            key(&mut app, Press::Esc);
+        }
+        assert!(steps.is_sorted_by(|a, b| a < b), "{steps:?}");
     }
 }
