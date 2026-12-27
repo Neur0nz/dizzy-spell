@@ -19,6 +19,7 @@
 use std::rc::Rc;
 use std::time::Instant;
 
+use iced::advanced::graphics::text::{current_version, Version};
 use iced::advanced::mouse::{click::Kind, Click};
 use iced::advanced::text::{self, Paragraph as _, Span};
 use iced::advanced::widget::operation::scrollable::AbsoluteOffset;
@@ -42,8 +43,8 @@ pub struct Pos {
     pub at: usize,
 }
 
-/// A selected part of the text, never empty.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A selected part of the text.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Selected {
     pub from: Pos,
     pub to: Pos,
@@ -289,7 +290,7 @@ pub fn show(renderer: &mut iced::Renderer, t: Tokens, at: Point, boxes: &[Rectan
 }
 
 /// How a paragraph is laid out.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Look {
     pub size: Pixels,
     pub line_height: text::LineHeight,
@@ -341,14 +342,35 @@ struct Shown {
     /// How long its text is, and how wide it may be.
     len: usize,
     room: f32,
-    /// Its own layout and its text, once an operation asked for that.
-    laid: Option<(Para, String)>,
+    /// Its own layout, once an operation asked for that.
+    laid: Option<Laid>,
     asked: bool,
     selected: Option<(usize, usize)>,
 }
 
+struct Laid {
+    para: Para,
+    text: String,
+    /// What else it was laid out with.
+    of: (f32, Look, Version),
+}
+
 impl<Message, L: Clone> Text<'_, Message, L> {
-    fn lay(&self, room: f32, renderer: &iced::Renderer) -> (Para, String) {
+    /// Whether `laid` is what `lay` would make now.
+    fn is(&self, laid: &Laid, room: f32) -> bool {
+        let mut rest = laid.text.as_str();
+        let mut has = |s: &Span<'_, L, Font>| match rest.strip_prefix(&*s.text) {
+            Some(after) => {
+                rest = after;
+                true
+            }
+            None => false,
+        };
+        let same = self.spans.iter().all(&mut has);
+        same && rest.is_empty() && laid.of == (room, self.look, current_version())
+    }
+
+    fn lay(&self, room: f32, renderer: &iced::Renderer) -> Laid {
         use text::Renderer as _;
         let para = Para::with_spans(text::Text {
             content: &*self.spans,
@@ -361,7 +383,11 @@ impl<Message, L: Clone> Text<'_, Message, L> {
             shaping: text::Shaping::Advanced,
             wrapping: self.look.wrapping,
         });
-        (para, self.spans.iter().map(|s| &*s.text).collect())
+        Laid {
+            para,
+            text: self.spans.iter().map(|s| &*s.text).collect(),
+            of: (room, self.look, current_version()),
+        }
     }
 }
 
@@ -390,7 +416,9 @@ impl<Message, L: Clone + 'static> Widget<Message, iced::Theme, iced::Renderer>
         if (s.row, s.nth) != (self.row, self.nth) {
             (s.row, s.nth, s.selected) = (self.row, self.nth, None);
         }
-        s.laid = s.selected.map(|_| self.lay(s.room, renderer));
+        let kept = s.laid.take().filter(|_| s.selected.is_some());
+        let kept = kept.filter(|laid| self.is(laid, s.room));
+        s.laid = kept.or_else(|| Some(self.lay(s.selected.map(|_| s.room)?, renderer)));
         let inner = &mut tree.children[0];
         self.content.as_widget_mut().layout(inner, renderer, limits)
     }
@@ -458,35 +486,37 @@ impl<Message, L: Clone + 'static> Widget<Message, iced::Theme, iced::Renderer>
         content.draw(inner, renderer, theme, style, layout, cursor, viewport);
         // Boxes go under the text of their layer whatever comes first.
         let s = tree.state.downcast_ref::<Shown>();
-        if let (Some(selected), Some((para, _))) = (s.selected, &s.laid) {
-            show(renderer, self.t, layout.position(), &boxes(para, selected));
+        if let (Some(selected), Some(laid)) = (s.selected, &s.laid) {
+            let boxes = boxes(&laid.para, selected);
+            show(renderer, self.t, layout.position(), &boxes);
         }
     }
 }
 
 /// `content`, a scrollable with [`text`]s in it, whose text can be selected; `copy` says to copy
-/// what is. Another `file` has nothing selected.
+/// what is. Where `rows`, a number for the file and how its text is told apart in rows, is
+/// another, nothing is selected.
 pub fn area<'a, Message: 'a>(
     content: impl Into<Element<'a, Message>>,
-    file: u64,
+    rows: u64,
     copy: fn(Selected) -> Message,
 ) -> Element<'a, Message> {
     Element::new(Area {
         content: content.into(),
-        file,
+        rows,
         copy,
     })
 }
 
 struct Area<'a, Message> {
     content: Element<'a, Message>,
-    file: u64,
+    rows: u64,
     copy: fn(Selected) -> Message,
 }
 
 #[derive(Default)]
 struct Held {
-    file: u64,
+    rows: u64,
     selecting: Selecting,
     shift: bool,
     /// The paragraphs show something as selected.
@@ -551,7 +581,7 @@ impl Operation for Probe {
             }
         } else if self.nearest.is_some_and(|(_, at)| at == (s.row, s.nth)) {
             match &s.laid {
-                Some((para, text)) => {
+                Some(Laid { para, text, .. }) => {
                     let at = hit(para, Point::ORIGIN + (p - b.position()));
                     self.found = Some(self.unit.at(s.row, s.nth, text, at));
                 }
@@ -561,19 +591,42 @@ impl Operation for Probe {
     }
 }
 
-/// Has the paragraphs show what is selected.
-struct Paint(Option<Selected>);
+/// Has the paragraphs in view, or nearly so, show what is selected. The others are not laid out for
+/// it: all lines of a block of code are made at once.
+struct Paint {
+    selected: Option<Selected>,
+    /// From where to where the view goes.
+    view: (f32, f32),
+    scrolled: Scrolled,
+}
 
 impl Operation for Paint {
     fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        let was = self.scrolled.enter();
         operate(self);
+        self.scrolled.by = was;
     }
 
-    fn custom(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn std::any::Any) {
+    fn scrollable(
+        &mut self,
+        _: Option<&Id>,
+        _: Rectangle,
+        _: Rectangle,
+        by: Vector,
+        _: &mut dyn Scrollable,
+    ) {
+        self.scrolled.next = Some(by);
+    }
+
+    fn custom(&mut self, _: Option<&Id>, b: Rectangle, state: &mut dyn std::any::Any) {
         let Some(s) = state.downcast_mut::<Shown>() else {
             return;
         };
-        let part = self.0.and_then(|all| all.within(s.row, s.nth, s.len));
+        const NEAR: f32 = 240.0;
+        let top = b.y - self.scrolled.by.y;
+        let seen = top < self.view.1 + NEAR && top + b.height > self.view.0 - NEAR;
+        let selected = self.selected.filter(|_| seen);
+        let part = selected.and_then(|all| all.within(s.row, s.nth, s.len));
         s.selected = part.filter(|(from, to)| from < to);
         s.asked = s.selected.is_some() && s.laid.is_none();
     }
@@ -610,7 +663,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Area<'_, Message>
 
     fn state(&self) -> tree::State {
         tree::State::new(Held {
-            file: self.file,
+            rows: self.rows,
             ..Held::default()
         })
     }
@@ -621,9 +674,9 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Area<'_, Message>
 
     fn diff(&self, tree: &mut Tree) {
         let held = tree.state.downcast_mut::<Held>();
-        if held.file != self.file {
+        if held.rows != self.rows {
             *held = Held {
-                file: self.file,
+                rows: self.rows,
                 shift: held.shift,
                 shown: held.shown,
                 ..Held::default()
@@ -693,7 +746,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Area<'_, Message>
                 if let Some((p, unit)) = selecting.held() {
                     selecting.to(at(p, unit));
                     if let Some(by) = selecting.scroll(*now, b) {
-                        let mut scroll = Scroll(Some(Vector::new(0.0, by.y)));
+                        let mut scroll = Scroll(Some(by));
                         content.operate(inner, layout, renderer, &mut scroll);
                         shell.request_redraw();
                     }
@@ -702,7 +755,12 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Area<'_, Message>
                 let selected = selecting.selected();
                 if selected.is_some() || held.shown {
                     held.shown = selected.is_some();
-                    content.operate(inner, layout, renderer, &mut Paint(selected));
+                    let mut paint = Paint {
+                        selected,
+                        view: (b.y, b.y + b.height),
+                        scrolled: Scrolled::default(),
+                    };
+                    content.operate(inner, layout, renderer, &mut paint);
                 }
             }
             _ if copies(event, shell) => {
@@ -732,7 +790,7 @@ impl Operation for Texts {
             return;
         };
         match &s.laid {
-            Some((_, text)) => self.0.push((text.clone(), b)),
+            Some(Laid { text, .. }) => self.0.push((text.clone(), b)),
             None => s.asked = true,
         }
     }

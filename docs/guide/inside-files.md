@@ -37,7 +37,8 @@ scrolls. It works with a mouse in text, code, Markdown, Word files and slides. W
 Ctrl+C copies the file's path.
 
 What is copied is what the file holds: tabs, line ends and all of a line that the preview shows cut.
-From Markdown and documents it is the words alone, a line for each paragraph.
+From Markdown and documents it is the words alone, a line for each paragraph, with tabs between the
+cells of a Word file's table.
 
 ## Scanned pages
 

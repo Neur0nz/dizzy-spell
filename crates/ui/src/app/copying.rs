@@ -13,8 +13,11 @@ const MOST: usize = 64 << 20;
 
 impl App {
     pub(crate) fn copy_text(&mut self, selected: Selected) -> Task<Message> {
-        let Some(p) = self.shown.clone() else {
-            return self.same();
+        // An open menu is for the entry, and so is Ctrl+C in it. While the pane still has the file
+        // before, it is for the one selected since.
+        let shown = self.shown.clone().filter(|_| self.menu.is_none());
+        let Some(p) = shown.filter(|_| !self.pane_held()) else {
+            return self.update(Message::Key(Press::CtrlC));
         };
         let rows = selected.from.row..=selected.to.row;
         let text = match &p.body {
@@ -25,7 +28,8 @@ impl App {
             }
             Body::Doc(blocks) => {
                 let block = |i: usize| blocks.get(i).map(|b| (i, 0, b.text()));
-                selected.of(rows.map_while(block))
+                let text = selected.of(rows.map_while(block));
+                text.replace(preview::CELLS, "\t")
             }
             Body::Markdown(_) => selected.of(view::texts_in_markdown(&self.markdown, rows)),
             _ => return self.same(),
@@ -36,6 +40,8 @@ impl App {
 
 fn copied(text: Result<String, &'static str>) -> Message {
     Message::Acted(match text {
+        // The file got shorter meanwhile: nothing shows as selected.
+        Ok(text) if text.is_empty() => return Message::Key(Press::CtrlC),
         Ok(text) => Acted::Copy("text", text),
         Err(why) => Acted::Flash(why.to_string()),
     })
@@ -267,6 +273,68 @@ mod tests {
             "{sent:?}"
         );
         assert_eq!(copied(&mut live), None);
+    }
+
+    /// Where nothing shows as selected, or the key is meant for the entry, it copies the path.
+    #[test]
+    fn ctrl_c_is_not_taken_where_it_is_for_the_file() {
+        let (mut live, dir) = live(&[("a.txt", &"line\n".repeat(20)), ("b.txt", "other")]);
+        let at = lines(&mut live);
+        live.press(at.x + 1.0, at.y + 18.0 + 5.0 * crate::lines::line_h());
+        live.go(at.x + at.width, at.y + 18.0 + 6.0 * crate::lines::line_h());
+        live.release();
+        assert_eq!(copied(&mut live).as_deref(), Some("line\nline"));
+        let path = dir.join("a.txt").display().to_string();
+        let _ = live.app.update(Message::RowMenu(0));
+        assert!(live.app.menu.is_some());
+        let from = Selected::default();
+        let copy = written(&mut live.app, Message::CopyText(from));
+        assert_eq!(copy.as_deref(), Some(path.as_str()));
+        assert!(live.app.menu.is_none());
+        // The file is shorter than what was selected of it by now.
+        std::fs::write(dir.join("a.txt"), "line\n").unwrap();
+        assert_eq!(copied(&mut live).as_deref(), Some(path.as_str()));
+    }
+
+    /// Read further, a list may become one row, and what was selected is in none.
+    #[test]
+    fn a_list_that_becomes_one_row_has_nothing_selected() {
+        let text = |n: usize| "1. first\n".to_string() + &"1. some\n".repeat(n);
+        let list = |n| iced::widget::markdown::parse(&text(n)).collect::<Vec<_>>();
+        let (mut live, _dir) = live(&[("a.md", &text(90))]);
+        drag(&mut live, "first", "first");
+        assert!(copied(&mut live).is_some());
+        live.app.markdown = list(95);
+        assert!(copied(&mut live).is_some());
+        live.app.markdown = list(200);
+        assert_eq!(copied(&mut live), None);
+    }
+
+    #[test]
+    fn the_cells_of_a_documents_table_are_copied_with_tabs() {
+        use crate::preview::{Block, BlockKind, DocRun, Preview, CELLS};
+        use crate::select::Pos;
+        let (mut live, _dir) = live(&[("a.docx", "")]);
+        let run = |text: String| DocRun {
+            text,
+            bold: false,
+            italic: false,
+            underline: false,
+        };
+        let row = |n: usize| Block {
+            kind: BlockKind::TableRow,
+            runs: vec![run(format!("a{n}")), run(format!("{CELLS}b{n}"))],
+        };
+        let ask = live.app.shown.as_ref().unwrap().ask.clone();
+        let shown = Preview::of(ask, Body::Doc(vec![row(1), row(2)]));
+        live.app.shown = Some(std::sync::Arc::new(shown));
+        let pos = |row, at| Pos { row, nth: 0, at };
+        let (from, to) = (pos(0, 1), pos(1, 99));
+        let copy = Message::CopyText(Selected { from, to });
+        assert_eq!(
+            written(&mut live.app, copy).as_deref(),
+            Some("1\tb1\na2\tb2")
+        );
     }
 
     /// What no file holds as text: the lines of one in hex, and those of a table that is none.

@@ -430,6 +430,9 @@ impl Page {
 
 pub use dizzy_preview::doc::Kind as BlockKind;
 
+/// What stands between the cells in a table row of a document, which is a line of text.
+pub const CELLS: &str = "  │  ";
+
 /// A block of a document, its text made safe to lay out.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Block {

@@ -113,7 +113,11 @@ pub(crate) fn preview_box<'a>(
     });
     let goal = to.map(|to| Goal { id: goal, to });
     let scroll = crate::touch::pan(crate::lines::release_ends(scroll, file, goal));
-    let framed = sunken(t, crate::select::area(scroll, file, Message::CopyText));
+    let rows = match &p.body {
+        Body::Markdown(_) => hashed(&(file, whole_lists(items))),
+        _ => file,
+    };
+    let framed = sunken(t, crate::select::area(scroll, rows, Message::CopyText));
     match &p.body {
         Body::Sheet(sheet) => column![framed, sheet_tabs(t, sheet)]
             .spacing(tk::SPACE_SM)
@@ -549,6 +553,13 @@ fn parts(items: &[markdown::Item]) -> Vec<Part<'_>> {
     parts
 }
 
+/// Which rows of `items` are a list whole.
+fn whole_lists(items: &[markdown::Item]) -> Vec<usize> {
+    let whole = |part: &Part| matches!(part, Part::Item(_, markdown::Item::List { .. }));
+    let parts = parts(items).into_iter().enumerate();
+    parts.filter(|(_, p)| whole(p)).map(|(i, _)| i).collect()
+}
+
 /// How large the texts of Markdown are.
 fn prose_sizes(t: Tokens) -> markdown::Settings {
     let (body, style) = (tk::sizes().body, styles::markdown_text(t));
@@ -582,9 +593,7 @@ fn prose<'a>(
     let n = parts.len();
     // Read further, a list may get numbers that want more room, and be one row from then on: the
     // rows after it are others.
-    let whole = |part: &Part| matches!(part, Part::Item(_, markdown::Item::List { .. }));
-    let whole: Vec<usize> = (0..n).filter(|&i| whole(&parts[i])).collect();
-    let what = hashed(&(what, whole));
+    let what = hashed(&(what, whole_lists(items)));
     let part = move |i: usize| {
         let on = marking.on_row(i);
         part(t, (i, parts[i]), marking.find.clone(), on, None)

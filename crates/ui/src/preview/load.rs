@@ -616,7 +616,7 @@ fn document(ask: &Ask, f: dizzy_preview::doc::Format) -> dizzy_preview::Result<L
                     text: crate::data::shown_lines(&r.text.replace(
                         '\t',
                         if b.kind == BlockKind::TableRow {
-                            "  │  "
+                            super::CELLS
                         } else {
                             "    "
                         },

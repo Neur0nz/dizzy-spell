@@ -209,7 +209,8 @@ folder, and the others give it what the name leaves.
   known too soon for a word to do more than flash.
 - **Selected text** in a preview has `spell` at 30% over it (`styles::selected`), so that the marks of
   words found show through. The selection goes over lines and paragraphs (`crates/ui/src/select.rs`),
-  and a line that goes on to the next has a sliver past its end, so that an empty one shows too. The
+  and in a text file a line that goes on to the next has a sliver past its end, so that an empty one
+  shows too. The
   pointer is a text cursor over text and a hand over a link, whose press is the link's. A press
   elsewhere, or another file, ends the selection. A finger scrolls and selects nothing.
 - **A picture** shows whole, as large as the pane allows and never larger than it is. One more than

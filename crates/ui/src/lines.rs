@@ -699,7 +699,10 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for View<'_, Message>
                         let y = self.set_y(s, &g, s.y + f64::from(by.y));
                         let x = self.set_x(s, &g, s.x + by.x);
                         scrolled = y || x;
-                        shell.request_redraw();
+                        // The first frame past the edge only starts the clock.
+                        if by == Vector::ZERO {
+                            shell.request_redraw();
+                        }
                     }
                 }
                 if let Some(auto) = s.auto {
@@ -747,8 +750,15 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for View<'_, Message>
             mouse::Interaction::AllScroll
         } else if s.drag.is_some() {
             mouse::Interaction::Grabbing
-        } else if cursor.is_over(layout.bounds()) {
-            mouse::Interaction::Text
+        } else if let Some(p) = cursor.position_over(layout.bounds()) {
+            let g = self.geo(s, layout.bounds());
+            let over = |bar: Option<(Rectangle, Rectangle)>| {
+                bar.is_some_and(|(lane, _)| grows(lane, 3.0).contains(p))
+            };
+            match over(g.y_bar) || over(g.x_bar) {
+                true => mouse::Interaction::default(),
+                false => mouse::Interaction::Text,
+            }
         } else {
             mouse::Interaction::default()
         }
