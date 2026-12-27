@@ -108,6 +108,7 @@ pub trait ReadHalf: std::fmt::Debug + Send + Sync + 'static {
             if let Some(message) = message {
                 return Ok(message);
             }
+            tracing::debug!("Dropped a message whose header fields could not be read");
         }
     }
 
