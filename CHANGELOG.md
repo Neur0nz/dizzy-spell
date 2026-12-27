@@ -14,7 +14,7 @@ download: its release was locked before the files were attached. 0.5.1 is the sa
 ## [0.7.0] - 2026-12-27
 
 The Windows key alone can open the search, text on Windows is drawn by Windows itself, and the
-window keeps still while you type. An old or struggling NAS no longer holds up indexing.
+window keeps still while you type. An old NAS that serves badly is listed much faster.
 
 ### Added
 - **The Windows key opens the search,** if you turn on "Open search with the Windows key" in
