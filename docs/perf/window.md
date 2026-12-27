@@ -31,6 +31,13 @@ What keeps the counts down:
 
 - Results that come are compared with what the last frame showed (`crates/ui/src/app/seen.rs`), so a
   search run again because some other file changed draws nothing.
+- A typed letter is drawn with its results, in one frame, where the last search's came within 8 ms
+  (`App::results_are_quick`; `iced_winit::soon`). A frame for the letter alone takes the screen's next
+  refresh, and results ready 2 ms after the key then wait for the one after: on 1,200 files they
+  showed 19 ms after the key instead of 4. When the results take longer after all, the letter is
+  drawn without them once the 8 ms are over.
+- No caret blinks, in iced's own text fields either (`touch::text_field`): each blink draws the
+  whole window.
 - An animation asks for its next frame only while it moves (`Tween::follow`), and what a widget
   learns in a frame, such as that a row scrolled under the pointer, shows in that frame.
 - One step is one operation: the Tab key moves the focus and scrolls to it in the same frame

@@ -26,6 +26,8 @@ pub(crate) struct Seen {
         bool,
     ),
     slow: bool,
+    /// The number in the offer to look inside files, where that is in view: it goes up with each
+    /// file that comes, whatever its name.
     inside: Option<u64>,
     going: usize,
     /// The other keyboard layout's reading: its text, count and first rows.
@@ -78,7 +80,7 @@ impl App {
             searching: run.searching,
             reading: (run.reading, self.reading_said(), self.reads_on()),
             slow: run.slow.is_some(),
-            inside: self.files_inside(),
+            inside: self.files_inside().filter(|_| self.shows_offer()),
             going: self.going.len(),
             other: other.map(|o| (o.text.clone(), o.count, o.items.clone())),
             swapped: (self.readings.swapped, self.typed_found_nothing()),
@@ -90,6 +92,13 @@ impl App {
                 self.pane_held(),
             ),
         }
+    }
+
+    /// Whether the offer to look inside files is in view: the list's last line, or, with no
+    /// results, the empty state's button.
+    fn shows_offer(&self) -> bool {
+        let (_, end) = self.list.shown();
+        end == 0 || self.list.is_offer(end - 1)
     }
 
     /// Before `m` is handled: what the window shows, if `m` may bring the same again (and is
@@ -188,6 +197,58 @@ mod tests {
         app.run.refused = Some("no".into());
         let found = found(&app);
         assert!(draws(&mut app, found));
+    }
+
+    /// The offer under the results counts every file there is to read: news only where it shows.
+    #[test]
+    fn the_offers_number_draws_only_while_it_is_in_view() {
+        let names: Vec<String> = (0..50).map(|i| format!("report-{i}.txt")).collect();
+        let (mut app, _dir) = window(&names.iter().map(String::as_str).collect::<Vec<_>>());
+        app.list.height = 300.0;
+        let more = |app: &mut App, files| {
+            let seq = app.seq;
+            draws(
+                app,
+                Message::Inside {
+                    seq,
+                    files: Some(files),
+                },
+            )
+        };
+        app.list.set_total(50);
+        app.look_inside = Some(LookInside {
+            text: "report".into(),
+            of: engine::parse("ext:txt", 0).unwrap(),
+            files: None,
+            known: 0,
+            among: None,
+        });
+        more(&mut app, 50);
+        assert!(app.list.has_offer() && !app.shows_offer());
+        assert!(!more(&mut app, 51), "under the edge of the list");
+        app.list.scroll_by(1e6);
+        assert!(app.shows_offer());
+        assert!(more(&mut app, 52), "at the end of it");
+        assert!(!more(&mut app, 52));
+    }
+
+    /// Where results are quick, a letter waits a moment and is drawn with them: also with ones
+    /// that are the same as those of the letters before.
+    #[test]
+    fn a_typed_letter_is_drawn_with_quick_results() {
+        let (mut app, _dir) = window(&["report.txt"]);
+        let mut typed = |took: Duration, text: &str| {
+            app.took.store(took.as_micros() as u64, Ordering::Relaxed);
+            app.changed = Shows::Nowhere;
+            let _ = app.update(Message::QueryChanged(text.into()));
+            let letter = std::mem::take(&mut app.changed);
+            let found = app.run.handle.is_some().then(|| found(&app));
+            (letter, found.is_some_and(|m| draws(&mut app, m)))
+        };
+        assert_eq!(typed(HOLD, "repor"), (Shows::Here, true), "slow ones");
+        assert_eq!(typed(HOLD / 2, "report"), (Shows::Soon, true));
+        assert_eq!(typed(HOLD / 2, "report "), (Shows::Soon, true));
+        assert_eq!(typed(HOLD / 2, "").0, Shows::Here, "nothing to wait for");
     }
 
     #[test]

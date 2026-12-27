@@ -77,8 +77,24 @@ pub(crate) struct Results {
 /// result alone goes as itself): one view and one frame for each group, not for each result.
 /// The rows and the top hits go as soon as both are in; anything else waits `GATHER` for
 /// others to join it. Nothing once `live` has moved past `seq`.
-pub(crate) fn gather(results: Results, live: Arc<AtomicU64>, seq: u64) -> Task<Message> {
-    Task::run(groups(results, live, seq), |m| m)
+///
+/// `took` is told how long the first group took, in microseconds: on the worker, as the window's
+/// thread may be drawing when it comes.
+pub(crate) fn gather(
+    results: Results,
+    live: Arc<AtomicU64>,
+    seq: u64,
+    took: Arc<AtomicU64>,
+) -> Task<Message> {
+    use iced::futures::StreamExt;
+    let began = Instant::now();
+    let timed = groups(results, live, seq).enumerate().map(move |(i, m)| {
+        if i == 0 {
+            took.store(began.elapsed().as_micros() as u64, Ordering::Relaxed);
+        }
+        m
+    });
+    Task::run(timed, |m| m)
 }
 
 /// The stream `gather` runs.
@@ -588,7 +604,7 @@ mod tests {
                 Message::Kept { seq: 7 }
             })],
         };
-        let out = messages(gather(results, live, 7));
+        let out = messages(gather(results, live, 7, Arc::default()));
         assert!(out.is_empty(), "{out:?}");
         assert_eq!(begun.load(Ordering::Relaxed), 0);
     }

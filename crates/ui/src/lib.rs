@@ -173,6 +173,10 @@ pub fn sans() -> Font {
     }
 }
 
+/// How long a typed letter waits for quick results, to be drawn with them: half a refresh of a
+/// 60 Hz screen, which nobody sees.
+const HOLD: Duration = Duration::from_millis(8);
+
 /// Two clicks on the same row this close together open it.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
@@ -378,6 +382,8 @@ pub struct App {
     pub changed: Shows,
     /// Whether the message being handled changes nothing that shows (`App::same`).
     same: bool,
+    /// Whether what it changes is drawn with the results it asked for (`App::results_are_quick`).
+    held: bool,
     /// Counts the notices that leave by themselves; a later one keeps its own time.
     notice_seq: u64,
     /// The window's width: the size asked for (`DIZZY_WIDTH`) until the window reports the
@@ -481,6 +487,9 @@ pub struct App {
     /// `seq`, for the workers: a result of an older run is dropped before it becomes a
     /// message, since it would change nothing on screen and still cost a view and a frame.
     live: Arc<AtomicU64>,
+    /// How long the last search's first results took, in microseconds (`work::gather`): the next
+    /// one's are guessed from it (`App::results_are_quick`).
+    took: Arc<AtomicU64>,
     /// What the disk space window shows; none in the other windows.
     space: Option<Box<space::Window>>,
     /// The running programs, while the query line asks for them (`ps:`).

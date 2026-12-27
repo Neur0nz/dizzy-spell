@@ -134,6 +134,9 @@ What is drawn, and when:
   (`Message::shows`): of a change to the index that starts a search in each, say, that it changes
   none, as the results come as one later message with the new status, and drawing for the change
   too would draw the old results again.
+- `src/lib.rs` (`soon`) and `src/window.rs` (`Window::soon`): the program's `update` can also say
+  that a change is worth drawing with the next one, which is about to come. The window is drawn with
+  that, or by itself after the time given: a typed letter is drawn with its results.
 - `src/lib.rs` (`wake`): a window that is not built stays a cache, as a hidden one does, until it
   gets an event, a frame or a widget operation. An operation (moving the focus) reaches every
   window, and draws them all. At the next pointer event of

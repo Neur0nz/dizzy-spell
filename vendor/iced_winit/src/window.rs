@@ -80,6 +80,7 @@ where
                 renderer: Made(Some(renderer)),
                 mouse_interaction: mouse::Interaction::None,
                 redraw_at: None,
+                soon: None,
                 pace: Pace::default(),
                 refresh: Refresh::default(),
                 undrawn: false,
@@ -102,14 +103,16 @@ where
 
     pub fn is_idle(&self) -> bool {
         self.entries.values().all(|window| {
-            window.redraw_at.is_none() && window.pace.due().is_none()
+            window.redraw_at.is_none()
+                && window.soon.is_none()
+                && window.pace.due().is_none()
         })
     }
 
     pub fn redraw_at(&self) -> Option<Instant> {
         self.entries
             .values()
-            .flat_map(|window| [window.redraw_at, window.pace.due()])
+            .flat_map(|window| [window.redraw_at, window.soon, window.pace.due()])
             .flatten()
             .min()
     }
@@ -178,6 +181,8 @@ where
     pub surface_version: u64,
     pub renderer: Made<P::Renderer>,
     pub redraw_at: Option<Instant>,
+    /// When it is drawn if nothing draws it before (`crate::soon`; dizzy-spell patch).
+    pub soon: Option<Instant>,
     /// Keeps the software renderer to a screen's pace (dizzy-spell patch).
     pub pace: Pace,
     /// Whether messages were handled since the last frame that did not ask for one here
@@ -495,6 +500,7 @@ where
             })
         });
         self.undrawn = false;
+        self.soon = None;
         self.drawn_with = self.state.cursor();
         self.pace.begin(now, frame);
     }

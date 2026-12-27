@@ -191,6 +191,7 @@ impl App {
             now: Instant::now(),
             changed: Shows::Nowhere,
             same: false,
+            held: false,
             width: 1280.0,
             height: 800.0,
             keyboard: 0.0,
@@ -233,6 +234,7 @@ impl App {
             keyed: false,
             seq: 0,
             live: Arc::default(),
+            took: Arc::new(AtomicU64::new(u64::MAX)),
             space: None,
             procs: None,
             summon: false,
@@ -361,7 +363,10 @@ impl App {
         }
         // What was owed stays so until a message is drawn.
         let same = std::mem::replace(&mut self.same, around) || old;
-        if !same && !within {
+        if std::mem::take(&mut self.held) && !within {
+            self.changed = self.changed.max(Shows::Soon);
+            self.owes_frame = true;
+        } else if !same && !within {
             self.changed = self.changed.max(shows);
             self.owes_frame = false;
             self.drawn = None;
@@ -374,6 +379,14 @@ impl App {
     pub(crate) fn same(&mut self) -> Task<Message> {
         self.same = true;
         Task::none()
+    }
+
+    /// Whether a search begun now is likely to have its first results within [`HOLD`]: what was
+    /// typed is then drawn with them, in one frame. In a frame of its own, it would take the
+    /// screen's next refresh, and the results the one after.
+    fn results_are_quick(&self) -> bool {
+        let quick = Duration::from_micros(self.took.load(Ordering::Relaxed)) < HOLD;
+        quick && self.space.is_none() && self.procs.is_none() && self.run.handle.is_some()
     }
 
     fn handle(&mut self, message: Message) -> Task<Message> {
@@ -395,7 +408,10 @@ impl App {
             Message::QueryChanged(q) => {
                 // Typing keeps what Tab wrote in, and the suggestions start over from it.
                 self.line.cycle = None;
-                return self.set_text(q);
+                let run = self.seq;
+                let search = self.set_text(q);
+                self.held = self.seq != run && self.results_are_quick();
+                return search;
             }
             Message::TypeAhead(typed) => return self.type_ahead(&typed),
             Message::Past(past) => self.line.past = past,

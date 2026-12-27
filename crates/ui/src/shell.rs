@@ -1296,6 +1296,7 @@ impl Shell {
                 match app.changed {
                     Shows::Everywhere => iced_winit::every(),
                     Shows::Here => iced_winit::only(id),
+                    Shows::Soon => iced_winit::soon(id, crate::HOLD),
                     Shows::Nowhere => iced_winit::unchanged(),
                 }
                 let saved = Some(&app.first.saved).filter(|now| **now != before);
