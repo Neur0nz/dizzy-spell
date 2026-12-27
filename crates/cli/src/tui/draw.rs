@@ -535,7 +535,7 @@ fn menu(app: &App, look: &Look, page: &mut Page) -> Option<(u16, u16)> {
     Some((caret.min(end), top + 1))
 }
 
-/// What the history suggests, and the saved filters.
+/// What the history suggests, what was opened last, and the saved filters.
 fn home(app: &App, look: &Look, page: &mut Page) {
     let lines = app.home_lines();
     if lines.is_empty() {
@@ -567,7 +567,7 @@ fn home(app: &App, look: &Look, page: &mut Page) {
         let from = at.folder.map(|(from, _)| from);
         match entry {
             Home::Opened(i) => {
-                let Some((item, why)) = app.suggested.get(i) else {
+                let Some((item, why, _)) = app.suggested.get(i) else {
                     continue;
                 };
                 name(app, item, on, look, page, y, at.name);

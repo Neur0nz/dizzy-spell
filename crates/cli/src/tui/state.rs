@@ -19,6 +19,10 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 use unicode_segmentation::UnicodeSegmentation;
 
+/// An entry of the first view: its row, why it is there, and whether for being opened last
+/// (`Opened::latest`).
+pub type Used = (Item, String, bool);
+
 /// Terminals narrower than this show the selected row's folder and date on a line of its own.
 pub const WIDE: u16 = 64;
 /// Terminals at least this wide have room for the preview beside the list.
@@ -151,8 +155,8 @@ pub struct App {
     pub size: (u16, u16),
 
     pub first: FirstView,
-    /// The rows of `first.suggested`, and why each is there.
-    pub suggested: Vec<(Item, String)>,
+    /// The rows of `first.suggested`.
+    pub suggested: Vec<Used>,
     /// What went to the trash since what the index holds was read, and when.
     gone: Vec<(PathBuf, SystemTime)>,
 
@@ -386,10 +390,7 @@ impl App {
         let mut out = Vec::new();
         let mut title = "";
         for (i, entry) in self.first.entries(&self.line.text).into_iter().enumerate() {
-            let over = match entry {
-                Home::Opened(_) => "Suggested",
-                Home::Saved(_) => "Saved filters",
-            };
+            let over = self.first.heading(entry);
             if over != title {
                 if i > 0 {
                     out.push(HomeLine::Gap);
@@ -415,7 +416,7 @@ impl App {
             return self.row(self.selected);
         }
         match self.first.line(&self.line.text)? {
-            Home::Opened(i) => self.suggested.get(i).map(|(item, _)| item),
+            Home::Opened(i) => self.suggested.get(i).map(|(item, ..)| item),
             Home::Saved(_) => None,
         }
     }
@@ -675,12 +676,13 @@ impl App {
         }
     }
 
-    /// What the first view suggests, and why.
-    pub fn suggest(&mut self, all: Vec<(Item, String)>) {
-        let opened = |(item, _): &(Item, String)| Opened {
+    /// The entries the first view lists.
+    pub fn suggest(&mut self, all: Vec<Used>) {
+        let opened = |(item, _, latest): &Used| Opened {
             path: item.row.path.clone(),
             at: 0,
             is_dir: item.row.is_dir,
+            latest: *latest,
         };
         self.first.suggested = all.iter().map(opened).collect();
         self.suggested = all;

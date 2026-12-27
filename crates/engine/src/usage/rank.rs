@@ -28,6 +28,8 @@ pub struct Why {
     pub uses: u32,
     /// Unix seconds of the last use.
     pub last_used: Option<i64>,
+    /// Unix seconds it was last opened, which showing, copying and jumping to it are not.
+    pub opened: Option<i64>,
     /// Times picked for text that starts with what is typed now, rounded.
     pub picked: u32,
     /// Pinned to be first for what is typed now.
@@ -48,7 +50,8 @@ pub struct Why {
 pub struct TopHit {
     pub row: Row,
     pub why: Why,
-    /// The ranking's score; higher is better. For tests and tuning.
+    /// The ranking's score; higher is better, and 0 where only the time counts
+    /// (`Engine::last_opened`). For tests and tuning.
     pub score: f64,
 }
 
@@ -299,6 +302,7 @@ impl History {
         Why {
             uses: it.uses,
             last_used: (it.last > 0 && it.uses > 0).then_some(it.last),
+            opened: (it.opened > 0).then_some(it.opened),
             home: it.home,
             in_used_folder: self.model.folder_score(parent_bytes(&it.path), now) >= USED_FOLDER,
             ..Why::default()
@@ -743,6 +747,43 @@ impl Engine {
         let room = limit.saturating_sub(out.len());
         out.extend(hist.resolve_best(resolver, &snap, rest, room, now, |_, _| true));
         sort_and_cut(out, limit)
+    }
+
+    /// At most `limit` entries opened, the one opened last first, but for those in `listed` and
+    /// those never to be suggested. By time alone: a file opened once shows here however much
+    /// others are used. Only entries in the index now, and only what was opened: a shell's jumps
+    /// would leave no room for files.
+    pub fn last_opened(&self, limit: usize, listed: &[TopHit]) -> Vec<TopHit> {
+        let Some(snap) = self.pin() else {
+            return Vec::new();
+        };
+        let now = crate::now() as f64;
+        let mut guard = self.usage();
+        let u = &mut *guard;
+        u.history.refresh();
+        let (hist, resolver) = (&u.history, &mut u.resolver);
+        let m = &hist.model;
+        let listed: HashSet<u32> = listed
+            .iter()
+            .filter_map(|t| m.id_of(&path_bytes(&t.row.path)))
+            .collect();
+        let mut opened: Vec<(u32, &Item)> = (0u32..)
+            .zip(&m.items)
+            .filter(|(id, it)| it.opened > 0 && !it.lowered && !listed.contains(id))
+            .collect();
+        opened.sort_by(|(_, a), (_, b)| (b.opened, &a.path).cmp(&(a.opened, &b.path)));
+        opened
+            .into_iter()
+            .filter_map(|(id, it)| {
+                let row = crate::row(&snap, resolver.hit(&snap, id, it)?)?;
+                Some(TopHit {
+                    row,
+                    why: hist.why_of(id, now),
+                    score: 0.0,
+                })
+            })
+            .take(limit)
+            .collect()
     }
 }
 

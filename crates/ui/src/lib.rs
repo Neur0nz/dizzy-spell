@@ -97,7 +97,7 @@ mod wrap;
 // The window's logic lives in `appcore`; these keep its old paths (`crate::data`).
 pub use appcore::actions::{Acted, Action, Remember};
 use appcore::columns::{Column, Table};
-pub use appcore::home::{FirstView, Home, HOME_OPENED};
+pub use appcore::home::{FirstView, Home};
 pub use appcore::keys::{Keyboards, Press};
 pub use appcore::menu::{self, Anchor, Glyph, Group, Menu, MenuKind, Page};
 use appcore::query::{QueryLine, Tab};

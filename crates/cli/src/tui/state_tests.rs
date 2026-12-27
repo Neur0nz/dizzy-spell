@@ -234,11 +234,12 @@ fn a_filter_being_typed_keeps_the_rows_and_a_wrong_one_says_so() {
 #[test]
 fn the_first_view_takes_a_saved_filter() {
     let mut a = app();
-    a.suggested = vec![(file("/d/a.txt"), "Pinned here".into())];
+    a.suggested = vec![(file("/d/a.txt"), "Pinned here".into(), false)];
     a.first.suggested = vec![appcore::store::Opened {
         path: "/d/a.txt".into(),
         at: 0,
         is_dir: false,
+        latest: false,
     }];
     a.first.saved = vec![Saved {
         name: "Big".into(),
@@ -495,9 +496,27 @@ fn the_menu_takes_what_the_history_holds_of_its_own_entry_alone() {
 }
 
 #[test]
+fn the_last_opened_have_a_title_of_their_own() {
+    let mut a = app();
+    let used = |p, latest| (file(p), String::new(), latest);
+    a.suggest(vec![used("/d/a.txt", false), used("/d/b.txt", true)]);
+    a.first.saved.clear();
+    let titles = |a: &App| -> Vec<&str> {
+        let title = |l| match l {
+            HomeLine::Title(t) => Some(t),
+            _ => None,
+        };
+        a.home_lines().into_iter().filter_map(title).collect()
+    };
+    assert_eq!(titles(&a), ["Suggested", "Recently opened"]);
+    key(&mut a, KeyCode::Down);
+    assert_eq!(a.selection().unwrap().name, "b.txt");
+}
+
+#[test]
 fn a_shorter_first_view_keeps_a_line_marked() {
     let mut a = app();
-    let two = ["/d/a.txt", "/d/b.txt"].map(|p| (file(p), String::new()));
+    let two = ["/d/a.txt", "/d/b.txt"].map(|p| (file(p), String::new(), false));
     a.suggest(two.to_vec());
     key(&mut a, KeyCode::Down);
     assert_eq!(a.selection().unwrap().name, "b.txt");
