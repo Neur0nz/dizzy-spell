@@ -12,7 +12,7 @@ description = "Decoders for the preview pane: PDF pages, spreadsheet grids, docu
 oskit = { path = "../oskit" }
 # Without the embedded Foxit fonts (0.8 MB): the standard 14 come from the system (pdf::fonts).
 hayro = { version = "0.9", default-features = false, features = ["embed-cmaps"] }
-calamine = "0.39"
+calamine = "0.40"
 filetext = { path = "../filetext" }
 ssfmt = "0.1"
 zip.workspace = true

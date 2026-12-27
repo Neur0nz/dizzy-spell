@@ -15,6 +15,7 @@ use iced::advanced::widget::{tree, Tree, Widget};
 use iced::advanced::{Clipboard, Layout, Shell};
 use iced::time::Instant;
 use iced::{keyboard, mouse, touch, window, Element, Event, Point, Rectangle};
+use std::sync::LazyLock;
 
 use crate::wrap::forward;
 
@@ -106,15 +107,22 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Pull<'_, Message>
 }
 
 /// `content` (Iced's text field), which brings up the soft keyboard when a finger taps it,
-/// and does not type a shortcut's character: Iced's types the comma of Ctrl+comma.
+/// and does not type a shortcut's character: Iced's types the comma of Ctrl+comma. Its caret
+/// stands still: Iced's blinks, and each blink draws the whole window again.
 pub fn text_field<'a, Message: 'a>(
     content: impl Into<Element<'a, Message>>,
 ) -> Element<'a, Message> {
+    // Before the field is, so before it is given the focus.
+    LazyLock::force(&BEFORE);
     Element::new(Wrap {
         content: content.into(),
         kind: Kind::Field,
     })
 }
+
+/// A moment before any text field got the focus or a key. Iced's caret shows for the first half
+/// second after the last of these, and by this clock that is always.
+static BEFORE: LazyLock<Instant> = LazyLock::new(Instant::now);
 
 struct Wrap<'a, Message> {
     content: Element<'a, Message>,
@@ -165,6 +173,15 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Wrap<'_, Message>
                     if cursor.is_over(layout.bounds()) {
                         crate::system::show_keyboard();
                     }
+                }
+                if let Event::Window(window::Event::RedrawRequested(_)) = event {
+                    let asked = shell.redraw_request();
+                    let still = Event::Window(window::Event::RedrawRequested(*BEFORE));
+                    forward!(
+                        self, tree, &still, layout, cursor, renderer, clipboard, shell, viewport
+                    );
+                    // The one frame Iced's field asks for in a frame is its next blink.
+                    return Shell::replace_redraw_request(shell, asked);
                 }
                 let mut pressed = event.clone();
                 if let Event::Keyboard(keyboard::Event::KeyPressed {
@@ -463,7 +480,7 @@ impl Panning {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iced::advanced::layout;
+    use iced::advanced::{layout, InputMethod};
     use iced::touch::Finger;
     use iced::widget::Space;
     use iced::Size;
@@ -760,6 +777,51 @@ mod tests {
             &Rectangle::new(Point::ORIGIN, Size::new(400.0, 40.0)),
         );
         said
+    }
+
+    /// A blink draws the whole window, twice a second for as long as the field has the focus.
+    #[test]
+    fn the_caret_of_a_text_field_asks_for_no_frames() {
+        use iced::advanced::widget::operation::focusable;
+        let field = iced::widget::text_input("", "a").id("f").on_input(|s| s);
+        let mut field: Element<'static, String> = text_field(field);
+        let renderer = crate::view::testing::renderer();
+        let mut tree = Tree::new(&field);
+        let limits = layout::Limits::new(Size::ZERO, Size::new(400.0, 40.0));
+        let node = field.as_widget_mut().layout(&mut tree, &renderer, &limits);
+        let layout = Layout::new(&node);
+        let mut focus = focusable::focus::<()>("f".into());
+        field
+            .as_widget_mut()
+            .operate(&mut tree, layout, &renderer, &mut focus);
+        let mut frame = |asked: window::RedrawRequest| {
+            let mut said = Vec::new();
+            let mut shell = Shell::new(&mut said);
+            shell.request_redraw_at(asked);
+            field.as_widget_mut().update(
+                &mut tree,
+                &Event::Window(window::Event::RedrawRequested(Instant::now())),
+                layout,
+                mouse::Cursor::Unavailable,
+                &renderer,
+                &mut iced::advanced::clipboard::Null,
+                &mut shell,
+                &Rectangle::new(Point::ORIGIN, Size::new(400.0, 40.0)),
+            );
+            let ime = matches!(shell.input_method(), InputMethod::Enabled { .. });
+            (shell.redraw_request(), ime)
+        };
+        use window::RedrawRequest::{NextFrame, Wait};
+        assert_eq!(
+            frame(Wait),
+            (Wait, true),
+            "and an input method still finds it"
+        );
+        assert_eq!(
+            frame(NextFrame),
+            (NextFrame, true),
+            "another widget's frame stays"
+        );
     }
 
     #[test]

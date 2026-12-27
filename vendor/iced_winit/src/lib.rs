@@ -105,6 +105,10 @@ thread_local! {
     /// `unchanged`).
     static SAID: std::cell::RefCell<Option<Draws>> =
         const { std::cell::RefCell::new(None) };
+
+    /// The windows `soon` was said of, until they are asked for that frame, and by when.
+    static SOON: std::cell::RefCell<Vec<(window::Id, Instant)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Say, from the program's `update`, that the message being handled changes nothing any window
@@ -125,6 +129,28 @@ pub fn unchanged() {
 /// draw (dizzy-spell patch).
 pub fn only(id: window::Id) {
     say(Draws::These(vec![id]));
+}
+
+/// Say, from the program's `update`, that the message being handled changes window `id` alone,
+/// and that another is on its way which it is worth drawing with: the window is drawn with the
+/// next message that draws it, or by itself once `wait` is over (dizzy-spell patch).
+///
+/// Drawn at once, the change would take the screen's next refresh for itself, and what comes a
+/// moment later would wait for the one after.
+pub fn soon(id: window::Id, wait: core::time::Duration) {
+    unchanged();
+    SOON.with(|soon| soon.borrow_mut().push((id, Instant::now() + wait)));
+}
+
+/// By when window `id` is to be drawn, if [`soon`] was said of it, and forgets it. Public for the
+/// program's own tests.
+pub fn said_soon(id: window::Id) -> Option<Instant> {
+    SOON.with(|soon| {
+        let mut soon = soon.borrow_mut();
+        let by = soon.iter().filter(|(w, _)| *w == id).map(|(_, by)| *by).min();
+        soon.retain(|(w, _)| *w != id);
+        by
+    })
 }
 
 /// Say, from the program's `update`, that the message being handled may change every window,
@@ -184,10 +210,14 @@ impl Draws {
         C: Compositor<Renderer = P::Renderer>,
         P::Theme: theme::Base,
     {
+        let soon = said_soon(id);
+
         if self.holds(id) {
             window.redraw();
         } else {
             window.undrawn = true;
+            // The first of several: a frame that keeps being put off would never come.
+            window.soon = window.soon.into_iter().chain(soon).min();
         }
     }
 }
@@ -970,6 +1000,11 @@ async fn run_instance<P>(
                                 window.redraw();
                             }
 
+                            if window.soon.is_some_and(|by| by <= now) {
+                                window.soon = None;
+                                window.redraw();
+                            }
+
                             if let Some(redraw_at) = window.redraw_at
                                 && redraw_at <= now
                             {
@@ -1208,6 +1243,7 @@ async fn run_instance<P>(
                                 {
                                     // We are already redrawing this window
                                     if window_id == id {
+                                        let _ = said_soon(id);
                                         continue;
                                     }
 
@@ -2373,6 +2409,7 @@ fn park<'a, P, C>(
 {
     window.hidden = true;
     window.redraw_at = None;
+    window.soon = None;
     window.pace = Default::default();
 
     if let Some(ui) = interfaces.remove(&id) {
@@ -2603,5 +2640,21 @@ mod tests {
         let none = batch(&[same, same]);
         assert!(none == batch(&[]) && !none.holds(a));
         assert!(none.and(Draws::These(vec![a])).holds(a));
+    }
+
+    /// The window is drawn by the first time said of it, and no other window is.
+    #[test]
+    fn a_change_that_waits_is_said_of_one_window_until_it_is_asked_for() {
+        let (a, b) = (window::Id::unique(), window::Id::unique());
+        let _ = said();
+        soon(a, Duration::from_secs(9));
+        soon(a, Duration::from_secs(1));
+
+        assert_eq!(said(), Draws::These(Vec::new()));
+        assert_eq!(said_soon(b), None);
+        assert!(
+            said_soon(a).is_some_and(|by| by < Instant::now() + Duration::from_secs(2))
+        );
+        assert_eq!(said_soon(a), None);
     }
 }

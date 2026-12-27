@@ -61,6 +61,7 @@ pub enum Msg {
     MergeCopies(bool),
     AnswerSums(bool),
     RunCommands(bool),
+    FindPages(bool),
     /// A memory limit or profile, which the engine saves and answers with `MemorySet`.
     Memory(MemorySettings),
     MemorySet(Result<(), String>),
@@ -296,6 +297,17 @@ pub fn view(app: &App) -> El<'_> {
             String::new(),
             app.run_commands,
             |on| Message::Settings(Msg::RunCommands(on)),
+        ));
+    }
+    if appcore::pages::offered() {
+        search.push(switch_row(
+            t,
+            "Find system settings",
+            "Typing bluetooth, wifi or display shows that page of the system's settings above the \
+             files, and Enter opens it. Off: only after settings:, as in settings:sound.",
+            String::new(),
+            app.find_pages,
+            |on| Message::Settings(Msg::FindPages(on)),
         ));
     }
     if let Some((words, c)) = problem_words(s.engine_problem.as_ref(), t) {

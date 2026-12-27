@@ -149,7 +149,7 @@ impl App {
             return w.changed(&self.engine);
         }
         // There is nothing to run again: the status is drawn at once.
-        if self.no_search() {
+        if self.no_search() || self.asks_pages().is_some() {
             return read;
         }
         // A search inside files goes on, unseen or not: a change to the index does

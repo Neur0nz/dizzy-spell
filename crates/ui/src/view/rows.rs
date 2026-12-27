@@ -15,6 +15,10 @@ pub(crate) const SIZE_W: f32 = Column::Size.facts().default;
 const DATE_W: f32 = Column::Modified.facts().default;
 
 fn item_icon<'a>(t: Tokens, item: &Item) -> El<'a> {
+    if item.page {
+        let gear = icons::glyph(Glyph::Settings, t.ink_muted);
+        return icon(gear, tk::sizes().icon);
+    }
     file_icon(t, &item.row.path, item.row.is_dir, &item.row.ext)
 }
 
@@ -39,7 +43,9 @@ fn item_lead<'a>(t: Tokens, item: &Item, size: f32) -> El<'a> {
 /// drawn for row size and would blur.
 pub(crate) fn big_icon<'a>(t: Tokens, item: &Item) -> El<'a> {
     let r = &item.row;
-    let picture = match fileicons::get(&r.path, r.is_dir, &r.ext).and_then(|i| i.on(t.dark)) {
+    let own = (!item.page).then(|| fileicons::get(&r.path, r.is_dir, &r.ext));
+    let picture = match own.flatten().and_then(|i| i.on(t.dark)) {
+        _ if item.page => icon(icons::glyph(Glyph::Settings, t.ink_muted), BIG_ICON),
         Some(Native::Vector(h)) => icon(h, BIG_ICON),
         _ => icon(icons::file(r.is_dir, &r.ext, t.dark), BIG_ICON),
     };
@@ -289,6 +295,7 @@ pub(crate) fn spoken(item: &Item, look: &Look, height: f32) -> String {
         said.push(match c {
             Column::Name => continue,
             _ if value.is_empty() => continue,
+            Column::Folder if item.page => value.into(),
             Column::Folder => format!("in {value}"),
             Column::Size | Column::Type | Column::Marks => value.into(),
             _ => format!("{} {value}", c.facts().title),
@@ -548,7 +555,8 @@ fn table_row<'a>(
     let indent = if item.copy { COPY_INDENT } else { 0.0 };
     let (name, mut rest) = layout.cells.split_first().expect("Name always shows");
     let name_w = (name.w - indent).max(0.0);
-    let width = layout.cells.last().map_or(0.0, |c| c.x + c.w) - indent;
+    let end_of_row = layout.cells.last().map_or(0.0, |c| c.x + c.w);
+    let width = end_of_row - indent;
 
     let quote = item.quote.as_deref().filter(|_| !look.short);
     let folder = look.folder_under(height);
@@ -558,8 +566,8 @@ fn table_row<'a>(
             .clip(true)
             .into()
     };
-    let under_name = (folder && roomy && quote.is_none())
-        .then(|| second(folder_label(&item.folder, name_w, ink).into()));
+    let under_name =
+        (folder && roomy && quote.is_none()).then(|| second(place_label(item, name_w, ink).into()));
     let under_all = match quote {
         Some(q) => {
             let natural = sans_width(&item.folder, s.caption).ceil();
@@ -569,11 +577,11 @@ fn table_row<'a>(
                 0.0
             };
             let gap = if room > 0.0 { COL_GAP } else { 0.0 };
-            let folder = (room > 0.0).then(|| folder_label(&item.folder, room, ink).into());
+            let folder = (room > 0.0).then(|| place_label(item, room, ink).into());
             let quote = quote_line(t, item, q, (width - room - gap).max(0.0), ink);
             Some(second(row![or_empty(folder), quote].spacing(gap).into()))
         }
-        None => (folder && !roomy).then(|| second(folder_label(&item.folder, width, ink).into())),
+        None => (folder && !roomy).then(|| second(place_label(item, width, ink).into())),
     };
     let beside_name = under_all.is_some() && !roomy;
 
@@ -588,11 +596,23 @@ fn table_row<'a>(
     .clip(true);
     let mut end = name.x + name.w;
     match rest.split_first() {
+        // A page of the settings has no size or date: what it says has all that room.
+        Some((f, _)) if item.page => {
+            let room = end_of_row - f.x;
+            let gap = f.x - end - COL_GAP;
+            let place = container(place_label(item, room, ink))
+                .width(room + gap)
+                .padding(Padding::ZERO.left(gap))
+                .clip(true);
+            line.push(name_cell.width(name_w).into());
+            line.push(place.into());
+            rest = &[];
+        }
         // With no title over it, the folder starts where the name ends rather than far from it.
         Some((f, after)) if flows && f.column == Column::Folder => {
             let natural = sans_width(&item.name, s.body) + chip_w;
             let room = f.x + f.w - indent - natural.min(name_w) - COL_GAP;
-            let folder = container(folder_label(&item.folder, room, ink));
+            let folder = container(place_label(item, room, ink));
             line.push(name_cell.max_width(name_w).into());
             line.push(folder.width(Length::Fill).clip(true).into());
             (rest, end) = (after, f.x + f.w);
@@ -660,6 +680,17 @@ pub(crate) fn natural_width(item: &Item, chip: bool, c: &Cell, layout: &Layout) 
     }
 }
 
+/// Where `item` is, cut to fit `room`: a folder keeps its end, and what a page of the system's
+/// settings says there, a sentence, its start.
+fn place_label<'a>(item: &Item, room: f32, ink: Color) -> text::Text<'a> {
+    if !item.page {
+        return folder_label(&item.folder, room, ink);
+    }
+    let size = tk::sizes().caption;
+    let width = |g: &str| sans_width(g, size);
+    label(cut_text(&item.folder, room, Cut::End, width), size, ink)
+}
+
 /// How wide `words` are at the caption size, as a column of `figures` or of words has them.
 fn words_width(words: &str, figures: bool, s: tk::Sizes) -> f32 {
     if figures {
@@ -680,7 +711,7 @@ fn field<'a>(
     ink: Color,
 ) -> text::Text<'a> {
     if column == Column::Folder {
-        return folder_label(&item.folder, room, ink);
+        return place_label(item, room, ink);
     }
     let words = item.field(column, short);
     if column.facts().figures {
@@ -764,7 +795,7 @@ impl Under {
             or_empty(words)
         };
         let folder = match self.folder {
-            Some(room) => folder_label(&item.folder, room, ink),
+            Some(room) => place_label(item, room, ink),
             None => label("", s.caption, ink),
         };
         let folder = container(folder).clip(true);
@@ -855,7 +886,7 @@ fn phone_row<'a>(
     } else {
         let fit = fit_row(item, inner, fixed, under.contains(&Column::Folder));
         let folder = match fit.folder_px {
-            Some(px) => container(folder_label(&item.folder, px, ink)).clip(true),
+            Some(px) => container(place_label(item, px, ink)).clip(true),
             None => container(Space::new()),
         };
         let line = row![

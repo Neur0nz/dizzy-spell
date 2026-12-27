@@ -12,8 +12,10 @@ the published crate, as a diff to carry to the next version; this page says why.
 | [`iced_tiny_skia`](#iced_tiny_skia) | 0.14.1 | the software renderer's speed | iced's software renderer does the same |
 | [`cryoglyph`](#cryoglyph) | 0.1.0 | sharper text | iced's own text renderer does gamma-aware coverage and subpixel smoothing, or the UI moves past iced 0.14 |
 | [`winit`](#winit) | 0.30.13, without examples, tests, the changelog, and the web, iOS and Orbital back ends | the soft keyboard and dark theme on Android, scale changes on X11, a window with a shadow and no title bar on Windows | winit's Android backend sends `Ime` events itself, its X11 one keeps the scale, and `with_undecorated_shadow` shows the whole client area |
+| [`zbus`](#zbus) | 5.19.0, without examples, tests, benchmarks and the changelog | staying on D-Bus when a message has something unknown in its header (RUSTSEC-2026-0724) | accesskit_unix, atspi, ksni, mundy and opener are on zbus 6.9 or later |
 
-The tests of every copy but `winit` run in the gate's `ui` step.
+The tests of every copy but `winit` and `zbus` run in the gate's `ui` step. `zbus` is tested from
+`crates/ui` (`system_linux.rs`).
 
 Two more are not crates and are not changed: [`tesseract`](#tesseract-and-leptonica) and
 `leptonica`, C++ and C, built by `crates/ocr/build.rs`.
@@ -134,6 +136,9 @@ What is drawn, and when:
   (`Message::shows`): of a change to the index that starts a search in each, say, that it changes
   none, as the results come as one later message with the new status, and drawing for the change
   too would draw the old results again.
+- `src/lib.rs` (`soon`) and `src/window.rs` (`Window::soon`): the program's `update` can also say
+  that a change is worth drawing with the next one, which is about to come. The window is drawn with
+  that, or by itself after the time given: a typed letter is drawn with its results.
 - `src/lib.rs` (`wake`): a window that is not built stays a cache, as a hidden one does, until it
   gets an event, a frame or a widget operation. An operation (moving the focus) reaches every
   window, and draws them all. At the next pointer event of
@@ -366,6 +371,23 @@ hardware keys reached the app.
   setting changes, the window keeps the new scale. Upstream sent the event with it but went on
   answering `scale_factor` with the old one, so the resize that follows put the window back to
   the old scale: a larger window with everything drawn small.
+
+## zbus
+
+The advisory is fixed in 6.9.0 only, and five libraries the window needs still ask for zbus 5.
+cargo-deny does not look at a crate in this folder, so nothing warns of a later advisory on it.
+
+- `src/message/field_code.rs` and `src/message/fields.rs`: a header field with a code that zbus does
+  not know is skipped, as the D-Bus specification has it. Upstream took the message for a broken one
+  and stopped reading, so another program on the session's bus could end the app's connection, and
+  with it the tray icon, the screen reader's and the desktop's answers.
+- `src/connection/socket/mod.rs` (`receive_readable`): a message whose header fields cannot be read
+  (code 0, say, which the specification forbids) is dropped, and the next one read. zvariant 5 still
+  fails on some that are allowed: an unknown field that names a file descriptor the message did not
+  bring, or one that nests 32 arrays or structures.
+- `src/message/header.rs`, `known_flags`: a flag that zbus does not know is left out of the message's.
+  Upstream stopped reading there too, and this one every bus passes on; unknown fields only some do
+  (dbus-broker, and dbus-daemon before 1.13).
 
 ## tesseract and leptonica
 

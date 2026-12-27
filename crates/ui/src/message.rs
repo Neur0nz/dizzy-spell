@@ -333,6 +333,8 @@ pub enum Message {
 pub enum Shows {
     #[default]
     Nowhere,
+    /// The window that got it, with the results that are about to come (`App::results_are_quick`).
+    Soon,
     /// The window that got it.
     Here,
     Everywhere,

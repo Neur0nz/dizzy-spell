@@ -18,25 +18,6 @@ fn handle(body: String, vb: u32) -> svg::Handle {
     svg::Handle::from_memory(s.into_bytes())
 }
 
-/// The search glass: the app icon's spiral wand alone, one colour, no tile. Drawn with a
-/// colour from the theme (`svg::Style::color`), so one picture serves every colour.
-pub fn glass() -> svg::Handle {
-    static GLASS: std::sync::OnceLock<svg::Handle> = std::sync::OnceLock::new();
-    GLASS
-        .get_or_init(|| {
-            let full = include_str!("../assets/icon/tray/dizzy-spell-tray-black.svg");
-            // The tray drawing fills its square; the glyph's own bounds, stroke included,
-            // are about 58..225 on each axis.
-            let tight = full.replacen(
-                r#"viewBox="0 0 256 256" width="256" height="256""#,
-                r#"viewBox="50 46 180 180""#,
-                1,
-            );
-            svg::Handle::from_memory(tight.into_bytes())
-        })
-        .clone()
-}
-
 /// A Material Symbols Rounded icon (weight 400, from `assets/symbols`, Apache-2.0), filled
 /// with one colour. Google draws them on `viewBox="0 -960 960 960"`, a 24px grid whose
 /// pictures keep about 80 units clear on each side, much as our 16px controls did.

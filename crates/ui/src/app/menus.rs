@@ -287,6 +287,16 @@ impl App {
 
     /// What can be done with a file or folder.
     fn item_entries(&self, item: &Item) -> Vec<Entry> {
+        if item.page {
+            return vec![
+                Entry::new(Group::Open, "Open", Message::Open)
+                    .keys("Enter")
+                    .with(Glyph::Open),
+                Entry::new(Group::Copy, "Copy name", Message::CopyName)
+                    .keys("Ctrl Shift C")
+                    .with(Glyph::Text),
+            ];
+        }
         let mut v = Vec::new();
         let row = &item.row;
         // In the disk space window, Enter goes into a folder.
@@ -492,7 +502,7 @@ impl App {
         if space::offered() && self.space.is_none() && !self.settings_open {
             // What a search found, by size: its words, filters and folder.
             let query = self.line.full();
-            let found = self.procs.is_none() && !self.no_search();
+            let found = self.lists_files() && !self.no_search();
             if found && !query.trim().is_empty() && !self.home() {
                 let lens = Message::Shell(ForShell::OpenSpace(self.line.scope.clone(), query));
                 let name = "Disk space of these results";
@@ -527,9 +537,9 @@ impl App {
         } else {
             "Show preview"
         };
-        // Neither the disk space window nor the running programs have a preview or an order of
-        // files.
-        let files = self.space.is_none() && self.procs.is_none();
+        // Neither the disk space window, the running programs nor the pages of the settings have a
+        // preview or an order of files.
+        let files = self.space.is_none() && self.lists_files();
         // A phone's page opens with a tap on a row, and closes with its arrow.
         if files && !(system::touch() && self.paged()) {
             v.push(
@@ -539,7 +549,7 @@ impl App {
             );
         }
         let list = files && !self.settings_open;
-        if !self.settings_open && !system::touch() && self.procs.is_none() {
+        if !self.settings_open && !system::touch() && self.lists_files() {
             v.push(
                 Entry::new(
                     Group::View,

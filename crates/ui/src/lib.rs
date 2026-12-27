@@ -24,6 +24,7 @@ mod fileicons;
 mod focus;
 mod fonts;
 mod found;
+mod glass;
 mod glide;
 mod icons;
 mod inside;
@@ -103,7 +104,7 @@ pub use appcore::{counted, data, filters, fit, group, pace, status, store, sugge
 // The result list: `list` is what the window calls it.
 pub use appcore::results as list;
 use appcore::search::items_of;
-pub use appcore::search::{Order, Other, Readings, TopItem, OTHER_ROWS};
+pub use appcore::search::{Order, Other, Readings, Top, TopItem, OTHER_ROWS};
 use appcore::themes::Theming;
 // For tests/alloc_budget.rs only.
 #[doc(hidden)]
@@ -172,6 +173,10 @@ pub fn sans() -> Font {
         SANS
     }
 }
+
+/// How long a typed letter waits for quick results, to be drawn with them: half a refresh of a
+/// 60 Hz screen, about one of a 120 Hz one.
+const HOLD: Duration = Duration::from_millis(8);
 
 /// Two clicks on the same row this close together open it.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
@@ -345,6 +350,9 @@ pub struct App {
     pub answer_sums: bool,
     /// Whether what follows a `>` is a command for a terminal (`app::lead`).
     pub run_commands: bool,
+    /// Whether the pages of the system's settings that the words name show above the files
+    /// (`app::pages`); `settings:` always lists them.
+    pub find_pages: bool,
     /// The answer to what is typed, or why it has none; or the command to run.
     pub lead: Option<app::lead::Lead>,
     /// Whether the selection went from the answer to a result.
@@ -378,6 +386,8 @@ pub struct App {
     pub changed: Shows,
     /// Whether the message being handled changes nothing that shows (`App::same`).
     same: bool,
+    /// Whether what it changes is drawn with the results it asked for (`App::results_are_quick`).
+    held: bool,
     /// Counts the notices that leave by themselves; a later one keeps its own time.
     notice_seq: u64,
     /// The window's width: the size asked for (`DIZZY_WIDTH`) until the window reports the
@@ -404,8 +414,8 @@ pub struct App {
     /// Whether the index changed and the results were not run again, as nothing shows them
     /// (`unseen`): the shell runs them once something does (`catch_up`).
     behind: bool,
-    /// Whether a change to the index changed what shows, though no frame was drawn for it yet
-    /// (`is_old_news`).
+    /// Whether a change to the index, or a typed letter that waits for its results (`held`),
+    /// changed what shows, though no frame was drawn for it yet (`is_old_news`).
     owes_frame: bool,
     /// What the last frame shows of the results, while a search run again quietly has changed
     /// some of it (`seen`).
@@ -481,6 +491,9 @@ pub struct App {
     /// `seq`, for the workers: a result of an older run is dropped before it becomes a
     /// message, since it would change nothing on screen and still cost a view and a frame.
     live: Arc<AtomicU64>,
+    /// How long the last search's first results took, in microseconds (`work::gather`): the next
+    /// one's are guessed from it (`App::results_are_quick`). The most there is until they come.
+    took: Arc<AtomicU64>,
     /// What the disk space window shows; none in the other windows.
     space: Option<Box<space::Window>>,
     /// The running programs, while the query line asks for them (`ps:`).

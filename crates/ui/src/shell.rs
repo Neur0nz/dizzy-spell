@@ -458,7 +458,7 @@ impl Shell {
         full.line.text = text;
         full.line.filters = filters;
         full.line.scope = scope;
-        full.read_programs_name();
+        full.read_list_name();
         full.order = order;
         full.take_lead(lead);
         let search = full.search_line().map(move |m| Msg::To(id, m));
@@ -807,6 +807,7 @@ impl Shell {
             app.merge_copies = full.merge_copies;
             app.answer_sums = full.answer_sums;
             app.run_commands = full.run_commands;
+            app.find_pages = full.find_pages;
             app.pair_as(full);
         }
     }
@@ -1296,6 +1297,7 @@ impl Shell {
                 match app.changed {
                     Shows::Everywhere => iced_winit::every(),
                     Shows::Here => iced_winit::only(id),
+                    Shows::Soon => iced_winit::soon(id, crate::HOLD),
                     Shows::Nowhere => iced_winit::unchanged(),
                 }
                 let saved = Some(&app.first.saved).filter(|now| **now != before);
@@ -2097,6 +2099,21 @@ mod tests {
     }
 
     /// Only the window whose rows wait for a picture is drawn as pictures come.
+    /// Where the last search was quick, a letter's window is drawn a moment later, with what it
+    /// finds; the other window is not.
+    #[test]
+    fn a_letter_waits_for_quick_results_in_its_own_window() {
+        let (mut sh, full, summon) = shell();
+        let app = sh.app(full).unwrap();
+        app.took.store(1_000, crate::Ordering::Relaxed);
+        let _ = iced_winit::said();
+        let _ = sh.update(Msg::To(full, Message::QueryChanged("report".into())));
+        let now = iced_winit::said();
+        assert!(!now.holds(full) && !now.holds(summon));
+        assert!(iced_winit::said_soon(full).is_some());
+        assert!(iced_winit::said_soon(summon).is_none());
+    }
+
     #[test]
     fn a_picture_that_comes_draws_the_window_that_waits_for_it() {
         crate::thumbs::on_for_test();
@@ -3049,11 +3066,13 @@ mod tests {
         let _ = sh.update(Msg::To(full, Message::Settings(sums)));
         let commands = crate::settings::Msg::RunCommands(false);
         let _ = sh.update(Msg::To(full, Message::Settings(commands)));
+        let pages = crate::settings::Msg::FindPages(false);
+        let _ = sh.update(Msg::To(full, Message::Settings(pages)));
         let _ = sh.update(Msg::To(full, Message::SetTwoLayouts(true)));
         let _ = sh.update(Msg::Desk(Cmd::Summon));
         let (_, app) = sh.summon.as_ref().unwrap();
         assert!(app.merge_copies && app.keyboards.two_layouts);
-        assert!(!app.answer_sums && !app.run_commands);
+        assert!(!app.answer_sums && !app.run_commands && !app.find_pages);
     }
 
     #[test]

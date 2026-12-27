@@ -10,15 +10,14 @@
 use std::time::{Duration, Instant};
 
 use iced::advanced::renderer::{self, Quad, Renderer as _};
-use iced::advanced::svg::{Renderer as _, Svg};
 use iced::advanced::widget::{tree, Tree, Widget};
-use iced::advanced::{layout, Clipboard, Layout, Shell};
-use iced::widget::{svg, Button};
-use iced::{mouse, window, Border, Color, Element, Event, Length, Rectangle, Size, Vector};
+use iced::advanced::{Clipboard, Layout, Shell};
+use iced::widget::Button;
+use iced::{mouse, window, Border, Color, Element, Event, Rectangle, Vector};
 
 use crate::styles;
 use crate::tokens::Tokens;
-use crate::tween::{ease_out, Mix, Tween};
+use crate::tween::{ease_out, Tween};
 use crate::wrap::forward;
 use crate::Message;
 
@@ -317,120 +316,6 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Pill<'_> {
     }
 }
 
-/// How a picture in one colour looks, as wide as it is high.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Glyph {
-    pub size: f32,
-    pub color: Color,
-    /// How far it is turned, in radians, which only the GPU renderer draws.
-    pub tilt: f32,
-}
-
-/// `picture` in the middle of a square `room` wide, which goes from `rest` to `lit` under the
-/// pointer over `WAKE`, and back.
-///
-/// Each end fades over the other, turning with it, for a picture is drawn from its paths anew at
-/// each size and in each colour, but not for how it is turned or how clear it is.
-pub fn waking<'a, Message: 'a>(
-    picture: svg::Handle,
-    room: f32,
-    rest: Glyph,
-    lit: Glyph,
-) -> Element<'a, Message> {
-    Element::new(Waking {
-        picture,
-        room,
-        ends: [rest, lit],
-    })
-}
-
-/// A picture waking under the pointer.
-pub const WAKE: Duration = Duration::from_millis(180);
-
-struct Waking {
-    picture: svg::Handle,
-    room: f32,
-    ends: [Glyph; 2],
-}
-
-impl Waking {
-    /// What is drawn `p` of the way from rest to lit, and how clear each is: at an end that one
-    /// alone, and between them enough of both to cover what is behind as well as one does.
-    fn shown(&self, p: f32) -> impl Iterator<Item = (Glyph, f32)> {
-        let [rest, lit] = self.ends;
-        let tilt = f32::mix(rest.tilt, lit.tilt, p);
-        let ends = [(rest, 1.0 - p * p), (lit, 1.0 - (1.0 - p) * (1.0 - p))];
-        let ends = ends.map(|(glyph, shows)| (Glyph { tilt, ..glyph }, shows));
-        ends.into_iter().filter(|(_, shows)| *shows > 0.0)
-    }
-}
-
-impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Waking {
-    fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<Tween<f32>>()
-    }
-
-    fn state(&self) -> tree::State {
-        tree::State::new(Tween::new(0.0, ease_out))
-    }
-
-    fn size(&self) -> Size<Length> {
-        Size::new(self.room.into(), self.room.into())
-    }
-
-    fn layout(
-        &mut self,
-        _: &mut Tree,
-        _: &iced::Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
-        layout::atomic(limits, self.room, self.room)
-    }
-
-    fn update(
-        &mut self,
-        tree: &mut Tree,
-        event: &Event,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        _: &iced::Renderer,
-        _: &mut dyn Clipboard,
-        shell: &mut Shell<'_, Message>,
-        _: &Rectangle,
-    ) {
-        let part = tree.state.downcast_mut::<Tween<f32>>();
-        let over = cursor.is_over(layout.bounds()) && !crate::system::touch();
-        part.follow(f32::from(u8::from(over)), WAKE, event, shell);
-    }
-
-    fn draw(
-        &self,
-        tree: &Tree,
-        renderer: &mut iced::Renderer,
-        _: &iced::Theme,
-        _: &renderer::Style,
-        layout: Layout<'_>,
-        _: mouse::Cursor,
-        viewport: &Rectangle,
-    ) {
-        let p = tree.state.downcast_ref::<Tween<f32>>().at(Instant::now());
-        let room = layout.bounds();
-        for (glyph, shows) in self.shown(p) {
-            let bounds = Rectangle {
-                x: room.x + (room.width - glyph.size) / 2.0,
-                y: room.y + (room.height - glyph.size) / 2.0,
-                width: glyph.size,
-                height: glyph.size,
-            };
-            let picture = Svg::new(self.picture.clone())
-                .color(glyph.color)
-                .rotation(glyph.tilt)
-                .opacity(shows);
-            renderer.draw_svg(picture, bounds, *viewport);
-        }
-    }
-}
-
 /// The app's buttons with their fills eased: each style's fills move to the wrapper, and the
 /// button keeps only its words' colour and its outline.
 pub trait Eases<'a> {
@@ -526,30 +411,5 @@ mod tests {
         let c = blend(Color::TRANSPARENT, blue, 0.5);
         assert_eq!((c.r, c.g, c.b), (blue.r, blue.g, blue.b));
         assert!((c.a - 0.5).abs() < 1e-6);
-    }
-
-    #[test]
-    fn a_waking_picture_is_drawn_at_two_sizes_and_in_two_colours() {
-        let glyph = |size: f32, color: Color, tilt: f32| Glyph { size, color, tilt };
-        let (rest, lit) = (
-            glyph(18.0, Color::BLACK, 0.0),
-            glyph(21.0, Color::WHITE, -0.2),
-        );
-        let w = Waking {
-            picture: crate::icons::glass(),
-            room: 32.0,
-            ends: [rest, lit],
-        };
-        assert_eq!(w.shown(0.0).collect::<Vec<_>>(), [(rest, 1.0)]);
-        assert_eq!(w.shown(1.0).collect::<Vec<_>>(), [(lit, 1.0)]);
-        for i in 1..20 {
-            let shown: Vec<_> = w.shown(i as f32 / 20.0).collect();
-            let looks = |(g, _): &(Glyph, f32)| (g.size, g.color);
-            let ends = [(18.0, Color::BLACK), (21.0, Color::WHITE)];
-            assert_eq!(shown.iter().map(looks).collect::<Vec<_>>(), ends);
-            assert_eq!(shown[0].0.tilt, shown[1].0.tilt);
-            let clear: f32 = shown.iter().map(|(_, shows)| 1.0 - shows).product();
-            assert!(clear < 0.07, "{i}: {clear}");
-        }
     }
 }

@@ -64,7 +64,8 @@ mimalloc = { workspace = true, optional = true }
 # To see whether a theme's SVG icon is too pale for a light window; what iced draws them with.
 resvg = "0.45"
 tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
-# To ask whether anything shows tray icons; tray-icon's backend already brings it in.
+# To ask whether anything shows tray icons; tray-icon's backend already brings it in. A patched
+# copy (vendor/README.md).
 zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 # Not used here: it holds back what zbus brings in. In 1.7.0 its idle threads wake twice a second
 # for as long as the app runs, where before they ended. Drop this once a release mends that.
@@ -171,7 +172,7 @@ dizzy-content = { path = "../content" }
 # Their scanned pages, by other such processes: Tesseract, built from source.
 dizzy-ocr = { path = "../ocr" }
 # To check the models it needs, which are downloaded (inside/models.rs); already in the tree.
-sha2 = "0.10"
+sha2 = "0.11"
 
 # The exe's icon in Explorer and the taskbar: assets/icon/dizzy-spell.ico as a Windows
 # resource (build.rs). Only a Windows build machine compiles it.

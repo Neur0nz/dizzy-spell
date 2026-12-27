@@ -770,7 +770,7 @@ mod tests {
         let top = |name: &str| TopItem {
             item: item(name, "/home", ""),
             why: Default::default(),
-            app: false,
+            of: Top::Hit,
         };
         live.app.top = vec![top("a.txt"), top("b.txt")];
         live.app.fit_list();

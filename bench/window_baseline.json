@@ -6,7 +6,7 @@
     "views": 0
   },
   "type": {
-    "frames": 12,
+    "frames": 8,
     "other_frames": 0,
     "messages": 14,
     "views": 14
@@ -30,13 +30,31 @@
     "views": 0
   },
   "wheel": {
-    "frames": 11,
+    "frames": 10,
     "other_frames": 0,
     "messages": 20,
-    "views": 11
+    "views": 10
+  },
+  "open actions menu": {
+    "frames": 1,
+    "other_frames": 0,
+    "messages": 1,
+    "views": 1
+  },
+  "idle, menu": {
+    "frames": 0,
+    "other_frames": 0,
+    "messages": 0,
+    "views": 0
+  },
+  "close actions menu": {
+    "frames": 2,
+    "other_frames": 0,
+    "messages": 1,
+    "views": 1
   },
   "open settings": {
-    "frames": 1,
+    "frames": 2,
     "other_frames": 0,
     "messages": 23,
     "views": 3
@@ -54,15 +72,15 @@
     "views": 1
   },
   "open disk space": {
-    "frames": 3,
+    "frames": 2,
     "other_frames": 7,
     "messages": 21,
     "views": 15
   },
   "wheel, two windows": {
-    "frames": 11,
+    "frames": 10,
     "other_frames": 0,
     "messages": 21,
-    "views": 12
+    "views": 11
   }
 }

@@ -16,14 +16,14 @@ path = "src/main.rs"
 required-features = ["lab"]
 
 [dependencies]
-md4 = { version = "0.10", optional = true }
+md4 = { version = "0.11", optional = true }
 md-5 = { workspace = true, optional = true }
-hmac = "0.12"
-sha2 = "0.10"
-aes = "0.8"
-cmac = "0.7"
+hmac = "0.13"
+sha2 = "0.11"
+aes = "0.9"
+cmac = "0.8"
 aes-gcm.workspace = true
-ccm = { version = "0.5", default-features = false }
+ccm = { version = "0.6", default-features = false }
 
 [dev-dependencies]
 # So that the tests, and lints of every target, have the lab's parts.

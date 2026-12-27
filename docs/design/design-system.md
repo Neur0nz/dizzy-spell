@@ -150,7 +150,7 @@ Every gap and padding is one of these steps, or a named size such as `row-pad`.
 
 | Token | px | What |
 |---|---|---|
-| `row` | 28 | A line of the first view; a result row by default (the list keeps the height in use) |
+| `row` | 28 | A line of the first view and of a folder's or archive's preview; a result row by default (the list keeps the height in use) |
 | `row-tall` | 44 | The least height of a row with a second line: the selected row where the Folder column has no room, with its folder under the name. From this height a photo's row shows its picture |
 | `header` | 28 | The header over the results, its hairline included (`touch-target` and the hairline on a tablet) |
 | `control` | 24 | Buttons and chips |
@@ -165,9 +165,10 @@ Every gap and padding is one of these steps, or a named size such as `row-pad`.
 Layout widths: row content stops at `content-max` (1100, which the size of the text makes 1283), and
 further out by what the columns past those of a new table need. The preview pane is `pane` (420)
 wide, can be dragged down to `pane-min` (300), is on by default from `preview-from` (1200), and lies
-over the list under `narrow` (900). In a line of the first view that holds the folder too, and in a
-phone's row of one line, the name gets at most `name-share` (60%); in the latter a folder under
-`folder-min` (120) is dropped.
+over the list under `narrow` (900). In a line of the first view or of an archive's preview that holds
+the folder too, and in a phone's row of one line, the name gets at most `name-share` (60%). Where that
+would leave the folder under `folder-min` (120), the name comes first: the phone's row drops the
+folder, and the others give it what the name leaves.
 
 ## The search line, the summon window and the preview
 
@@ -200,6 +201,11 @@ phone's row of one line, the name gets at most `name-share` (60%); in the latter
   box its preview will stand in. A phone's page opens on the tapped file at once.
 - **A picture** shows whole, as large as the pane allows and never larger than it is. One more than
   three times as high as it is wide takes the pane's width and scrolls.
+- **A folder or an archive** lists what it holds in lines that look as the results do: icon, name,
+  the archive's folder in `ink-faint`, and size. The date comes last, in its short or its long form,
+  once a name keeps the 220 px it has in the table. The first view's lines are drawn by the same code
+  (`crates/ui/src/view/plain.rs`). The lines are there to read, not to click, so on a touch screen
+  they are only as high as their text needs.
 - **Titles over a list with a scrollbar**, as in the disk space window: the scrollbar has its own 6
   px at the right whether it shows or not, so that figures stay under their titles.
 
@@ -240,9 +246,15 @@ phone a few of the same columns under each name ("On a touch screen", below).
 - **No header.** A folder right after the name then starts where the name ends.
 - **Top hits** show in the Newest order only: above any other they would look like a mistake in it.
   They leave the list room for three rows, and there is always one: in the summon window all five
-  show at Normal, two at Tall. Apps, which the list has not, show as far as there is room.
+  show at Normal, two at Tall. Apps and pages of the system's settings, which the list has not, show
+  as far as there is room.
+- **Pages of the system's settings** stand between the apps and the top hits, under a heading of
+  their own, two at most, with a gear and where in Settings they are. A top hit picked or pinned for
+  the words typed goes above them until one of them has been opened, so that Enter still opens it.
+- **Apps and pages with no file under them** stand over the words that say that no name matches, and
+  Enter is for them.
 - **One scroll.** What stands over the results (an answer or a command, the other keyboard layout's
-  rows, apps, top hits) is the start of the list, not a part of its own beside it: the wheel, a
+  rows, apps, pages of the settings, top hits) is the start of the list, not a part of its own beside it: the wheel, a
   finger, the arrows and the scrollbar take it out of view with the rows, and the results then have
   the whole height. Only the query line, the column titles and the bottom bar stay. A block added
   there goes in the column over the rows in `view/results.rs` and has its height counted in
@@ -385,6 +397,13 @@ with a mouse and keyboard only.
   typed after `ps:` first, then goes back to the search from before, or puts away the window that the
   shortcut summoned.
 
+## The system's settings
+
+`settings:` puts the pages of the system's settings in the place of the results, as rows of the same
+list (`crates/ui/src/app/pages.rs`): a gear, the page's name, and where in Settings it is. They have
+no size or date, so there are no titles, no order to choose, no filters and no preview. The bar has
+how many there are. A page's menu holds only Open and Copy name.
+
 ## Menus
 
 There are two of actions, and no line is in both. **An entry's**, from a right-click, a long press,
@@ -446,10 +465,13 @@ Motion is for rare events only. Each animation eases out (cubic) and lasts at mo
 | The similar section's arrow turning | 120 ms |
 | A notice in the status bar coming or going | 150 ms |
 | The preview pane opening or shutting | 160 ms |
-| The search glass waking under the pointer | 180 ms |
+| The search glass brightening and growing under the pointer | 180 ms |
 | The colours blending to the other theme | 200 ms |
 
-A touch screen's sheets are the exception. They move as a spring that never swings past its rest,
+The search glass's curl is an exception, as it is the app's own mark. When the pointer comes to it, it
+winds up tight, holds for a moment and springs open, once, in a second (`crates/ui/src/glass.rs`).
+
+A touch screen's sheets are another. They move as a spring that never swings past its rest,
 from wherever they are and as fast as they already go, so one caught half-way, let go or replaced by
 another menu's turns without a jolt: in within 300 ms, out within 150. The window dims with as much
 of the sheet as shows. Where a sheet gets more or fewer entries (another page, a line that unfolds,

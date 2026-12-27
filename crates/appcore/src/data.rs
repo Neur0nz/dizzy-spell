@@ -37,6 +37,8 @@ pub struct Item {
     /// The copies the row stands for when copies are merged (`engine::Handle::copies`):
     /// 1 for a row with no other copy.
     pub copies: u32,
+    /// A page of the system's settings (`Item::page`).
+    pub page: bool,
     /// Whether the row is one of an opened group's other copies, shown under it
     /// (`results::List::open_copies`).
     pub copy: bool,
@@ -64,6 +66,7 @@ impl Item {
             quote_hits: Vec::new(),
             quote_due: false,
             copies: 1,
+            page: false,
             copy: false,
             row,
         }
@@ -118,6 +121,18 @@ impl Item {
         .into_owned();
         item.type_label = "App".into();
         item.size = String::new();
+        item
+    }
+
+    /// A page of the system's settings (`Engine::pages`): what it is about, or where in them it
+    /// is, where the folder would be.
+    pub fn page(hit: &engine::AppHit, words: &[String]) -> Item {
+        let mut item = Item::app(hit, words);
+        if hit.app.detail.is_empty() {
+            item.folder = "System settings".into();
+        }
+        item.type_label = "Setting".into();
+        item.page = true;
         item
     }
 
@@ -553,6 +568,16 @@ pub fn full_time(unix: i64) -> String {
         .unwrap_or_default()
 }
 
+/// A date and time of this place's clock, which names no zone (an archive's), in Unix seconds. The
+/// earlier of two where the clock was put back, and none where it was put on.
+pub fn unix_here(year: i32, [month, day, hour, minute]: [u8; 4]) -> Option<i64> {
+    let [month, day, hour, minute] = [month, day, hour, minute].map(u32::from);
+    Local
+        .with_ymd_and_hms(year, month, day, hour, minute, 0)
+        .earliest()
+        .map(|t| t.timestamp())
+}
+
 /// An entry as a result row, as it is on the disk now (the first view's entries come from the
 /// history, not the index); `None` when it is gone or cannot be read.
 pub fn row_on_disk(path: &Path) -> Option<Row> {
@@ -590,6 +615,14 @@ pub fn row_on_disk(path: &Path) -> Option<Row> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_time_with_no_zone_is_this_places() {
+        let at = unix_here(2023, [11, 14, 9, 5]).unwrap();
+        assert_eq!(full_time(at), "14 Nov 2023 09:05");
+        assert_eq!(unix_here(2023, [2, 30, 9, 5]), None);
+        assert_eq!(unix_here(1980, [0, 0, 0, 0]), None);
+    }
 
     #[test]
     fn folders_under_home_show_from_home() {

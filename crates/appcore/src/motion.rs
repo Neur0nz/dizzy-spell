@@ -1,8 +1,9 @@
 //! The window's few animations: rare events only, at most 200 ms, easing out, and none
 //! when the system asks for reduced motion (or `DIZZY_MOTION=off`). Typing, results,
 //! moving the selection, hover and the summon window appearing stay instant. A touch screen's
-//! sheets are the exception: they come a long way and follow a finger, so they move as a spring
-//! does and take up to 0.3 s (`sheet`).
+//! sheets are an exception: they come a long way and follow a finger, so they move as a spring
+//! does and take up to 0.3 s (`sheet`). So is the search glass, the app's mark, whose curl winds
+//! up under the pointer for a second (the window's `glass`).
 //!
 //! Each animation is a `lilt` animation (what iced's `Animation` wraps) on the window's frame
 //! clock: a window asks for frames only while one is running (`Motion::running`), so an idle

@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::fs::File;
 use std::io;
 
-use aes_gcm::aead::{AeadInPlace, KeyInit};
+use aes_gcm::aead::{AeadInOut, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce, Tag};
 use zstd::bulk::{Compressor, Decompressor};
 
@@ -67,7 +67,7 @@ impl Seal {
             compressor.compress_to_buffer(plain, &mut s.packed)?;
             let tag = self
                 .0
-                .encrypt_in_place_detached(&number.nonce(), b"", &mut s.packed)
+                .encrypt_inout_detached(&number.nonce(), b"", s.packed.as_mut_slice().into())
                 .map_err(|_| io::Error::other("encryption failed"))?;
             s.packed.extend_from_slice(&tag);
             write(&s.packed)
@@ -93,8 +93,9 @@ impl Seal {
                 return Err(invalid("block too short"));
             };
             let (packed, tag) = s.packed.split_at_mut(end);
+            let tag = Tag::try_from(&*tag).expect("16 bytes");
             self.0
-                .decrypt_in_place_detached(&number.nonce(), b"", packed, Tag::from_slice(tag))
+                .decrypt_inout_detached(&number.nonce(), b"", (&mut *packed).into(), &tag)
                 .map_err(|_| invalid("block fails its check"))?;
             let decompressor = match &mut s.decompressor {
                 Some(d) => d,
