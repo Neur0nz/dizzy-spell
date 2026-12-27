@@ -11,6 +11,31 @@ download: its release was locked before the files were attached. 0.5.1 is the sa
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-27
+
+The Windows key alone can open the search, text on Windows is drawn by Windows itself, and the
+window keeps still while you type.
+
+### Added
+- **The Windows key opens the search,** if you turn on "Open search with the Windows key" in
+  Settings. A tap of the key opens Dizzy Spell in place of the Start menu; Win+E, Win+L and the
+  other combinations work as before, and Ctrl+Esc or the Start button still opens the Start menu.
+  While a program that runs as administrator is in front, the key opens the Start menu (#31).
+- **Settings open from the small window** that Alt+Space summons, with Ctrl+, or from its Ctrl+K
+  menu (#32).
+
+### Changed
+- **Text on Windows is drawn by Windows' own DirectWrite,** so letters look as they do in other
+  programs. Chinese at 150% and 200% scaling gains the most: its strokes no longer run together
+  (#34).
+- **Less work while you scroll.** The mouse wheel draws about half as many frames as before, and a
+  change on disk that your search does not find draws none (#33).
+
+### Fixed
+- Parts of the window no longer move while you type: the order button in the bottom bar, the field
+  of the Actions menu, the preview under its folder names, and the results, which the top hits could
+  push down a moment after they showed (#33).
+
 ## [0.6.0] - 2026-12-25
 
 Scanned PDFs can be found by the words on their pages, deleting is quick and has its keys, a file's
@@ -245,6 +270,7 @@ voidtools Everything, with no admin rights, no installer and no service.
 - **Indexing settings:** folders to skip by name or path, and how unreadable folders are
   reported, saved and applied without a restart.
 
-[Unreleased]: https://github.com/Neur0nz/dizzy-spell/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/Neur0nz/dizzy-spell/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/Neur0nz/dizzy-spell/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/Neur0nz/dizzy-spell/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/Neur0nz/dizzy-spell/releases/tag/v0.5.1
