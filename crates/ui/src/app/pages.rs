@@ -126,10 +126,7 @@ mod tests {
         assert!(!app.previewable());
         let menu = app.menu_entries(MenuKind::Item);
         let names: Vec<&str> = menu.iter().map(|e| e.name.as_ref()).collect();
-        assert!(
-            names.contains(&"Open") && !names.contains(&"Show in folder"),
-            "{names:?}"
-        );
+        assert_eq!(names, ["Open", "Copy name"]);
         assert!(app.why_line().is_some_and(|w| w.contains("settings")));
         // The pane has no folder and no date of the file behind it, but what the page is for.
         app.preview = Some(true);
@@ -211,6 +208,10 @@ mod tests {
         assert_eq!(listed(&app), ["Bluetooth", "Displays", "Sound"]);
         assert!(app.top.is_empty() && app.line.filters.is_empty() && !app.waiting());
         assert_eq!(view::result_count(&app), Some(3));
+        let _ = app.press(Press::CtrlF);
+        assert!(app.menu.is_none(), "no filters");
+        let _ = app.update(Message::CopyPath);
+        assert!(app.notice.is_some(), "its file is not for the person");
         // Nor is there anything to preview or to order.
         assert!(!app.preview_on() && app.pane_beside().is_none());
         let _ = app.update(Message::TogglePreview);

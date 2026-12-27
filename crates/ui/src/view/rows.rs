@@ -295,6 +295,7 @@ pub(crate) fn spoken(item: &Item, look: &Look, height: f32) -> String {
         said.push(match c {
             Column::Name => continue,
             _ if value.is_empty() => continue,
+            Column::Folder if item.page => value.into(),
             Column::Folder => format!("in {value}"),
             Column::Size | Column::Type | Column::Marks => value.into(),
             _ => format!("{} {value}", c.facts().title),

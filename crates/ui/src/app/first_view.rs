@@ -127,7 +127,9 @@ impl App {
         if self.home() {
             return self.home_opened().map(|o| o.path.clone());
         }
-        self.selected_item().map(|i| i.row.path.clone())
+        // What the menu does with the history is about entries of the index.
+        let item = self.selected_item().filter(|i| !i.page)?;
+        Some(item.row.path.clone())
     }
 
     /// Search with saved filter `i`.

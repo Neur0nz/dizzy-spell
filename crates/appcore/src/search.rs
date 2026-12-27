@@ -384,11 +384,12 @@ pub fn top_rows(
     let fresh = fresh.by_ref().take(TOP_HITS);
     let fresh: Vec<TopItem> = fresh.map(|t| TopItem::of(t, words)).collect();
     let picked = |t: &TopItem| t.why.picked > 0 || t.why.pinned;
-    let at = match !used && fresh.first().is_some_and(picked) {
-        true => apps,
-        false => hits.len(),
-    };
-    hits.splice(at..at, fresh);
+    // Before pages only what was picked: the others would push them down, and are rows of the list.
+    if !used && hits.len() > apps && fresh.first().is_some_and(picked) {
+        hits.splice(apps..apps, fresh.into_iter().take_while(picked));
+    } else {
+        hits.extend(fresh);
+    }
     hits
 }
 

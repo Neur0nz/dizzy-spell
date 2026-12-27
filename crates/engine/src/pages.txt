@@ -37,7 +37,7 @@ printers | Printers & scanners | מדפסות וסורקים | Bluetooth & devic
 mousetouchpad | Mouse | עכבר | Bluetooth & devices | pointer speed, mouse buttons, scroll speed, double click | mouse
 devices-touchpad | Touchpad | משטח מגע | Bluetooth & devices | trackpad, gestures
 devices-touch | Touch | מגע | Bluetooth & devices | touch screen
-pen | Pen & Windows Ink | עט ו-Windows Ink | Bluetooth & devices | stylus | wacom
+pen | Pen & Windows Ink | עט ו-Windows Ink | Bluetooth & devices | stylus
 autoplay | AutoPlay | הפעלה אוטומטית | Bluetooth & devices
 usb | USB | USB | Bluetooth & devices | usb notifications
 camera | Cameras | מצלמות | Bluetooth & devices | webcam, מצלמה
@@ -113,7 +113,7 @@ easeofaccess-eyecontrol | Eye control | שליטה בעיניים | Accessibilit
 windowsdefender | Windows Security | אבטחת Windows | Privacy & security | antivirus, firewall, windows defender, virus protection, אנטי וירוס, חומת אש
 privacy | Privacy | פרטיות | Privacy & security | advertising id | privacy
 findmydevice | Find my device | איתור המכשיר שלי | Privacy & security | lost device
-search | Windows Search | חיפוש ב-Windows | Privacy & security | windows indexing, searching windows | search
+search | Windows Search | חיפוש ב-Windows | Privacy & security | windows indexing, searching windows
 -search-permissions | Search permissions | הרשאות חיפוש | Privacy & security | safesearch
 privacy-feedback | Diagnostics & feedback | אבחון ומשוב | Privacy & security | telemetry, diagnostic data
 -privacy-speechtyping | Inking & typing personalization | התאמה אישית של כתיבה והקלדה | Privacy & security

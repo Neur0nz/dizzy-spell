@@ -134,7 +134,9 @@ impl App {
         // Large text has taller headings.
         let headings = TOP_HEADINGS.max(2.0 * view::heading_height());
         let rows = |window: f32| ((window - around - headings) / row).max(0.0) as usize;
-        let apps = self.top.iter().filter(|t| t.of != Top::Hit).count();
+        // Top hits may stand before them.
+        let last = self.top.iter().rposition(|t| t.of != Top::Hit);
+        let apps = last.map_or(0, |k| k + 1);
         let apps = apps.min(rows(window.max(self.window_height)));
         let most = rows(window).saturating_sub(LIST_LEAST).max(apps).max(1);
         &self.top[..self.top.len().min(most)]
@@ -468,6 +470,11 @@ mod tests {
         }
         let _ = apps.update(Message::Table(Change::Rows(56.0)));
         assert_eq!(apps.top_hits().len(), 3);
+        // Nor is a page of the settings, which a file picked for the words stands before.
+        for (top, of) in apps.top.iter_mut().zip([Top::Hit, Top::Page, Top::Hit]) {
+            top.of = of;
+        }
+        assert_eq!(apps.top_hits().len(), 2);
         // Lower again, they are all back.
         let _ = app.update(Message::Table(Change::Rows(28.0)));
         assert_eq!((app.top_hits().len(), app.top_at), (5, Some(1)));

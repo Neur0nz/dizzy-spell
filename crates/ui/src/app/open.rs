@@ -148,6 +148,11 @@ impl App {
             Message::Act(a) => a,
             _ => Action::CopyName,
         };
+        // What opens it is no file of the person's, on Linux either.
+        if item.page && !matches!(action, Action::Open | Action::CopyName) {
+            let words = format!("{} is a page of the settings", item.name);
+            return self.update(Message::Acted(Acted::Notice(Some(words))));
+        }
         let row = item.row.clone();
         let typed = self.typed_for_history(self.readings.list_typed(&self.line.text));
         if let Some(id) = self.pick.as_ref().map(|p| p.id) {

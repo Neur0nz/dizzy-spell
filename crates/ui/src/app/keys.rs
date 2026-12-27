@@ -250,7 +250,7 @@ impl App {
                 }
                 Press::CtrlF if m.kind == MenuKind::Filter => return self.close_menu(),
                 // Filters are of files.
-                Press::CtrlF | Press::CtrlS if self.procs.is_some() => {}
+                Press::CtrlF | Press::CtrlS if !self.lists_files() => {}
                 Press::CtrlF => {
                     self.drop_menu();
                     return self.open_menu(MenuKind::Filter);
@@ -318,6 +318,8 @@ impl App {
                 Task::none()
             }
             Press::Esc if self.line.cycle.is_some() => self.undo_cycle(),
+            // Filters are of files.
+            Press::CtrlS | Press::CtrlF if !self.lists_files() => Task::none(),
             Press::CtrlS => self.open_menu(MenuKind::Save),
             Press::CtrlF => self.open_menu(MenuKind::Filter),
             Press::CtrlShiftEnter if system::deeds().run_as_admin => {

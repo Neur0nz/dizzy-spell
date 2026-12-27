@@ -12,7 +12,7 @@
 //! With other results (`Engine::pages_named`) a page comes only when the words typed begin one of
 //! its names. `settings:` lists every page that has them (`Engine::pages`).
 
-use crate::apps::{by_score, contains, word_starts, App, AppHit, DesktopEntry};
+use crate::apps::{by_score, contains, word_starts, App, AppHit, DesktopEntry, Used};
 use crate::usage::typed_key;
 use crate::{Engine, Query};
 use index_core::{fold_name, Fold};
@@ -176,9 +176,11 @@ fn score(page: &Page, words: &[Vec<u8>], fold: Fold) -> (f64, bool) {
     };
     let name = named(&page.app.name);
     let hebrew = page.hebrew.as_deref().map_or(0.0, named);
+    // Half of it, as "file" and "free" begin some that are about something else.
+    let half = |p: &str| 2 * letters >= p.chars().count();
     let also = page.also.iter().map(|p| match has(p, words, fold) {
         Some(Has::Whole) => 0.85,
-        Some(Has::Start) if enough => CLEAR,
+        Some(Has::Start) if enough && half(p) => CLEAR,
         Some(_) => 0.5,
         None => 0.0,
     });
@@ -241,7 +243,8 @@ impl Engine {
         let left = without_settings(&words);
         let least = if left.is_some() { 0.5 } else { CLEAR };
         let asked = left.as_ref().unwrap_or(&words);
-        let mut hits = self.scored_pages(&typed_key(&q.terms), |page, picked| {
+        let mut hits = self.scored_pages(&typed_key(&q.terms), |page, used| {
+            let picked = used?.picked > 0.0;
             let name = fold_name(page.app.name.as_bytes(), fold);
             if not.iter().any(|w| contains(&name, w)) {
                 return None;
@@ -255,8 +258,8 @@ impl Engine {
     }
 
     /// Every page of the system's settings that has the words of one of the `readings`, best
-    /// first; with no words all of them, those used first. As `pages_named`, off the interface
-    /// thread.
+    /// first; with no words all of them, those used first, and those too that are never to be
+    /// suggested. As `pages_named`, off the interface thread.
     pub fn pages(&self, readings: &[Vec<String>]) -> Vec<AppHit> {
         let folded = |r: &Vec<String>| -> Vec<Vec<u8>> {
             let words = r.iter().map(|w| fold_name(w.as_bytes(), Fold::Bare));
@@ -273,23 +276,23 @@ impl Engine {
         })
     }
 
-    /// The pages that `of` gives a score, with their use, best first. `of` is told whether the page
-    /// was picked for `key` before, and also says whether the page shows by its Hebrew name.
+    /// The pages that `of` gives a score, with their use, best first. `of` is told what use the page
+    /// had, `key` being typed (none if it is never to be suggested), and also says whether the page
+    /// shows by its Hebrew name.
     fn scored_pages(
         &self,
         key: &str,
-        of: impl Fn(&Page, bool) -> Option<(f64, bool)>,
+        of: impl Fn(&Page, Option<&Used>) -> Option<(f64, bool)>,
     ) -> Vec<AppHit> {
         let pages = self.shared.apps.pages();
         let used = self.app_use(key, pages.iter().map(|p| &p.app));
         let hits = pages.iter().zip(used).filter_map(|(page, used)| {
-            let used = used?;
-            let (base, hebrew) = of(page, used.picked > 0.0)?;
+            let (base, hebrew) = of(page, used.as_ref())?;
             let mut app = page.app.clone();
             if let Some(name) = page.hebrew.as_ref().filter(|_| hebrew) {
                 app.name.clone_from(name);
             }
-            Some(used.hit(app, base))
+            Some(used.unwrap_or_default().hit(app, base))
         });
         let mut hits: Vec<AppHit> = hits.collect();
         for hit in &mut hits {
@@ -400,6 +403,10 @@ mod tests {
             "access",
             "invoice",
             "photo",
+            "file",
+            "free",
+            "large",
+            "mail",
         ] {
             assert_eq!(clear(typed), Vec::<String>::new(), "{typed}");
         }
@@ -434,10 +441,6 @@ mod tests {
             (
                 "gnome-sound-panel.desktop",
                 "Name=Sound\nExec=gnome-control-center sound",
-            ),
-            (
-                "kcm_mouse.desktop",
-                "Name=Mouse\nExec=systemsettings kcm_mouse",
             ),
             (
                 "viewer.desktop",
@@ -517,6 +520,28 @@ mod tests {
         engine.record_use(&clock, Use::Open, "ti");
         assert_eq!(named(&engine, "ti"), ["Date & Time"]);
         assert_eq!(listed(&engine, "")[0], "Date & Time", "used first");
+    }
+
+    #[test]
+    fn a_page_never_to_be_suggested_is_listed_still() {
+        let (engine, dir) = gnome();
+        engine.lower(&dir.join("gnome-sound-panel.desktop"), true);
+        assert!(named(&engine, "sound").is_empty());
+        assert_eq!(listed(&engine, "sound"), ["Sound"]);
+    }
+
+    #[test]
+    fn a_link_is_kept_in_the_history_as_it_is() {
+        let link = Path::new("ms-settings:display");
+        assert_eq!(crate::usage::rank::canonical(link), b"ms-settings:display");
+    }
+
+    /// GNOME shows these names for its own pages.
+    #[test]
+    fn no_name_of_a_gnome_page_is_about_windows() {
+        for e in entries().filter(|e| e.gnome.is_some()) {
+            assert!(!e.hebrew.contains("Windows"), "{}", e.hebrew);
+        }
     }
 
     #[test]

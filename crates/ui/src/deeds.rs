@@ -95,10 +95,11 @@ fn run_as_admin(path: &Path, name: &str) -> Acted {
 /// Check the entry still exists (the engine's check), then carry out `action`. Blocks: run it
 /// off the interface thread.
 pub(crate) fn act(action: Action, row: &Row) -> Acted {
-    // Nor has a page of Windows' Settings, but its name.
-    if engine::pages::is_link(&row.path) && action != Action::CopyName {
+    // No file is behind a page of Windows' Settings.
+    if engine::pages::is_link(&row.path) {
         return match action {
             Action::Open => start_app(&row.path, &row.name),
+            Action::CopyName => Acted::Copy("name", row.name.clone()),
             _ => Acted::Notice(Some(format!("{} is a page of the settings", row.name))),
         };
     }
@@ -164,6 +165,15 @@ pub(crate) fn act(action: Action, row: &Row) -> Acted {
 mod tests {
     use super::*;
     use crate::testing::*;
+
+    #[test]
+    fn a_page_of_the_settings_has_a_name_and_no_file() {
+        let page = row("ms-settings:display");
+        assert!(matches!(act(Action::CopyName, &page), Acted::Copy("name", n) if n == page.name));
+        for action in [Action::Copy, Action::Reveal, Action::Properties] {
+            assert!(matches!(act(action, &page), Acted::Notice(Some(_))));
+        }
+    }
 
     #[test]
     fn actions_check_the_entry_first() {
