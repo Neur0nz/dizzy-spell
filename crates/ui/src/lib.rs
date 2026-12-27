@@ -174,7 +174,7 @@ pub fn sans() -> Font {
 }
 
 /// How long a typed letter waits for quick results, to be drawn with them: half a refresh of a
-/// 60 Hz screen, which nobody sees.
+/// 60 Hz screen, about one of a 120 Hz one.
 const HOLD: Duration = Duration::from_millis(8);
 
 /// Two clicks on the same row this close together open it.
@@ -410,8 +410,8 @@ pub struct App {
     /// Whether the index changed and the results were not run again, as nothing shows them
     /// (`unseen`): the shell runs them once something does (`catch_up`).
     behind: bool,
-    /// Whether a change to the index changed what shows, though no frame was drawn for it yet
-    /// (`is_old_news`).
+    /// Whether a change to the index, or a typed letter that waits for its results (`held`),
+    /// changed what shows, though no frame was drawn for it yet (`is_old_news`).
     owes_frame: bool,
     /// What the last frame shows of the results, while a search run again quietly has changed
     /// some of it (`seen`).
@@ -488,7 +488,7 @@ pub struct App {
     /// message, since it would change nothing on screen and still cost a view and a frame.
     live: Arc<AtomicU64>,
     /// How long the last search's first results took, in microseconds (`work::gather`): the next
-    /// one's are guessed from it (`App::results_are_quick`).
+    /// one's are guessed from it (`App::results_are_quick`). The most there is until they come.
     took: Arc<AtomicU64>,
     /// What the disk space window shows; none in the other windows.
     space: Option<Box<space::Window>>,

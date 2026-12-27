@@ -78,8 +78,8 @@ pub(crate) struct Results {
 /// The rows and the top hits go as soon as both are in; anything else waits `GATHER` for
 /// others to join it. Nothing once `live` has moved past `seq`.
 ///
-/// `took` is told how long the first group took, in microseconds: on the worker, as the window's
-/// thread may be drawing when it comes.
+/// `took` is told how long the first group took, in microseconds, and the most there is until
+/// then: on the worker, as the window's thread may be drawing when it comes.
 pub(crate) fn gather(
     results: Results,
     live: Arc<AtomicU64>,
@@ -88,6 +88,7 @@ pub(crate) fn gather(
 ) -> Task<Message> {
     use iced::futures::StreamExt;
     let began = Instant::now();
+    took.store(u64::MAX, Ordering::Relaxed);
     let timed = groups(results, live, seq).enumerate().map(move |(i, m)| {
         if i == 0 {
             took.store(began.elapsed().as_micros() as u64, Ordering::Relaxed);

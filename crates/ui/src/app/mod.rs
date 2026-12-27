@@ -386,7 +386,7 @@ impl App {
     /// screen's next refresh, and the results the one after.
     fn results_are_quick(&self) -> bool {
         let quick = Duration::from_micros(self.took.load(Ordering::Relaxed)) < HOLD;
-        quick && self.space.is_none() && self.procs.is_none() && self.run.handle.is_some()
+        quick && self.space.is_none() && self.procs.is_none()
     }
 
     fn handle(&mut self, message: Message) -> Task<Message> {
@@ -408,9 +408,11 @@ impl App {
             Message::QueryChanged(q) => {
                 // Typing keeps what Tab wrote in, and the suggestions start over from it.
                 self.line.cycle = None;
+                // As the search before this one was.
+                let quick = self.results_are_quick();
                 let run = self.seq;
                 let search = self.set_text(q);
-                self.held = self.seq != run && self.results_are_quick();
+                self.held = quick && self.seq != run && self.run.handle.is_some();
                 return search;
             }
             Message::TypeAhead(typed) => return self.type_ahead(&typed),

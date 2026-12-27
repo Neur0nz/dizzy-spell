@@ -245,7 +245,7 @@ mod tests {
             let found = app.run.handle.is_some().then(|| found(&app));
             (letter, found.is_some_and(|m| draws(&mut app, m)))
         };
-        assert_eq!(typed(HOLD, "repor"), (Shows::Here, true), "slow ones");
+        assert_eq!(typed(HOLD, "rep"), (Shows::Here, true), "slow ones");
         assert_eq!(typed(HOLD / 2, "report"), (Shows::Soon, true));
         assert_eq!(typed(HOLD / 2, "report "), (Shows::Soon, true));
         assert_eq!(typed(HOLD / 2, "").0, Shows::Here, "nothing to wait for");
