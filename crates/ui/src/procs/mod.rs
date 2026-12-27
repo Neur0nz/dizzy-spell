@@ -15,6 +15,7 @@ use crate::*;
 use appcore::procs::{
     self as programs, Asked, By, Enter, Key, Line, List, No, Reader, Snapshot, Target,
 };
+use appcore::suggest::Lists;
 use iced::widget::scrollable::AbsoluteOffset;
 use iced::widget::Id;
 
@@ -516,12 +517,19 @@ impl App {
         offered() && self.space.is_none() && self.pick.is_none()
     }
 
-    /// Read `ps:` at the start of the line however it was typed (`programs::read_name`).
-    pub(crate) fn read_programs_name(&mut self) {
-        self.line.programs = self.lists_programs();
-        if self.line.programs {
-            let pair = self.keyboards.filter_pair.clone();
+    /// Read `ps:` or `settings:` at the start of the line however it was typed
+    /// (`programs::read_name`).
+    pub(crate) fn read_list_name(&mut self) {
+        self.line.lists = Lists {
+            programs: self.lists_programs(),
+            pages: self.may_list_pages(),
+        };
+        let pair = self.keyboards.filter_pair.clone();
+        if self.line.lists.programs {
             programs::read_name(&mut self.line.text, pair.as_deref());
+        }
+        if self.line.lists.pages {
+            appcore::pages::read_name(&mut self.line.text, pair.as_deref());
         }
     }
 
@@ -627,7 +635,10 @@ impl App {
         self.line = QueryLine {
             text,
             past: std::mem::take(&mut self.line.past),
-            programs: true,
+            lists: Lists {
+                programs: true,
+                pages: self.may_list_pages(),
+            },
             ..QueryLine::default()
         };
         tasks.push(self.search_line());

@@ -11,6 +11,7 @@ mod layout;
 pub(crate) mod lead;
 pub(crate) mod menus;
 mod open;
+mod pages;
 pub(crate) mod pane;
 mod photos;
 pub(crate) mod removal;
@@ -64,6 +65,7 @@ impl App {
         app.merge_copies = prefs.merge_copies;
         app.answer_sums = prefs.answer_sums;
         app.run_commands = prefs.run_commands;
+        app.find_pages = prefs.find_pages;
         app.welcome = !summon && !prefs.welcomed && app.store_dir.is_some();
         app.show_usage = prefs.show_usage;
         app.pane_width = prefs.pane_width;
@@ -174,6 +176,7 @@ impl App {
             merge_copies: false,
             answer_sums: true,
             run_commands: true,
+            find_pages: true,
             lead: None,
             lead_left: false,
             lead_of: None,

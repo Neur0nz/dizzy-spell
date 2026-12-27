@@ -162,5 +162,5 @@ Each of these was weighed once. Open an issue before a pull request that changes
 - **No service and no required administrator rights.** Raising Linux's watch limit or enlarging the
   NTFS journal happens only when the person presses the button for it.
 - **Usage history stays on the machine**, in the app's own `usage.tsv`. It is never synced.
-- **`ps:`, `kill:`, `=` and `>` are fixed**, so help and saved searches mean the same everywhere.
+- **`ps:`, `kill:`, `settings:`, `=` and `>` are fixed**, so help and saved searches mean the same everywhere.
 - **Programs and AI agents use the `dizzy` command line.** There is no separate server for them.

@@ -36,7 +36,8 @@ typing. Or run the installer.
 - **Helps with disk cleanup.** A map shows what fills the disk, and you can search it and clean up
   from it.
 - **Has some nice extras.** `20% of 350` shows the answer, `>ping example.com` opens a terminal,
-  `ps:` lists what is running and `kill:` closes it.
+  `bluetooth` finds that page of the system's settings, `ps:` lists what is running and `kill:`
+  closes it.
 - **Works in the terminal.** `dizzy` searches as you type, with previews, and `dz proj` jumps to the
   folder you use most, zoxide style.
 - **And much more.**

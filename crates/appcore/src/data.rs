@@ -37,6 +37,8 @@ pub struct Item {
     /// The copies the row stands for when copies are merged (`engine::Handle::copies`):
     /// 1 for a row with no other copy.
     pub copies: u32,
+    /// A page of the system's settings (`Item::page`).
+    pub page: bool,
     /// Whether the row is one of an opened group's other copies, shown under it
     /// (`results::List::open_copies`).
     pub copy: bool,
@@ -64,6 +66,7 @@ impl Item {
             quote_hits: Vec::new(),
             quote_due: false,
             copies: 1,
+            page: false,
             copy: false,
             row,
         }
@@ -118,6 +121,18 @@ impl Item {
         .into_owned();
         item.type_label = "App".into();
         item.size = String::new();
+        item
+    }
+
+    /// A page of the system's settings (`Engine::pages`): what it is about, or where in them it
+    /// is, where the folder would be.
+    pub fn page(hit: &engine::AppHit, words: &[String]) -> Item {
+        let mut item = Item::app(hit, words);
+        if hit.app.detail.is_empty() {
+            item.folder = "System settings".into();
+        }
+        item.type_label = "Setting".into();
+        item.page = true;
         item
     }
 

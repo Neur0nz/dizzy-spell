@@ -244,7 +244,7 @@ fn a_higher_window_has_the_apps_a_lower_one_cut_off() {
     let _ = app.update(Message::Resized(Size::new(1400.0, 300.0)));
     let mut tops = crate::testing::top_hits(&app, &["/a", "/b", "/c", "/d", "/e", "/f", "/g"]);
     if let Message::TopHits { hits, .. } = &mut tops {
-        hits.iter_mut().for_each(|hit| hit.app = true);
+        hits.iter_mut().for_each(|hit| hit.of = Top::App);
     }
     let _ = app.update(tops);
     let low = app.top_hits().len();

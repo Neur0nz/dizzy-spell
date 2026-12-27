@@ -1092,6 +1092,8 @@ mod tests {
         let sent = live.further(&[from + down + 5.0, from + down + 45.0]);
         assert!(sent.is_empty(), "{sent:?}");
         assert_eq!(live.sheet().unwrap().0, 40.0);
+        // Held still, or a busy machine makes a quick pull of it, as above.
+        std::thread::sleep(appcore::touch::FLING_STALE);
         let sent = live.lift();
         assert!(sent.is_empty(), "no line is tapped: {sent:?}");
         live.settle();

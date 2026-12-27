@@ -1,0 +1,154 @@
+# The pages of Windows' Settings: `crates/engine/src/pages.rs` reads this file and says what each
+# part is. The links are those of https://learn.microsoft.com/windows/apps/develop/launch/launch-settings
+#
+# link | name | Hebrew name | where | also found by | GNOME's panel
+# A `-` in front: only listed after `settings:`, as its name is a word files are searched for.
+
+display | Display | תצוגה | System | screen, monitor, resolution, brightness, scale, refresh rate, hdr, second screen, מסך, רזולוציה, בהירות | display
+nightlight | Night light | תאורת לילה | System | blue light, אור כחול
+sound | Sound | צליל | System | volume, audio, speakers, headphones, microphone, קול, שמע, עוצמת קול, רמקולים, אוזניות, מיקרופון | sound
+apps-volume | Volume mixer | מערבל עוצמת קול | System | sound mixer, app volume
+notifications | Notifications | הודעות | System | do not disturb, התראות, נא לא להפריע | notifications
+quiethours | Focus | מיקוד | System | focus assist, quiet hours
+powersleep | Power & battery | חשמל וסוללה | System | battery, sleep, screen timeout, power mode, energy saver, hibernate, סוללה, מצב שינה | power
+storagesense | Storage | אחסון | System | disk space, free up space, temporary files, שטח דיסק
+storagepolicies | Storage Sense | ניקוי אחסון אוטומטי | System | clean up, disk cleanup
+disksandvolumes | Disks & volumes | דיסקים ואמצעי אחסון | System | partitions, format drive, drive letter, disk management
+storagerecommendations | Cleanup recommendations | המלצות לניקוי | System | large or unused files
+multitasking | Multitasking | ריבוי משימות | System | snap windows, virtual desktops, alt tab | multitasking
+activation | Activation | הפעלת Windows | System | product key, windows key, license
+troubleshoot | Troubleshoot | פתרון בעיות | System | troubleshooter
+recovery | Recovery | שחזור | System | reset this pc, factory reset, advanced startup, איפוס המחשב
+-project | Projecting to this PC | הקרנה למחשב זה | System | wireless display, miracast
+remotedesktop | Remote Desktop | שולחן עבודה מרוחק | System | rdp
+clipboard | Clipboard | לוח | System | clipboard history
+about | About | אודות | System | pc name, rename this pc, device specifications, system information, windows version, computer name, שם המחשב | about
+optionalfeatures | Optional features | תכונות אופציונליות | System | windows features, add a feature
+display-advancedgraphics | Graphics | גרפיקה | System | gpu, graphics card, כרטיס מסך
+crossdevice | Nearby sharing | שיתוף בקרבת מקום | System | shared experiences | sharing
+savelocations | Where new content is saved | היכן תוכן חדש נשמר | System | default save locations
+energyrecommendations | Energy recommendations | המלצות אנרגיה | System
+deviceencryption | Device encryption | הצפנת מכשיר | Privacy & security | bitlocker, encryption, הצפנה
+developers | For developers | למפתחים | System | developer mode, developer settings
+
+bluetooth | Bluetooth | בלוטות' | Bluetooth & devices | add bluetooth device, pair a device, בלוטוס | bluetooth
+connecteddevices | Devices | התקנים | Bluetooth & devices | connected devices, מכשירים
+printers | Printers & scanners | מדפסות וסורקים | Bluetooth & devices | scanners, מדפסת, סורק | printers
+mousetouchpad | Mouse | עכבר | Bluetooth & devices | pointer speed, mouse buttons, scroll speed, double click | mouse
+devices-touchpad | Touchpad | משטח מגע | Bluetooth & devices | trackpad, gestures
+devices-touch | Touch | מגע | Bluetooth & devices | touch screen
+pen | Pen & Windows Ink | עט ו-Windows Ink | Bluetooth & devices | stylus
+autoplay | AutoPlay | הפעלה אוטומטית | Bluetooth & devices
+usb | USB | USB | Bluetooth & devices | usb notifications
+camera | Cameras | מצלמות | Bluetooth & devices | webcam, מצלמה
+mobile-devices | Mobile devices | מכשירים ניידים | Bluetooth & devices | phone link, link phone
+typing | Typing | הקלדה | Time & language | autocorrect, text suggestions, spell check, תיקון אוטומטי
+
+network-status | Network & internet | רשת ואינטרנט | Network & internet | internet, network status, ip address, אינטרנט, רשת | network
+network-wifi | Wi-Fi | Wi-Fi | Network & internet | wifi, wireless, רשת אלחוטית, וויפיי, וויי פיי | wifi
+network-wifisettings | Manage known networks | ניהול רשתות ידועות | Network & internet | wifi password, saved networks, forget network, סיסמת wifi
+network-ethernet | Ethernet | אתרנט | Network & internet | lan, wired network, network cable, dns
+network-vpn | VPN | VPN | Network & internet | virtual private network
+network-mobilehotspot | Mobile hotspot | נקודה חמה ניידת | Network & internet | hotspot, tethering, share internet
+network-airplanemode | Airplane mode | מצב טיסה | Network & internet | flight mode
+network-proxy | Proxy | פרוקסי | Network & internet | proxy server, שרת פרוקסי
+network-dialup | Dial-up | חיוג | Network & internet
+network-cellular | Cellular | סלולרי | Network & internet | esim, sim card, mobile data | wwan
+network-advancedsettings | Advanced network settings | הגדרות רשת מתקדמות | Network & internet | network adapters, network reset, data usage, מתאמי רשת
+
+personalization | Personalization | התאמה אישית | Personalization | customize windows
+personalization-background | Background | רקע | Personalization | wallpaper, desktop background, טפט, תמונת רקע | background
+personalization-colors | Colors | צבעים | Personalization | dark mode, light mode, accent color, transparency effects, מצב כהה, מצב בהיר
+themes | Themes | ערכות נושא | Personalization | desktop icons, mouse cursor, סמלי שולחן העבודה
+lockscreen | Lock screen | מסך נעילה | Personalization | screen saver, screensaver, שומר מסך
+personalization-start | Start | התחל | Personalization | start menu, תפריט התחלה
+taskbar | Taskbar | שורת המשימות | Personalization | system tray, taskbar icons, widgets
+fonts | Fonts | גופנים | Personalization | install fonts, פונטים
+personalization-textinput | Text input | קלט טקסט | Personalization | touch keyboard, emoji panel
+personalization-lighting | Dynamic Lighting | תאורה דינמית | Personalization | rgb
+-deviceusage | Device usage | שימוש במכשיר | Personalization
+
+appsfeatures | Installed apps | אפליקציות מותקנות | Apps | apps & features, uninstall, remove programs, add or remove programs, programs and features, הסרת התקנה, הסרת תוכנות, הסרת אפליקציות | applications
+defaultapps | Default apps | אפליקציות ברירת מחדל | Apps | default browser, default programs, file associations, דפדפן ברירת מחדל
+startupapps | Startup apps | אפליקציות הפעלה | Apps | startup programs, run at startup, autostart, תוכניות הפעלה
+-maps | Offline maps | מפות לא מקוונות | Apps
+appsforwebsites | Apps for websites | אפליקציות לאתרים | Apps
+videoplayback | Video playback | הפעלת וידאו | Apps | hdr video
+
+yourinfo | Your info | המידע שלך | Accounts | account picture, microsoft account, תמונת חשבון
+signinoptions | Sign-in options | אפשרויות כניסה | Accounts | change password, windows hello, pin, fingerprint, face recognition, שינוי סיסמה, טביעת אצבע
+-emailandaccounts | Email & accounts | דוא"ל וחשבונות | Accounts | mail accounts, email accounts | online-accounts
+otherusers | Other users | משתמשים אחרים | Accounts | add user, user accounts, add account, חשבונות משתמשים | users
+-family-group | Family | משפחה | Accounts | parental controls, בקרת הורים
+backup | Windows Backup | גיבוי Windows | Accounts | sync settings, backup settings
+-workplace | Access work or school | גישה לעבודה או לבית ספר | Accounts | join a domain, work account
+-assignedaccess | Set up a kiosk | הגדרת קיוסק | Accounts
+
+dateandtime | Date & time | תאריך ושעה | Time & language | time zone, clock, שעון, אזור זמן | datetime
+regionlanguage | Language & region | שפה ואזור | Time & language | display language, add a language, keyboard layout, keyboard language, input language, פריסת מקלדת, שפת מקלדת | region
+regionformatting | Regional format | תבנית אזורית | Time & language | date format, time format, first day of week
+keyboard-advanced | Advanced keyboard settings | הגדרות מקלדת מתקדמות | Time & language | language bar, default input method
+speech | Speech | דיבור | Time & language | speech language, voices
+
+gaming-gamebar | Game Bar | סרגל המשחקים | Gaming | xbox game bar
+gaming-gamedvr | Captures | לכידות | Gaming | record screen, screen recording, game recording
+gaming-gamemode | Game Mode | מצב משחק | Gaming
+
+easeofaccess-display | Text size | גודל טקסט | Accessibility | larger text, bigger text, font size, גודל גופן
+easeofaccess-visualeffects | Visual effects | אפקטים חזותיים | Accessibility | animation effects, always show scrollbars
+easeofaccess-mousepointer | Mouse pointer & touch | מצביע עכבר ומגע | Accessibility | cursor size, pointer size, pointer color
+easeofaccess-cursor | Text cursor | סמן טקסט | Accessibility | cursor thickness
+easeofaccess-magnifier | Magnifier | זכוכית מגדלת | Accessibility | zoom level
+easeofaccess-colorfilter | Color filters | מסנני צבע | Accessibility | color blind, grayscale, עיוורון צבעים
+easeofaccess-highcontrast | Contrast themes | ערכות ניגודיות | Accessibility | high contrast, ניגודיות גבוהה
+easeofaccess-narrator | Narrator | קריין | Accessibility | screen reader, קורא מסך
+easeofaccess-audio | Mono audio | שמע מונו | Accessibility | flash screen
+easeofaccess-hearingaids | Hearing devices | מכשירי שמיעה | Accessibility | hearing aids
+easeofaccess-closedcaptioning | Captions | כתוביות | Accessibility | subtitles, live captions
+easeofaccess-speechrecognition | Voice access | גישה קולית | Accessibility | speech recognition, voice typing
+easeofaccess-keyboard | Keyboard | מקלדת | Accessibility | sticky keys, filter keys, on-screen keyboard, print screen key, מקשים דביקים, מקלדת וירטואלית | keyboard
+easeofaccess-mouse | Mouse keys | מקשי עכבר | Accessibility
+easeofaccess-eyecontrol | Eye control | שליטה בעיניים | Accessibility
+
+windowsdefender | Windows Security | אבטחת Windows | Privacy & security | antivirus, firewall, windows defender, virus protection, אנטי וירוס, חומת אש
+privacy | Privacy | פרטיות | Privacy & security | advertising id | privacy
+findmydevice | Find my device | איתור המכשיר שלי | Privacy & security | lost device
+search | Windows Search | חיפוש ב-Windows | Privacy & security | windows indexing, searching windows
+-search-permissions | Search permissions | הרשאות חיפוש | Privacy & security | safesearch
+privacy-feedback | Diagnostics & feedback | אבחון ומשוב | Privacy & security | telemetry, diagnostic data
+-privacy-speechtyping | Inking & typing personalization | התאמה אישית של כתיבה והקלדה | Privacy & security
+-privacy-speech | Online speech recognition | זיהוי דיבור מקוון | Privacy & security
+-privacy-activityhistory | Activity history | היסטוריית פעילות | Privacy & security
+-privacy-location | Location | מיקום | Privacy & security | location services, gps
+privacy-webcam | Camera access | גישה למצלמה | Privacy & security | camera permissions, camera privacy
+privacy-microphone | Microphone access | גישה למיקרופון | Privacy & security | microphone permissions, microphone privacy
+-privacy-voiceactivation | Voice activation | הפעלה קולית | Privacy & security
+-privacy-notifications | Notification access | גישה להודעות | Privacy & security
+-privacy-accountinfo | Account info access | גישה לפרטי חשבון | Privacy & security
+-privacy-contacts | Contacts access | גישה לאנשי קשר | Privacy & security
+-privacy-calendar | Calendar access | גישה ללוח השנה | Privacy & security
+-privacy-phonecalls | Phone call access | גישה לשיחות טלפון | Privacy & security
+-privacy-callhistory | Call history access | גישה להיסטוריית שיחות | Privacy & security
+-privacy-email | Email access | גישה לדוא"ל | Privacy & security
+-privacy-tasks | Tasks access | גישה למשימות | Privacy & security
+-privacy-messaging | Messaging access | גישה להעברת הודעות | Privacy & security
+-privacy-radios | Radio control access | גישה לפקדי רדיו | Privacy & security
+-privacy-customdevices | Other devices access | גישה למכשירים אחרים | Privacy & security
+-privacy-appdiagnostics | App diagnostics access | גישה לאבחון אפליקציות | Privacy & security
+-privacy-automaticfiledownloads | Automatic file downloads | הורדות קבצים אוטומטיות | Privacy & security
+-privacy-documents | Documents access | גישה למסמכים | Privacy & security
+-privacy-downloadsfolder | Downloads folder access | גישה לתיקיית ההורדות | Privacy & security
+-privacy-musiclibrary | Music library access | גישה לספריית המוזיקה | Privacy & security
+-privacy-pictures | Pictures access | גישה לתמונות | Privacy & security
+-privacy-videos | Videos access | גישה לסרטונים | Privacy & security
+-privacy-broadfilesystemaccess | File system access | גישה למערכת הקבצים | Privacy & security
+-privacy-graphicscaptureprogrammatic | Screenshot access | גישה לצילומי מסך | Privacy & security
+
+windowsupdate | Windows Update | Windows Update | Windows Update | check for updates, updates, system update, עדכונים, עדכון windows
+windowsupdate-history | Update history | היסטוריית עדכונים | Windows Update | uninstall updates, installed updates
+windowsupdate-options | Advanced update options | אפשרויות עדכון מתקדמות | Windows Update
+windowsupdate-optionalupdates | Optional updates | עדכונים אופציונליים | Windows Update | driver updates, עדכוני מנהלי התקנים
+windowsupdate-activehours | Active hours | שעות פעילות | Windows Update
+-windowsupdate-restartoptions | Restart options | אפשרויות הפעלה מחדש | Windows Update
+-delivery-optimization | Delivery Optimization | מיטוב מסירה | Windows Update
+windowsinsider | Windows Insider Program | תוכנית Windows Insider | Windows Update | insider preview

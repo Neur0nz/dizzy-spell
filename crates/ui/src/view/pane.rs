@@ -216,7 +216,7 @@ pub(crate) fn pane<'a>(app: &'a App) -> El<'a> {
         .into()
     };
     let mut facts = Vec::new();
-    if !phone {
+    if !phone && !r.page {
         facts.push(fact("Modified", modified));
         // A folder's is the total beneath it, where the index counts that.
         if !r.size.is_empty() {
@@ -235,6 +235,11 @@ pub(crate) fn pane<'a>(app: &'a App) -> El<'a> {
             .into_iter()
             .map(|(k, v)| fact(k, v)),
     );
+    // What a page of the settings is for, or where it is among them: it has no folder.
+    if r.page {
+        let what = label(r.folder.clone(), s.caption, t.ink_muted);
+        about = column![what.wrapping(Wrapping::WordOrGlyph)];
+    }
     if !facts.is_empty() {
         about = about.push(column(facts).spacing(tk::SPACE_XXS));
     }
@@ -268,7 +273,7 @@ pub(crate) fn pane<'a>(app: &'a App) -> El<'a> {
         (!in_bar).then(|| {
             row![open]
                 .push(share)
-                .push(other(SHOW_IN_FOLDER))
+                .push((!r.page).then(|| other(SHOW_IN_FOLDER)))
                 .spacing(tk::SPACE_SM)
                 .align_y(Alignment::Center)
                 .wrap()

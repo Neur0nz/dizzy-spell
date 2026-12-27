@@ -458,7 +458,7 @@ impl Shell {
         full.line.text = text;
         full.line.filters = filters;
         full.line.scope = scope;
-        full.read_programs_name();
+        full.read_list_name();
         full.order = order;
         full.take_lead(lead);
         let search = full.search_line().map(move |m| Msg::To(id, m));
@@ -807,6 +807,7 @@ impl Shell {
             app.merge_copies = full.merge_copies;
             app.answer_sums = full.answer_sums;
             app.run_commands = full.run_commands;
+            app.find_pages = full.find_pages;
             app.pair_as(full);
         }
     }
@@ -3065,11 +3066,13 @@ mod tests {
         let _ = sh.update(Msg::To(full, Message::Settings(sums)));
         let commands = crate::settings::Msg::RunCommands(false);
         let _ = sh.update(Msg::To(full, Message::Settings(commands)));
+        let pages = crate::settings::Msg::FindPages(false);
+        let _ = sh.update(Msg::To(full, Message::Settings(pages)));
         let _ = sh.update(Msg::To(full, Message::SetTwoLayouts(true)));
         let _ = sh.update(Msg::Desk(Cmd::Summon));
         let (_, app) = sh.summon.as_ref().unwrap();
         assert!(app.merge_copies && app.keyboards.two_layouts);
-        assert!(!app.answer_sums && !app.run_commands);
+        assert!(!app.answer_sums && !app.run_commands && !app.find_pages);
     }
 
     #[test]

@@ -197,6 +197,19 @@ pub(crate) fn empty_state(app: &App) -> El<'_> {
         }
         _ => {}
     }
+    if let Some(ask) = app.asks_pages() {
+        let (title, detail) = match ask.words.is_empty() {
+            true => (
+                "No settings to list",
+                "This desktop does not say which pages its settings have.",
+            ),
+            false => (
+                "No such page in the settings",
+                "Try another word for it, or settings: alone for all of them.",
+            ),
+        };
+        return said(t, title, detail).padding(empty_pad()).into();
+    }
     if let Some(e) = reading_state(app) {
         return e;
     }
@@ -296,7 +309,8 @@ pub(crate) fn empty_state(app: &App) -> El<'_> {
                 s.control,
                 Message::SearchInside,
             ))
-            .extend(key_hint(t, "Enter"));
+            // Enter opens what is selected over these words, if anything is.
+            .extend(app.top_at.is_none().then(|| key_hint(t, "Enter")).flatten());
     }
     let scoped = app.line.scope.is_some() && matches!(app.status, Status::Ready { .. });
     if scoped {

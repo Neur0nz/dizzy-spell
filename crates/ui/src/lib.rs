@@ -103,7 +103,7 @@ pub use appcore::{counted, data, filters, fit, group, pace, status, store, sugge
 // The result list: `list` is what the window calls it.
 pub use appcore::results as list;
 use appcore::search::items_of;
-pub use appcore::search::{Order, Other, Readings, TopItem, OTHER_ROWS};
+pub use appcore::search::{Order, Other, Readings, Top, TopItem, OTHER_ROWS};
 use appcore::themes::Theming;
 // For tests/alloc_budget.rs only.
 #[doc(hidden)]
@@ -349,6 +349,9 @@ pub struct App {
     pub answer_sums: bool,
     /// Whether what follows a `>` is a command for a terminal (`app::lead`).
     pub run_commands: bool,
+    /// Whether the pages of the system's settings that the words name show above the files
+    /// (`app::pages`); `settings:` always lists them.
+    pub find_pages: bool,
     /// The answer to what is typed, or why it has none; or the command to run.
     pub lead: Option<app::lead::Lead>,
     /// Whether the selection went from the answer to a result.

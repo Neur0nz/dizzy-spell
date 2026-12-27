@@ -18,6 +18,7 @@ pub mod keys;
 pub mod menu;
 pub mod motion;
 pub mod pace;
+pub mod pages;
 pub mod places;
 pub mod procs;
 pub mod query;

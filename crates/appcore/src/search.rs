@@ -143,9 +143,17 @@ impl Order {
 pub struct TopItem {
     pub item: Item,
     pub why: Why,
-    /// An app from the system's menu (`Engine::apps`), not a row of the results. Apps come
-    /// first, under their own heading.
-    pub app: bool,
+    pub of: Top,
+}
+
+/// What stands over the results as a top hit does. Each kind has a heading of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Top {
+    /// An app from the system's menu (`Engine::apps`), which is no row of the results.
+    App,
+    /// A page of the system's settings (`Engine::pages_named`), which is none either.
+    Page,
+    Hit,
 }
 
 impl TopItem {
@@ -160,20 +168,29 @@ impl TopItem {
         TopItem {
             item,
             why: t.why,
-            app: false,
+            of: Top::Hit,
         }
     }
 
     /// The window's form of an app found for the words typed.
     pub fn app(a: engine::AppHit, words: &[String]) -> TopItem {
+        TopItem::used(Item::app(&a, words), &a, Top::App)
+    }
+
+    /// The same of a page of the system's settings.
+    pub fn page(a: engine::AppHit, words: &[String]) -> TopItem {
+        TopItem::used(Item::page(&a, words), &a, Top::Page)
+    }
+
+    fn used(item: Item, a: &engine::AppHit, of: Top) -> TopItem {
         TopItem {
-            item: Item::app(&a, words),
+            item,
             why: Why {
                 uses: a.uses,
                 last_used: a.last_used,
                 ..Why::default()
             },
-            app: true,
+            of,
         }
     }
 }
@@ -317,12 +334,20 @@ pub fn items_of(h: &Handle, offset: usize, rows: Vec<Row>, words: &[String]) -> 
         .collect()
 }
 
-/// The rows above the results in `order`: the apps the words name (`Engine::apps`), then, in
-/// the newest order, the index's top hits that are not among them. In an order the person chose,
-/// rows of the same list out of that order would look like a broken one; apps are no rows of it.
-/// `type:app` lists more apps, and with no words the apps used most. Blocks: run it off the
-/// interface thread.
-pub fn top_rows(engine: &Engine, h: &Handle, words: &[String], order: Order) -> Vec<TopItem> {
+/// The rows above the results in `order`: the apps the words name (`Engine::apps`), then, with
+/// `pages`, the pages of the system's settings that they name, and in the newest order the index's
+/// top hits that are not among them. In an order the person chose, rows of the same list out of
+/// that order would look like a broken one; apps and pages are no rows of it.
+/// `type:app` lists more apps, and with no words the apps used most. The first row is what Enter
+/// opens: a file picked for these words before goes above a page that was never opened. Blocks: run
+/// it off the interface thread.
+pub fn top_rows(
+    engine: &Engine,
+    h: &Handle,
+    words: &[String],
+    order: Order,
+    pages: bool,
+) -> Vec<TopItem> {
     let limit = if h.query().file_type == Some(FileType::Apps) {
         APPS_LISTED
     } else {
@@ -333,6 +358,13 @@ pub fn top_rows(engine: &Engine, h: &Handle, words: &[String], order: Order) -> 
         .into_iter()
         .map(|a| TopItem::app(a, words))
         .collect();
+    let pages = match pages {
+        true => engine.pages_named(h.query()),
+        false => Vec::new(),
+    };
+    let used = pages.iter().any(|p| p.uses > 0);
+    let apps = hits.len();
+    hits.extend(pages.into_iter().map(|p| TopItem::page(p, words)));
     if order != Order::NEWEST {
         return hits;
     }
@@ -349,7 +381,15 @@ pub fn top_rows(engine: &Engine, h: &Handle, words: &[String], order: Order) -> 
         .filter(|t| {
             !merge || t.row.is_dir || copies.insert((t.row.name.to_ascii_lowercase(), t.row.size))
         });
-    hits.extend(fresh.by_ref().take(TOP_HITS).map(|t| TopItem::of(t, words)));
+    let fresh = fresh.by_ref().take(TOP_HITS);
+    let fresh: Vec<TopItem> = fresh.map(|t| TopItem::of(t, words)).collect();
+    let picked = |t: &TopItem| t.why.picked > 0 || t.why.pinned;
+    // Before pages only what was picked: the others would push them down, and are rows of the list.
+    if !used && hits.len() > apps && fresh.first().is_some_and(picked) {
+        hits.splice(apps..apps, fresh.into_iter().take_while(picked));
+    } else {
+        hits.extend(fresh);
+    }
     hits
 }
 

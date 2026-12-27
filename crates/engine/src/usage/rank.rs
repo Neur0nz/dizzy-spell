@@ -329,6 +329,10 @@ pub(crate) fn path_bytes(p: &Path) -> Vec<u8> {
 /// found in the index again. Asks the disk, which a sleeping share may hold up for seconds:
 /// never with the history held.
 pub(crate) fn canonical(path: &Path) -> Vec<u8> {
+    // Not taken for a file of the folder this runs in, which would count as used with it.
+    if crate::pages::is_link(path) {
+        return path_bytes(path);
+    }
     let comps = crate::components(path);
     let refs: Vec<&[u8]> = comps.iter().map(Vec::as_slice).collect();
     path_bytes(&crate::path_of(&refs))
