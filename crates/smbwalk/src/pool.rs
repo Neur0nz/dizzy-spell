@@ -7,7 +7,7 @@
 //! one process for each connection. So a server starts with one connection, which serves
 //! every share on it (`Lister::list_in`), and gets another, up to `most`, only while the walk
 //! keeps that many folders waiting on each (`GROW_AT`): a walk of many folders lists on more
-//! of a Samba server's cores, and a watcher checking a few folders keeps one. A connection
+//! of a Samba server's cores, and a watcher checking a folder or two keeps one. A connection
 //! left idle is kept with an ECHO every 30 s for `lister::KEEP_IDLE` (10 minutes), so that a
 //! rescan soon after a walk does not sign in again, and then closed, so an idle app holds none.
 //!

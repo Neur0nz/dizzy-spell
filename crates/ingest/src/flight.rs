@@ -307,6 +307,16 @@ impl Control {
         self.full = true;
     }
 
+    /// The next listing starts after `idle` with none in flight. That time is left out of the
+    /// round: it says nothing of how fast the server lists, and a watcher's rests between its
+    /// polls would look like a server for which any limit is too high. The round itself goes
+    /// on, since with one or two in flight there are none at almost every end.
+    fn resume(&mut self, idle: Duration) {
+        if let Some((began, _)) = &mut self.counted {
+            *began += idle;
+        }
+    }
+
     /// Nothing of the round so far counts, nor of a probe under way.
     fn start_round(&mut self) {
         self.counted = None;
@@ -365,7 +375,7 @@ impl Control {
         self.set_limit(next);
     }
 
-    /// A listing stamped with `epoch` ended at `minute` (of any clock), after `latency`;
+    /// A listing stamped with `epoch` ended at `now` (of any clock), after `latency`;
     /// `failed` when the share broke it off. Ends the round when it is full, and may change the
     /// limit. A listing from an older epoch counts only if it failed: its latency is that of
     /// another queue than the limit makes now.
@@ -476,7 +486,10 @@ impl Control {
         let l = self.limit as f64;
         let this_round = gap;
         let gap = self.gap.map_or(gap, |g| g - g / 4 + gap / 4);
-        self.gap = Some(gap);
+        // With fewer folders at hand than the limit, they set the pace, not the server.
+        if limited {
+            self.gap = Some(gap);
+        }
         if !failed {
             let slower = quartile.min(last);
             let both = f64::from(slower) / f64::from(base);
@@ -681,8 +694,12 @@ impl Flight {
 
     fn enter_until(&self, stop: Option<&dyn Fn() -> bool>) -> Option<Ticket<'_>> {
         let mut s = self.s.lock().unwrap_or_else(|e| e.into_inner());
-        if s.in_flight == 0 && s.idle_since.is_some_and(|t| t.elapsed() >= IDLE_RESTART) {
-            s.c.restart();
+        if s.in_flight == 0 {
+            match s.idle_since.map(|t| t.elapsed()) {
+                Some(idle) if idle >= IDLE_RESTART => s.c.restart(),
+                Some(idle) => s.c.resume(idle),
+                None => {}
+            }
         }
         if s.in_flight >= s.c.limit() {
             s.c.held_back();
@@ -1816,6 +1833,61 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Folders that come 500 at a time, with 5 s of rest between: the limit is as high as if
+    /// they never stopped, and the time the server is busy as short.
+    #[test]
+    fn rests_between_bursts_do_not_lower_the_limit() {
+        // The mean limit over the last bursts, on a server that takes `at_once`.
+        let bursts = |at_once: usize| {
+            let mut c = Control::new(START, 1, 256);
+            let (mut now, mut ended, mut limits) = (0u64, 0u64, Vec::new());
+            for burst in 0..400 {
+                let (mut flying, mut free, mut left) = (
+                    std::collections::BinaryHeap::new(),
+                    vec![0u64; at_once],
+                    500,
+                );
+                while left > 0 || !flying.is_empty() {
+                    while left > 0 && flying.len() < c.limit() {
+                        if flying.is_empty() {
+                            c.resume(Duration::from_micros(now - ended));
+                        }
+                        if flying.len() + 1 == c.limit() {
+                            c.held_back();
+                        }
+                        left -= 1;
+                        let worker = free.iter_mut().min().unwrap();
+                        *worker = (*worker).max(now) + 5000;
+                        flying.push(std::cmp::Reverse((*worker, now, c.epoch())));
+                    }
+                    let std::cmp::Reverse((end, began, epoch)) = flying.pop().unwrap();
+                    (now, ended) = (end, end);
+                    let took = Duration::from_micros(end - began);
+                    c.sample(Duration::from_micros(now), took, false, epoch);
+                }
+                if burst >= 200 {
+                    limits.push(c.limit());
+                }
+                now += 5_000_000;
+            }
+            mean(&limits)
+        };
+        let (many, some) = (bursts(256), bursts(24));
+        assert!(many >= 200.0, "{many:.0} in flight of 256");
+        assert!((24.0..=120.0).contains(&some), "{some:.0} in flight of 24");
+    }
+
+    /// With one folder at a time there are none in flight after each: the round still goes on,
+    /// and listings that broke off still halve the limit.
+    #[test]
+    fn listings_one_at_a_time_make_rounds() {
+        let f = Flight::new(64, 1, 64);
+        for _ in 0..64 {
+            f.enter().end(true);
+        }
+        assert_eq!(f.limit(), 32);
     }
 
     /// What ends a probe early: a loss halves the limit it judges, not the few in flight for the
