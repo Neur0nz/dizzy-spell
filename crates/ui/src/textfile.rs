@@ -202,6 +202,24 @@ impl Index {
         find: &crate::found::Find,
         stopped: impl Fn() -> bool,
     ) -> std::io::Result<Option<usize>> {
+        let mut found = None;
+        self.blocks(path, stopped, |line, text| {
+            let at = find.first(text);
+            let before = |at: usize| memchr::memchr_iter(b'\n', &text.as_bytes()[..at]).count();
+            found = at.map(|at| line + before(at));
+            found.is_none()
+        })?;
+        Ok(found)
+    }
+
+    /// Give the text to `take` in blocks of whole lines, each with the number of its first,
+    /// until that wants no more or it is `stopped`.
+    fn blocks(
+        &self,
+        path: &Path,
+        stopped: impl Fn() -> bool,
+        mut take: impl FnMut(usize, &str) -> bool,
+    ) -> std::io::Result<()> {
         const BLOCK: u64 = 1 << 20;
         let mut f = std::fs::File::open(path)?;
         let mut bytes = Vec::new();
@@ -217,13 +235,44 @@ impl Index {
             bytes.clear();
             (&mut f).take(len).read_to_end(&mut bytes)?;
             let (text, _) = self.encoding.decode_without_bom_handling(&bytes);
-            if let Some(at) = find.first(&text) {
-                let before = memchr::memchr_iter(b'\n', &text.as_bytes()[..at]).count();
-                return Ok(Some(mark * STEP + before));
+            if !take(mark * STEP, &text) {
+                break;
             }
             mark = next;
         }
-        Ok(None)
+        Ok(())
+    }
+
+    /// Every match in the lines as they are shown, in order: its line, and how many others start
+    /// before it there.
+    /// No more than `most` and a few; what there is so far once it is `stopped`.
+    pub fn all(
+        &self,
+        path: &Path,
+        find: &crate::found::Find,
+        most: usize,
+        stopped: impl Fn() -> bool,
+    ) -> std::io::Result<Vec<(usize, usize)>> {
+        let mut found: Vec<(usize, usize)> = Vec::new();
+        self.blocks(path, stopped, |line, text| {
+            // Most blocks of a long file have none, which is told much the faster.
+            if find.first(text).is_none() {
+                return found.len() < most;
+            }
+            let text = &*as_shown(text);
+            let (mut row, mut from) = (line, 0);
+            for (at, _) in find.all(text) {
+                row += memchr::memchr_iter(b'\n', &text.as_bytes()[from..at]).count();
+                from = at;
+                let nth = match found.last() {
+                    Some(&(last, nth)) if last == row => nth + 1,
+                    _ => 0,
+                };
+                found.push((row, nth));
+            }
+            found.len() < most
+        })?;
+        Ok(found)
     }
 
     /// Lines `from..from + n` (fewer at the end), without their line ends; what the encoding
@@ -254,6 +303,25 @@ impl Index {
         }
         Ok(out)
     }
+}
+
+/// `text` with its lines cut as `tidy` does.
+fn as_shown(text: &str) -> std::borrow::Cow<'_, str> {
+    let cut = |line: &str| line.char_indices().nth(LINE_CHARS).map(|(at, _)| at);
+    if text.lines().all(|line| line.len() <= LINE_CHARS) {
+        return text.into();
+    }
+    let mut shown = String::new();
+    for line in text.split_inclusive('\n') {
+        match cut(line.trim_end_matches(['\r', '\n'])) {
+            Some(at) => {
+                shown.push_str(&line[..at]);
+                shown.push_str("\u{2026}\n");
+            }
+            None => shown.push_str(line),
+        }
+    }
+    shown.into()
 }
 
 /// A line made ready to draw: tabs as four spaces, cut at `LINE_CHARS`.
@@ -447,6 +515,21 @@ mod tests {
         let ix = index(&p, 52);
         assert_eq!((ix.lines, ix.end, ix.capped), (10, 50, true));
         assert_eq!(ix.read(&p, 9, 5).unwrap(), ["0009"]);
+    }
+
+    /// Matches past what is shown of a line are none to go to.
+    #[test]
+    fn every_match_that_shows_is_found() {
+        let dir = testkit::TempDir::new();
+        let f = dir.join("a.txt");
+        let long = "é".repeat(LINE_CHARS - 8);
+        std::fs::write(&f, format!("a b a\n{long}a a a a a a a\r\n\nb a")).unwrap();
+        let ix = Index::build(&f, || false).unwrap().unwrap();
+        let find = crate::found::Find::new(&["a".into()]);
+        let all = ix.all(&f, &find, 100, || false).unwrap();
+        let shown = [(0, 0), (0, 1), (1, 0), (1, 1), (1, 2), (1, 3), (3, 0)];
+        assert_eq!(all, shown);
+        assert!(ix.all(&f, &find, 100, || true).unwrap().is_empty());
     }
 
     #[test]

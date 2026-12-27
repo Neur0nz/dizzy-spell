@@ -22,6 +22,7 @@ mod executor;
 mod field;
 mod fileicons;
 mod focus;
+mod focus_told;
 mod fonts;
 mod found;
 mod glass;
@@ -124,6 +125,7 @@ use iced::keyboard::{self, Key};
 use iced::widget::operation;
 use iced::{event, window, Event, Font, Size, Task};
 
+use app::finding;
 use app::removal::{Doomed, Going, Taken};
 use data::Item;
 use deeds::{act, choose, delete_entries, open_file, open_own_folder, start_app};
@@ -333,6 +335,8 @@ pub struct App {
     preview_need: Option<(usize, usize)>,
     /// Where the words that found the shown file are first in it: its preview starts there.
     preview_at: Option<found::At>,
+    /// The pane's find line, while it is open.
+    pub finding: Option<finding::Finding>,
     /// The entry the preview pane shows, and whether it still does for one that is being read.
     standing: app::pane::Standing,
     /// The preview pane's width, as the person dragged it.

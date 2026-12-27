@@ -255,6 +255,21 @@ goes to the match before anything shows, and the first frame has it in view.
   (`crates/preview/src/pdf/text.rs`). The text of a scanned page is found if the scan has a layer
   of it. The pane holds the pages around the view, 24 at most, and leaves room for all.
 
+The pane's find line (`crates/ui/src/app/finding.rs`) marks with the same code the words typed in
+it, and goes from match to match. Where the matches are is looked up apart from the preview and off
+the interface thread (`crates/ui/src/preview/places.rs`):
+
+- A text file (each line as far as it is shown) and a PDF are read whole, wherever the pane is in
+  them. A document, a table and
+  Markdown are read as far as the pane shows any, and the pane then shows them that far, as a match
+  it could not go to would only confuse.
+- A match is told by its row (line, block, cell or page) and which one of that row it is. The views
+  count the same way as they mark, so the two agree on which is the current one.
+- 10,000 matches at most are told apart ("1 of 10,000+"). A newer look, for the next letter or
+  another file, ends the one before.
+- The text of a PDF's pages, about 2 ms a page to read, is kept while the file is selected, up to
+  32 MiB, so that the next letter finds it read.
+
 ## Files on network shares
 
 A share is not a local disk: every byte crosses the network, the server serves others too,

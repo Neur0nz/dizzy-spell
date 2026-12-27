@@ -1,11 +1,12 @@
 //! What a preview shows, by its kind.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::hash::Hash;
 use std::rc::Rc;
 
 use super::*;
-use crate::found::{At, Find, Goal, To};
+use crate::found::{At, Find, Goal, Marking, To};
+use crate::preview::Places;
 use iced::widget::column;
 
 fn hashed(what: &impl Hash) -> u64 {
@@ -14,16 +15,28 @@ fn hashed(what: &impl Hash) -> u64 {
     std::hash::Hasher::finish(&h)
 }
 
-/// The file's content in a sunken box that scrolls; reaching its end reads further. The words
-/// that found it are marked, and it starts at the first match, `at`.
+/// What a preview marks, and where it is to scroll.
+#[derive(Clone, Copy)]
+pub(crate) struct Marks<'a> {
+    pub marking: Marking<'a>,
+    /// The match to show.
+    pub at: Option<At>,
+    /// Goes up as that is another one, or the same is to be shown again.
+    pub step: u64,
+    /// On a PDF's pages the find line's matches, in place of those the pages came with.
+    pub places: Option<&'a Places>,
+}
+
+/// The file's content in a sunken box that scrolls; reaching its end reads further. What `marks`
+/// says is marked, and it scrolls to the match to show.
 pub(crate) fn preview_box<'a>(
     t: Tokens,
     p: &'a Preview,
     items: &'a [markdown::Item],
     inner: f32,
-    at: Option<At>,
+    marks: Marks<'a>,
 ) -> El<'a> {
-    let find = &p.ask.find;
+    let Marks { marking, at, .. } = marks;
     let more = p.more;
     // A grid fills the box to its edges; text sits in from them, as in `lines`.
     let mut pad = Padding::from([crate::lines::PAD_Y, crate::lines::PAD_X]);
@@ -36,23 +49,23 @@ pub(crate) fn preview_box<'a>(
         Body::Sheet(sheet) => {
             // But for the scrollbars, which would lie over its last row and column.
             pad = Padding::ZERO.right(styles::THUMB).bottom(styles::THUMB);
-            crate::sheetgrid::grid(&sheet.drawn, t, find).into()
+            crate::sheetgrid::grid(&sheet.drawn, t, marking).into()
         }
         // Draws only the lines in view, and scrolls on its own.
         Body::Lines(_) => Space::new().into(),
-        Body::Markdown(_) => prose(t, items, width, what, find),
+        Body::Markdown(_) => prose(t, items, width, what, marking),
         Body::Picture(pic) => picture(t, pic, width, f32::INFINITY),
-        Body::Pages(pages) => pdf_pages(t, pages, width, what, p.ask.px),
-        Body::Doc(blocks) => doc_blocks(t, blocks, width, what, find),
+        Body::Pages(pages) => pdf_pages(t, pages, width, what, p.ask.px, marks),
+        Body::Doc(blocks) => doc_blocks(t, blocks, width, what, marking),
         Body::Listing { entries, total } => listing(t, entries, *total, width, what),
     };
     // Another file starts at its top.
     let file = hashed(&p.ask.path);
     // Other words start it at another match.
-    let goal = hashed(&(&p.ask.path, find));
+    let goal = hashed(&(&p.ask.path, marking.find, marks.step));
     if let Body::Lines(lines) = &p.body {
         let to = (goal, at);
-        let view = crate::lines::view(lines, file, t, find, to, Message::PreviewLines);
+        let view = crate::lines::view(lines, file, t, marking, to, Message::PreviewLines);
         return sunken(t, crate::touch::pan(view)).into();
     }
     // A photo shows whole, one taller than wide too. What is far taller than the box, a
@@ -212,6 +225,7 @@ fn pdf_pages<'a>(
     width: f32,
     what: u64,
     px: u32,
+    marks: Marks<'a>,
 ) -> El<'a> {
     let high = move |i: usize| pages.height(i) * width;
     let page = move |i: usize| {
@@ -225,9 +239,17 @@ fn pdf_pages<'a>(
             .height(high(i))
             .content_fit(iced::ContentFit::Fill)
             .filter_method(iced::widget::image::FilterMethod::Linear);
-        let marked: El = match p.marks.is_empty() {
+        let on = marks.marking.on_row(i);
+        let boxes: Vec<_> = match marks.places {
+            Some(places) => places
+                .on_page(i)
+                .map(|(spot, nth)| (spot, Some(nth) == on))
+                .collect(),
+            None => p.marks.iter().map(|&spot| (spot, false)).collect(),
+        };
+        let marked: El = match boxes.is_empty() {
             true => image.into(),
-            false => iced::widget::stack![image, El::new(Marks(&p.marks))].into(),
+            false => iced::widget::stack![image, El::new(Boxes { t, boxes })].into(),
         };
         container(marked).style(styles::page_frame(t)).into()
     };
@@ -247,10 +269,14 @@ fn pdf_pages<'a>(
         .into()
 }
 
-/// The matches on a page, over it: boxes in parts of its size.
-struct Marks<'a>(&'a [iced::Rectangle]);
+/// The matches on a page, over it: boxes in parts of its size, and whether each is of the current
+/// one.
+struct Boxes {
+    t: Tokens,
+    boxes: Vec<(iced::Rectangle, bool)>,
+}
 
-impl iced::advanced::Widget<Message, iced::Theme, iced::Renderer> for Marks<'_> {
+impl iced::advanced::Widget<Message, iced::Theme, iced::Renderer> for Boxes {
     fn size(&self) -> iced::Size<Length> {
         iced::Size::new(Length::Fill, Length::Fill)
     }
@@ -276,7 +302,7 @@ impl iced::advanced::Widget<Message, iced::Theme, iced::Renderer> for Marks<'_> 
     ) {
         use iced::advanced::{renderer::Quad, Renderer as _};
         let page = layout.bounds();
-        for m in self.0 {
+        for (m, on) in &self.boxes {
             let mark = iced::Rectangle {
                 x: page.x + m.x * page.width,
                 y: page.y + m.y * page.height,
@@ -285,7 +311,7 @@ impl iced::advanced::Widget<Message, iced::Theme, iced::Renderer> for Marks<'_> 
             };
             let mark = Quad {
                 bounds: mark.expand(1.0),
-                border: styles::hit_edge(),
+                border: styles::hit_edge(self.t, *on),
                 ..Quad::default()
             };
             renderer.fill_quad(mark, styles::PAGE_MARK);
@@ -300,7 +326,7 @@ fn doc_blocks<'a>(
     blocks: &'a [crate::preview::Block],
     width: f32,
     what: u64,
-    find: &'a Find,
+    marking: Marking<'a>,
 ) -> El<'a> {
     use crate::preview::BlockKind as K;
     let s = tk::sizes();
@@ -339,7 +365,7 @@ fn doc_blocks<'a>(
                     }),
             );
         }
-        let para = rich_text(find.mark(t, spans).0)
+        let para = rich_text(marking.find.mark(t, spans, marking.on_row(i)).0)
             .size(size)
             .line_height(1.4)
             .wrapping(Wrapping::WordOrGlyph);
@@ -542,7 +568,7 @@ fn prose<'a>(
     items: &'a [markdown::Item],
     width: f32,
     what: u64,
-    find: &'a Find,
+    marking: Marking<'a>,
 ) -> El<'a> {
     let parts = parts(items);
     let n = parts.len();
@@ -551,16 +577,29 @@ fn prose<'a>(
     let whole = |part: &Part| matches!(part, Part::Item(_, markdown::Item::List { .. }));
     let whole: Vec<usize> = (0..n).filter(|&i| whole(&parts[i])).collect();
     let what = hashed(&(what, whole));
-    let part = move |i: usize| part(t, parts[i], find.clone(), None);
+    let part = move |i: usize| part(t, parts[i], marking.find.clone(), marking.on_row(i), None);
     container(crate::tall::blocks(what, n, part))
         .width(width)
         .into()
 }
 
-/// A row of Markdown, with what `find` finds marked; `seen` is told of its texts as they come.
-fn part<'a>(t: Tokens, part: Part<'a>, find: Find, seen: Option<Rc<Cell<Seen>>>) -> El<'a> {
+/// A row of Markdown, with what `find` finds marked, match `on` of the row as the current one;
+/// `seen` is told of its texts as they come.
+fn part<'a>(
+    t: Tokens,
+    part: Part<'a>,
+    find: Find,
+    on: Option<usize>,
+    seen: Option<Rc<RefCell<Seen>>>,
+) -> El<'a> {
     let settings = prose_sizes(t);
-    let prose = Prose { t, find, seen };
+    let prose = Prose {
+        t,
+        find,
+        on,
+        past: Cell::new(0),
+        seen,
+    };
     let spacing = settings.spacing.0;
     let below = |item: usize| if item == 0 { 0.0 } else { spacing };
     match part {
@@ -582,31 +621,37 @@ fn part<'a>(t: Tokens, part: Part<'a>, find: Find, seen: Option<Rc<Cell<Seen>>>)
     }
 }
 
-/// How far the texts of a row went, about, and how far it was to its first match.
-#[derive(Clone, Copy, Default)]
+/// How far the texts of a row went, about, and how far it was to each match.
+#[derive(Default)]
 struct Seen {
     all: usize,
-    first: Option<usize>,
+    hits: Vec<usize>,
 }
 
 impl Seen {
     /// A text that starts a line comes next.
-    fn add(&mut self, text: &str, hit: Option<usize>) {
-        self.first = self.first.or(hit.map(|at| self.all + at));
+    fn add(&mut self, text: &str, hits: Vec<(usize, usize)>) {
+        self.hits.extend(hits.iter().map(|(at, _)| self.all + at));
         self.all += text.len().max(40);
     }
 }
 
-/// Where the first match in Markdown is. How the texts lie in a row, a table's or a quote's,
-/// only the row made of them knows.
-pub(crate) fn first_in_markdown(items: &[markdown::Item], find: &Find) -> Option<At> {
-    let t = tk::LIGHT;
-    parts(items).into_iter().enumerate().find_map(|(row, p)| {
-        let seen = Rc::new(Cell::default());
-        drop(part(t, p, find.clone(), Some(seen.clone())));
-        let Seen { all, first } = seen.get();
-        let part = first? as f32 / all.max(1) as f32;
-        Some(At { row, part })
+/// Where the matches in Markdown are. How the texts lie in a row, a table's or a quote's, only the
+/// row made of them knows.
+pub(crate) fn all_in_markdown<'a>(
+    items: &'a [markdown::Item],
+    find: &'a Find,
+) -> impl Iterator<Item = At> + 'a {
+    let rows = parts(items).into_iter().enumerate();
+    rows.flat_map(move |(row, p)| {
+        let seen = Rc::new(RefCell::default());
+        drop(part(tk::LIGHT, p, find.clone(), None, Some(seen.clone())));
+        let Seen { all, hits } = seen.take();
+        let hits = hits.into_iter().enumerate();
+        hits.map(move |(nth, at)| {
+            let part = at as f32 / all.max(1) as f32;
+            At { row, part, nth }
+        })
     })
 }
 
@@ -616,7 +661,10 @@ pub(crate) fn first_in_markdown(items: &[markdown::Item], find: &Find) -> Option
 struct Prose {
     t: Tokens,
     find: Find,
-    seen: Option<Rc<Cell<Seen>>>,
+    /// Which match of the row is the current one, and how many were in its texts so far.
+    on: Option<usize>,
+    past: Cell<usize>,
+    seen: Option<Rc<RefCell<Seen>>>,
 }
 
 impl Prose {
@@ -627,11 +675,13 @@ impl Prose {
     ) -> Vec<Span<'static, markdown::Uri>> {
         if let Some(seen) = &self.seen {
             let text: String = spans.iter().map(|s| &*s.text).collect();
-            let mut now = seen.get();
-            now.add(&text, self.find.first(&text));
-            seen.set(now);
+            seen.borrow_mut().add(&text, self.find.all(&text));
         }
-        self.find.mark(self.t, spans).0
+        let past = self.past.get();
+        let on = self.on.and_then(|on| on.checked_sub(past));
+        let (spans, hits) = self.find.mark(self.t, spans, on);
+        self.past.set(past + hits);
+        spans
     }
 }
 
@@ -905,7 +955,7 @@ mod tests {
             };
             let ask = crate::preview::Ask::new("/a.jpg".into(), 1, 0, false);
             let p = Preview::of(ask, Body::Picture(picture));
-            let el = preview_box(app_tokens(), &p, &[], 300.0, None);
+            let el = preview_box(app_tokens(), &p, &[], 300.0, plain(&p));
             let texts = placed_in(el, Size::new(300.0, 300.0));
             let (_, size) = texts.iter().find(|(s, _)| s.contains("px")).unwrap();
             size.y + size.height
@@ -944,12 +994,22 @@ mod tests {
             listing("/a.zip", 30),
             listing("/b.zip", 9),
         );
-        let mut tree = Tree::new(preview_box(t, &a, &[], 300.0, None).as_widget());
+        let mut tree = Tree::new(preview_box(t, &a, &[], 300.0, plain(&a)).as_widget());
         let before = states(&tree);
-        tree.diff(preview_box(t, &further, &[], 300.0, None).as_widget());
+        tree.diff(preview_box(t, &further, &[], 300.0, plain(&further)).as_widget());
         assert_eq!(lost(&before, &tree), 0);
-        tree.diff(preview_box(t, &b, &[], 300.0, None).as_widget());
+        tree.diff(preview_box(t, &b, &[], 300.0, plain(&b)).as_widget());
         assert!(lost(&before, &tree) > 0);
+    }
+
+    /// The marks of a preview without a find line.
+    fn plain(p: &Preview) -> Marks<'_> {
+        Marks {
+            marking: Marking::of(&p.ask.find),
+            at: p.at,
+            step: 0,
+            places: None,
+        }
     }
 
     /// From where to where the first frame of `p`'s preview has the colour `mark`, if there is
@@ -962,7 +1022,7 @@ mod tests {
             Body::Markdown(md) => md.take(),
             _ => Default::default(),
         };
-        let mut el = preview_box(tk::LIGHT, p, &items, size.width, p.at);
+        let mut el = preview_box(tk::LIGHT, p, &items, size.width, plain(p));
         let mut r = renderer();
         let limits = iced::advanced::layout::Limits::new(Size::ZERO, size);
         let mut tree = Tree::new(el.as_widget());
@@ -1184,9 +1244,11 @@ mod tests {
         let prose_all = Prose {
             t,
             find: none.clone(),
+            on: None,
+            past: Cell::new(0),
             seen: None,
         };
-        let rows = || prose(t, &items, 300.0, 0, &none);
+        let rows = || prose(t, &items, 300.0, 0, Marking::of(&none));
         let all = || {
             let all = markdown::view_with(&items, settings, &prose_all);
             container(all).width(300.0).into()
@@ -1209,14 +1271,14 @@ mod tests {
         let (first, further) = (read(90, 0), read(300, 60));
         assert_eq!((parts(&first).len(), parts(&further).len()), (110, 81));
         let none = Find::default();
-        let mut el = prose(t, &first, 300.0, 0, &none);
+        let mut el = prose(t, &first, 300.0, 0, Marking::of(&none));
         let (mut tree, node) = settled(&mut el);
         // Its end is in view, and what is above is as it was laid out.
         let end = iced::Point::new(0.0, node.size().height - 100.0);
         let view = iced::Rectangle::new(end, Size::new(300.0, 100.0));
         settled_in(&mut tree, &mut el, view);
         let high = |mut tree: Tree| {
-            let mut el = prose(t, &further, 300.0, 0, &none);
+            let mut el = prose(t, &further, 300.0, 0, Marking::of(&none));
             tree.diff(el.as_widget());
             settled_in(&mut tree, &mut el, view).size().height
         };

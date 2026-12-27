@@ -96,26 +96,39 @@ impl Previews {
 /// Where the first match in what `body` shows is.
 fn first_match(body: &Body, find: &Find) -> Option<At> {
     match body {
-        Body::Doc(blocks) => blocks.iter().enumerate().find_map(|(row, b)| {
-            let text: String = b.runs.iter().map(|r| r.text.as_str()).collect();
-            let part = find.first(&text)? as f32 / text.len() as f32;
-            Some(At { row, part })
-        }),
-        Body::Markdown(md) => {
-            let items = md.items.lock().unwrap_or_else(PoisonError::into_inner);
-            crate::view::first_in_markdown(&items, find)
-        }
         Body::Sheet(s) => {
             let row = first_text(s.drawn.cells.iter().map(|c| c.text.as_str()), find)?;
-            Some(At { row, part: 0.0 })
+            let (part, nth) = (0.0, 0);
+            Some(At { row, part, nth })
         }
         Body::Pages(p) => p.drawn.iter().find_map(|p| {
             let marks = p.marks.iter().map(|m| m.y);
             let part = marks.min_by(f32::total_cmp)?;
-            Some(At { row: p.index, part })
+            let (row, nth) = (p.index, 0);
+            Some(At { row, part, nth })
         }),
+        Body::Doc(blocks) => (0..blocks.len()).find_map(|i| in_block(blocks, i, find).next()),
+        Body::Markdown(md) => {
+            let items = md.items.lock().unwrap_or_else(PoisonError::into_inner);
+            let first = crate::view::all_in_markdown(&items, find).next();
+            first
+        }
         _ => None,
     }
+}
+
+/// Where the matches in block `row` of a document are.
+pub(super) fn in_block(
+    blocks: &[Block],
+    row: usize,
+    find: &Find,
+) -> impl Iterator<Item = At> + use<> {
+    let text: String = blocks[row].runs.iter().map(|r| r.text.as_str()).collect();
+    let found = find.all(&text).into_iter().enumerate();
+    found.map(move |(nth, (from, _))| {
+        let part = from as f32 / text.len() as f32;
+        At { row, part, nth }
+    })
 }
 
 /// The first of `texts` with a match. They are looked through as one, which for many short ones
@@ -221,7 +234,11 @@ impl Previews {
             let stopped = || self.words_moved_on(ask);
             let line = file.index.first(&ask.path, &ask.find, stopped)?;
             // Said here, as a line too long to show whole may not show it.
-            *at = line.map(|row| At { row, part: 0.0 });
+            *at = line.map(|row| At {
+                row,
+                part: 0.0,
+                nth: 0,
+            });
             // The first look has it, unless it is further down.
             if let Some(line) = line.filter(|&l| l + FIRST_DEPTH / 2 > ask.depth) {
                 *ask = ask.window(line.saturating_sub(WINDOW / 2) / 64 * 64);
@@ -270,6 +287,7 @@ impl Previews {
             widest: file.index.widest,
             capped: file.index.capped,
             grey,
+            hex: false,
         };
         Ok((Body::Lines(Arc::new(body)), false))
     }
@@ -294,7 +312,7 @@ fn first_lines(ask: &Ask, show: impl FnOnce(&[&str], bool) -> Loaded) -> Loaded 
 const MAX_NESTING: usize = 50;
 
 /// Markdown, laid out; nothing when it nests deeper than `MAX_NESTING`: it shows as text.
-fn markdown(ask: &Ask) -> Option<Loaded> {
+pub(super) fn markdown(ask: &Ask) -> Option<Loaded> {
     let mut deep = false;
     let shown = first_lines(ask, |lines, more| {
         let Some(md) = Markdown::parse(&lines.join("\n")) else {
@@ -362,6 +380,7 @@ fn csv(ask: &Ask) -> Loaded {
                 .collect(),
             capped: more,
             grey: false,
+            hex: false,
         };
         (Body::Lines(Arc::new(body)), false)
     })
@@ -442,7 +461,7 @@ impl Previews {
 
     /// The PDF `ask` is for: the one read last, unless that is another or a big one. Its pages
     /// are drawn as they come into view, and on a share each would else wait for all of the file.
-    fn document(&self, ask: &Ask) -> dizzy_preview::Result<Arc<Document>> {
+    pub(super) fn document(&self, ask: &Ask) -> dizzy_preview::Result<Arc<Document>> {
         let kept = || self.document.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((_, doc)) = kept().as_ref().filter(|(file, _)| *file == ask.file()) {
             return Ok(doc.clone());
@@ -566,13 +585,16 @@ fn marks(doc: &Document, i: usize, find: &Find) -> Arc<[iced::Rectangle]> {
     };
     let found = find.all(&page.text).into_iter();
     let spots = found.flat_map(|(from, to)| page.spots(from, to));
-    let mark = |s: dizzy_preview::pdf::Spot| iced::Rectangle {
+    spots.map(on_paper).collect()
+}
+
+pub(super) fn on_paper(s: dizzy_preview::pdf::Spot) -> iced::Rectangle {
+    iced::Rectangle {
         x: s.x,
         y: s.y,
         width: s.width,
         height: s.height,
-    };
-    spots.map(mark).collect()
+    }
 }
 
 /// About 80 characters a line of depth: 16 thousand at first.
@@ -743,6 +765,7 @@ fn hex(ask: &Ask) -> Loaded {
         lines,
         capped: false,
         grey: false,
+        hex: true,
     };
     (Body::Lines(Arc::new(body)), false)
 }

@@ -42,6 +42,11 @@ pub struct Spot {
 }
 
 impl PageText {
+    /// About how many bytes it holds.
+    pub fn weight(&self) -> usize {
+        self.text.len() + size_of_val(&*self.glyphs)
+    }
+
     /// The boxes of `text[from..to]`: one for each line it is in.
     pub fn spots(&self, from: usize, to: usize) -> Vec<Spot> {
         let first = self.glyphs.partition_point(|g| g.0 <= from);
