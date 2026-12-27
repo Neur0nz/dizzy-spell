@@ -11,6 +11,40 @@ download: its release was locked before the files were attached. 0.5.1 is the sa
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-27
+
+Pages of the system's settings can be found by name, results show sooner after each key, and a long
+listing of a network share no longer swamps its server.
+
+### Added
+- **The system's settings are found by name,** on Windows and on Linux with GNOME or KDE. Type
+  `bluetooth`, `display` or `wifi` and Enter opens that page. Other words for it work too, such as
+  `wallpaper` or `uninstall`, and so do the Hebrew names, except on KDE. `settings:` lists every
+  page, and `settings:sound` those about sound. "Find system settings" in Settings > Search keeps the
+  pages out of ordinary searches (#39).
+
+### Changed
+- **Results show sooner after a key.** The letter and its results are drawn together when the search
+  is quick. In a test on Linux with 150,000 files, results showed 3 to 10 ms after the key, down from
+  19 (#40).
+- **A folder's or an archive's preview looks like the results:** each line has its icon, a larger
+  name, its size, and its date where there is room (#41).
+- **The search glass winds up its curl** when the pointer comes to it, in place of the tilt. With
+  reduced motion it only brightens and grows (#43).
+
+### Fixed
+- **Long listings of a network share** no longer ask the server for more and more folders at once.
+  In a test with an old version of Samba it had 5 to 12 requests waiting instead of 256, and answered
+  each in 7 to 18 ms instead of about 600, with as many folders listed a second (#38).
+- An app whose name matches shows also when no file does. Before, the window said only "No names
+  match", though Enter opened the app (#39).
+- A menu that stands open, and new files that the search does not find, no longer make the window
+  draw itself again (#40).
+
+### Security
+- On Linux, another program on the same desktop could cut Dizzy Spell off from the tray icon and the
+  screen reader with one message (RUSTSEC-2026-0724, in the zbus library) (#42).
+
 ## [0.7.0] - 2026-12-27
 
 The Windows key alone can open the search, text on Windows is drawn by Windows itself, and the
@@ -274,7 +308,8 @@ voidtools Everything, with no admin rights, no installer and no service.
 - **Indexing settings:** folders to skip by name or path, and how unreadable folders are
   reported, saved and applied without a restart.
 
-[Unreleased]: https://github.com/Neur0nz/dizzy-spell/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/Neur0nz/dizzy-spell/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/Neur0nz/dizzy-spell/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/Neur0nz/dizzy-spell/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/Neur0nz/dizzy-spell/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/Neur0nz/dizzy-spell/releases/tag/v0.5.1
