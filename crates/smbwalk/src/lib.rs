@@ -28,8 +28,10 @@ mod walk;
 pub mod wire;
 
 pub use conn::{unreached, Conn, Unreached, Want};
-pub use lister::{ends_session, server_busy, status_error, Lister, BUSY, LOST};
-pub use pool::{Connect, Listed, Servers, GROW_AT, MOST_WAIT, RETRY_AFTER};
+pub use lister::{ends_session, server_busy, status_error, Keep, Lister, BUSY, LOST, SILENT};
+pub use pool::{
+    Connect, Listed, Servers, GROW_AT, MOST_WAIT, ODD_IN_ROW, REACH_AFTER, RETRY_AFTER,
+};
 #[cfg(feature = "lab")]
 pub use walk::walk;
 

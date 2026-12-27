@@ -139,7 +139,7 @@ impl Order {
 }
 
 /// A top hit: a row the history ranks first for the words typed, and why.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TopItem {
     pub item: Item,
     pub why: Why,

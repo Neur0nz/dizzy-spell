@@ -377,13 +377,7 @@ pub(crate) fn slow_banner(app: &App) -> El<'_> {
     let yes = slow_yes(slow);
     let msg = match &slow.folder {
         Some(f) => Message::KeepReady(f.clone(), true),
-        None => {
-            let open = Message::OpenSettingsAt(crate::settings::Section::Inside);
-            match app.summon {
-                true => Message::Shell(crate::ForShell::InFull(Box::new(open))),
-                false => open,
-            }
-        }
+        None => Message::OpenSettingsAt(crate::settings::Section::Inside),
     };
     let (caption, high) = (tk::sizes().caption, tk::sizes().control);
     if crate::system::touch() && app.paged() {

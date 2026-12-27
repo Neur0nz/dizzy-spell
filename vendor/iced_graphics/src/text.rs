@@ -4,6 +4,8 @@ pub mod editor;
 mod emoji;
 mod fitted;
 pub mod glyph;
+#[cfg(windows)]
+mod native;
 pub mod paragraph;
 
 pub use cache::Cache;

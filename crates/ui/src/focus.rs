@@ -9,8 +9,10 @@
 //! part, so the steps here run only inside one container (`scope`). After a step the page
 //! scrolls the control into view.
 
+use std::sync::Arc;
+
 use iced::advanced::renderer;
-use iced::advanced::widget::operation::{Focusable, Outcome, Scrollable};
+use iced::advanced::widget::operation::{self, Focusable, Outcome, Scrollable};
 use iced::advanced::widget::{tree, Id, Operation, Tree, Widget};
 use iced::advanced::{Clipboard, Layout, Shell};
 use iced::keyboard::{self, key::Named, Key};
@@ -63,28 +65,33 @@ impl Focusable for Focus {
     }
 }
 
-/// `inner`, seeing only what is inside the container `scope`.
-struct Scoped<T> {
-    inner: Box<dyn Operation<T>>,
+/// Makes the operation to run over the whole window once a scoped one is done.
+type Next = Arc<dyn Fn() -> Box<dyn Operation> + Send + Sync>;
+
+/// `inner`, seeing only what is inside the container `scope`, and then `next`.
+struct Scoped {
+    inner: Box<dyn Operation>,
     scope: Id,
+    next: Next,
     /// The container just met is the scope: its traversal is inside.
     entering: bool,
     inside: bool,
 }
 
-impl<T> Scoped<T> {
-    fn new(inner: Box<dyn Operation<T>>, scope: Id) -> Scoped<T> {
+impl Scoped {
+    fn new(inner: Box<dyn Operation>, scope: Id, next: Next) -> Scoped {
         Scoped {
             inner,
             scope,
+            next,
             entering: false,
             inside: false,
         }
     }
 }
 
-impl<T: Send + 'static> Operation<T> for Scoped<T> {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<T>)) {
+impl Operation for Scoped {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
         let was = self.inside;
         self.inside |= std::mem::take(&mut self.entering);
         operate(self);
@@ -118,11 +125,14 @@ impl<T: Send + 'static> Operation<T> for Scoped<T> {
         }
     }
 
-    fn finish(&self) -> Outcome<T> {
+    fn finish(&self) -> Outcome<()> {
         match self.inner.finish() {
-            Outcome::None => Outcome::None,
-            Outcome::Some(v) => Outcome::Some(v),
-            Outcome::Chain(next) => Outcome::Chain(Box::new(Scoped::new(next, self.scope.clone()))),
+            Outcome::Chain(inner) => Outcome::Chain(Box::new(Scoped::new(
+                inner,
+                self.scope.clone(),
+                self.next.clone(),
+            ))),
+            Outcome::None | Outcome::Some(()) => Outcome::Chain((self.next)()),
         }
     }
 }
@@ -279,29 +289,46 @@ impl Operation for Move {
 }
 
 /// Move focus to the next control inside `scope` (the previous with `forward` false), then
-/// scroll the scrollable `page` so that it shows. `scroll` makes the scroll task.
+/// scroll the scrollable `page` so that it shows, all in one frame. `scroll` makes the scroll.
 pub fn step<M: Send + 'static>(
     scope: Id,
     page: Id,
     forward: bool,
-    scroll: fn(f32) -> Task<M>,
+    scroll: fn(f32) -> Box<dyn Operation>,
 ) -> Task<M> {
+    iced::advanced::widget::operate(step_in(scope, page, forward, scroll)).discard()
+}
+
+fn step_in(
+    scope: Id,
+    page: Id,
+    forward: bool,
+    scroll: fn(f32) -> Box<dyn Operation>,
+) -> Box<dyn Operation> {
     let walk = Walk {
         forward,
         total: 0,
         focused: None,
     };
-    let moved: Task<M> =
-        iced::advanced::widget::operate(Scoped::new(Box::new(walk), scope.clone())).discard();
-    let find = Reveal::new(scope, page);
-    moved.chain(iced::advanced::widget::operate(find).then(scroll))
+    let shown = scope.clone();
+    let next = move || shows(shown.clone(), page.clone(), scroll);
+    Box::new(Scoped::new(Box::new(walk), scope, Arc::new(next)))
 }
 
 /// Scroll the scrollable `page` so that the control in focus inside `scope` shows whole, if
 /// it does not: after the window shrank under it, as when a phone's keyboard comes up over
-/// the field being typed in. `scroll` makes the scroll task.
-pub fn reveal<M: Send + 'static>(scope: Id, page: Id, scroll: fn(f32) -> Task<M>) -> Task<M> {
-    iced::advanced::widget::operate(Reveal::new(scope, page)).then(scroll)
+/// the field being typed in. `scroll` makes the scroll.
+pub fn reveal<M: Send + 'static>(
+    scope: Id,
+    page: Id,
+    scroll: fn(f32) -> Box<dyn Operation>,
+) -> Task<M> {
+    iced::advanced::widget::operate(shows(scope, page, scroll)).discard()
+}
+
+/// `Reveal`, and then the scroll it finds, if any.
+fn shows(scope: Id, page: Id, scroll: fn(f32) -> Box<dyn Operation>) -> Box<dyn Operation> {
+    Box::new(operation::then(Reveal::new(scope, page), scroll))
 }
 
 /// `content`, a control that acts on a click, taking part in Tab's steps: ringed in
@@ -553,16 +580,45 @@ mod tests {
     }
 
     fn step_once(scope: &Id, nodes: &[Node], focus: &mut [Focus], forward: bool) {
-        let walk = Walk {
-            forward,
-            total: 0,
-            focused: None,
-        };
         run(
-            Box::new(Scoped::new(Box::new(walk), scope.clone())),
+            step_in(scope.clone(), Id::new("page"), forward, scrolled),
             nodes,
             focus,
         );
+    }
+
+    thread_local! {
+        static SCROLLED: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
+    }
+
+    fn scrolled(y: f32) -> Box<dyn Operation> {
+        struct Done;
+        impl Operation for Done {
+            fn traverse(&mut self, _: &mut dyn FnMut(&mut dyn Operation)) {}
+        }
+        SCROLLED.set(Some(y));
+        Box::new(Done)
+    }
+
+    /// The step and the scroll that shows it are one operation, and so one frame.
+    #[test]
+    fn a_step_out_of_view_scrolls_there_at_once() {
+        let nodes = vec![Node::Container(
+            Some(Id::new("scope")),
+            vec![Node::Page(
+                Id::new("page"),
+                at(0.0, 300.0),
+                0.0,
+                (0..10).map(Node::Control).collect(),
+            )],
+        )];
+        let mut focus = [Focus(false); 10];
+        focus[1].0 = true;
+        step_once(&Id::new("scope"), &nodes, &mut focus, true);
+        assert_eq!((focused(&focus), SCROLLED.take()), (vec![2], None));
+        step_once(&Id::new("scope"), &nodes, &mut focus, true);
+        assert_eq!(focused(&focus), vec![3]);
+        assert_eq!(SCROLLED.take(), Some(330.0 - 300.0 + REVEAL_PAD));
     }
 
     fn focused(focus: &[Focus]) -> Vec<usize> {

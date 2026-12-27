@@ -179,7 +179,8 @@ phone's row of one line, the name gets at most `name-share` (60%); in the latter
   results with the lines over and under them. It has its full height while a menu is open, and
   while the preview is on and anything listed has one, whichever line is selected. While a row's
   edge is dragged it stays as it is. Hidden, it already takes the height it opens with
-  (`fit_summon` in `crates/ui/src/shell.rs`).
+  (`fit_summon` in `crates/ui/src/shell.rs`). Settings asked for in it open in the full window, and
+  it goes away.
 - **"Search inside N files"** is a line like the others: selected, it has the same mark at its left,
   and the bar's first action is "Search inside".
 - **The answer to a sum** is one line over the results, under their header, as high as a two-line
@@ -461,6 +462,26 @@ instant.
 
 Nothing moves on its own while the window waits: the caret does not blink and the status dot
 does not pulse while the index is read, so an idle window draws no frames.
+
+### What stays in place
+
+Only what the person moves may move under them. Something that comes, goes or grows on its own has
+its room kept, or stands where nothing comes after it:
+
+- **The bottom bar** has the status and the order button first. The count, what was read and "Stop"
+  change their width with every key, so they come after them. "Stop" shows once a reading has gone
+  on for a moment, not in each short one.
+- **Under the query** 2 px are kept for the line that says the index is being read, and the divider
+  stands in them the rest of the time.
+- **A menu with a field** opens as high as its whole list and keeps the field there while the list
+  gets shorter under it.
+- **The folders over a preview** take one line: those in the middle that have no room are a "…"
+  that goes to the last of them. On a touch screen they wrap.
+- **The first results** wait up to 50 ms for the top hits (`TOP_WAIT`, `crates/ui/src/work.rs`),
+  which would push them down. Rows keep their height until the next search's rows are here.
+
+In a window too narrow for the Folder column the selected row still grows by its folder's line,
+downwards, so that a row that is clicked stays under the pointer.
 
 The "Animations" setting (Settings, Look) turns all of it off. It is also off when the system
 asks for reduced motion (Windows "Animation effects", GNOME "enable-animations", Android "Remove

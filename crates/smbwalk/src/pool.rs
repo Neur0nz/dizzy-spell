@@ -21,13 +21,31 @@
 //! speed that fails is left out by the same waits, counted apart: 10 minutes and more after a
 //! refusal, less when the server was not reached (it was restarting, say), so that one failure
 //! does not keep a NAS on one connection until the app starts again.
+//!
+//! An old or small NAS may take our sign-in and then serve us badly. It is not for the person to
+//! find that out and turn our client off, so each such server is left to Windows' client for a
+//! while, and tried again later, the waits doubling:
+//! - it drops the connection while we list, soon after each sign-in (`Waits::lost`);
+//! - it says nothing on a connection for a while (`lister::SILENT_AFTER`), heard again soon or
+//!   not: one that answers late each time would hold up the walk each time;
+//! - it answers folder after folder on a share with errors that are not about the folder
+//!   (`ODD_IN_ROW`): each is listed by Windows' client after ours, so at best at half the
+//!   speed;
+//! - it says it is too busy though nothing else of ours is in flight: that is not our load.
+//!
+//! A server that answers us well but slower than it answers Windows' client is not found out:
+//! nothing compares the two.
+//!
+//! Connecting has a thread of its own, and a folder waits for it no longer than for an answer:
+//! a NAS with only the older port open, or one that ignores SMB 2, would otherwise hold up the
+//! whole walk at each try.
 
 use crate::conn::Conn;
-use crate::lister::{Lister, LOST};
+use crate::lister::{Keep, Lister, BUSY, LOST, SILENT};
 use crate::wire::Entry;
 use std::collections::HashMap;
 use std::io;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 /// How long a server we could not connect to is left alone after its first failure.
@@ -36,36 +54,168 @@ pub const RETRY_AFTER: Duration = Duration::from_secs(600);
 pub const MOST_WAIT: Duration = Duration::from_secs(4 * 3600);
 /// How long a server we could not reach is left alone after the first failure.
 pub const REACH_AFTER: Duration = Duration::from_secs(30);
-/// Folders waiting on the least busy connection that call for another connection.
-pub const GROW_AT: usize = 16;
+/// Folders waiting on the least busy connection that call for another connection. Few, since a
+/// Samba server works through one connection's folders one after another: with a slow disk under
+/// it, a walk on one connection queues at a few in flight, which holds the walk's own limit
+/// there (`ingest::flight`), and it often had 16 late or never. With 4, 8,000 folders of Samba
+/// 3.6 and of 4.2 on simulated hard drives, both walked at once, took 8.8 s on average, with 16
+/// 13.1 s; on a processor held to a tenth of a core, 33 s and 27 s, where one connection and four
+/// round trips a folder took 32 s (2026-12-27).
+pub const GROW_AT: usize = 4;
 /// The least time between two connections added to one server, so that one burst of folders
 /// adds one connection, and the next is added only if they still wait.
 const GROW_EVERY: Duration = Duration::from_secs(1);
+/// Folders of a share in a row that the server answered with an error not about the folder,
+/// after which the share is left alone for a while.
+pub const ODD_IN_ROW: u32 = 16;
+/// A connection that lasted this long before it was lost served us well: one made anew is not
+/// waited for.
+pub const LASTED: Duration = RETRY_AFTER;
 
 /// Makes a signed-in connection to a server, connected to no share (`Conn::connect`).
 pub type Connect = dyn Fn(&str) -> io::Result<Conn> + Send + Sync;
 
 /// The connections to every server, made on first use.
 pub struct Servers {
-    connect: Box<Connect>,
+    connect: Arc<Connect>,
+    keep: Keep,
     servers: Mutex<HashMap<String, Arc<Server>>>,
 }
 
 #[derive(Default)]
 struct Server {
-    /// Held while connecting, so that threads asking for a server with no connection wait for
-    /// the one sign-in rather than each make their own.
-    connecting: Mutex<()>,
     state: Mutex<State>,
+    /// Told when a try to connect is over.
+    tried: Condvar,
 }
 
 #[derive(Default)]
 struct State {
-    listers: Vec<Arc<Lister>>,
+    /// Each connection, and when it was asked for.
+    listers: Vec<(Arc<Lister>, Instant)>,
+    /// Since when a thread is connecting (by the clock, not a caller's `now`): one sign-in at a
+    /// time, whoever asks.
+    connecting: Option<Instant>,
+    /// A try to connect failed, or a connection was lost: nobody waits for the next, but the
+    /// one who starts it.
+    failed: bool,
     waits: Waits<Instant>,
     grown_at: Option<Instant>,
     /// When another connection may be added for speed after one that failed.
     grow_waits: Waits<Instant>,
+    /// When the server may be asked again after it went silent, its connections kept.
+    silence: Waits<Instant>,
+    /// Shares, in lower case, whose last folders failed oddly (`ODD_IN_ROW`): how many in a
+    /// row, and when the share may be tried again.
+    odd: HashMap<String, (u32, Waits<Instant>)>,
+}
+
+impl State {
+    /// Let go of the connections that were lost, and make none for a while if they did not
+    /// last: no first one, if none is left, and no more for speed. One closed for being idle
+    /// served to the end.
+    fn drop_lost(&mut self, now: Instant) {
+        let mut lived = None;
+        self.listers.retain(|(l, since)| {
+            if l.lost() {
+                let to_the_end = l.idled().then_some(LASTED);
+                let age = now.saturating_duration_since(*since);
+                lived = lived.max(to_the_end.or(Some(age)));
+                self.failed |= to_the_end.is_none();
+            }
+            !l.lost()
+        });
+        if let Some(lived) = lived {
+            self.grow_waits.lost(now, lived);
+            if self.listers.is_empty() {
+                self.waits.lost(now, lived);
+            }
+        }
+    }
+}
+
+impl Server {
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Make a connection on a thread of its own, asked for at `now`; `State::connecting` is
+    /// set, and `more` says it is one added for speed.
+    fn connect(
+        self: &Arc<Self>,
+        make: &Arc<Connect>,
+        keep: Keep,
+        name: &str,
+        now: Instant,
+        more: bool,
+    ) {
+        let (s, make, name) = (self.clone(), make.clone(), name.to_string());
+        let run = move || {
+            let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| make(&name)))
+                .unwrap_or_else(|_| Err(io::Error::other("connecting panicked")))
+                .and_then(|c| Lister::keeping(c, keep));
+            s.connected(made, now, more);
+        };
+        let thread = std::thread::Builder::new().name("dizzy-smb-connect".into());
+        if let Err(e) = thread.spawn(run) {
+            // The server saw nothing of it.
+            self.connected(Err(io::Error::other(crate::conn::Unreached(e))), now, more);
+        }
+    }
+
+    fn connected(&self, made: io::Result<Lister>, now: Instant, more: bool) {
+        let mut st = self.state();
+        let st = &mut *st;
+        st.connecting = None;
+        let waits = if more {
+            &mut st.grow_waits
+        } else {
+            &mut st.waits
+        };
+        match made {
+            Ok(new) => {
+                waits.connected();
+                st.failed = false;
+                st.listers.push((Arc::new(new), now));
+            }
+            Err(e) => {
+                waits.failed(now, crate::conn::unreached(&e));
+                st.failed |= !more;
+            }
+        }
+        self.tried.notify_all();
+    }
+
+    /// Whether folders of `share` are to be asked for at `now` (`ODD_IN_ROW`).
+    fn takes(&self, share: &str, now: Instant) -> bool {
+        let st = self.state();
+        st.odd.get(share).is_none_or(|(_, w)| w.may_try(now))
+    }
+
+    /// The server listed a folder of `share`, or failed it oddly.
+    fn listed(&self, share: &str, odd: bool, now: Instant) {
+        let mut st = self.state();
+        if !odd {
+            st.odd.remove(share);
+            return;
+        }
+        let (in_row, waits) = st.odd.entry(share.to_string()).or_default();
+        *in_row = in_row.saturating_add(1);
+        // Others in flight fail with it: one wait for all of them.
+        if *in_row >= ODD_IN_ROW && waits.may_try(now) {
+            waits.failed(now, true);
+        }
+    }
+
+    /// The server said nothing to a folder asked for at `now`.
+    fn silent(&self, now: Instant) {
+        self.state().silence.silent(now);
+    }
+
+    /// Whether no folder is asked for on any connection.
+    fn idle(&self) -> bool {
+        self.state().listers.iter().all(|(l, _)| l.in_flight() == 0)
+    }
 }
 
 /// When a server may be connected to again after failures, at times `T` (`Instant` here,
@@ -78,6 +228,8 @@ pub(crate) struct Waits<T> {
     /// answer at all.
     wait: Option<Duration>,
     reach_wait: Option<Duration>,
+    /// The same for a connection lost soon after it was made. Signing in does not reset it.
+    lost_wait: Option<Duration>,
 }
 
 impl<T> Default for Waits<T> {
@@ -86,6 +238,7 @@ impl<T> Default for Waits<T> {
             down_until: None,
             wait: None,
             reach_wait: None,
+            lost_wait: None,
         }
     }
 }
@@ -96,9 +249,35 @@ impl<T: Copy + Ord + std::ops::Add<Duration, Output = T>> Waits<T> {
         self.down_until.is_none_or(|until| now >= until)
     }
 
-    /// Connected and signed in: the next failure waits as the first did.
+    /// Connected and signed in: the next failure to connect waits as the first did.
     pub(crate) fn connected(&mut self) {
-        *self = Waits::default();
+        *self = Waits {
+            lost_wait: self.lost_wait,
+            ..Waits::default()
+        };
+    }
+
+    /// A connection was lost at `now` with folders asked for, `lived` after it was made. One
+    /// that lasted is made again at once: a session expires, a NAS restarts. A server that
+    /// drops each soon is left alone, `REACH_AFTER` at first, then doubling up to
+    /// `RETRY_AFTER`. Others lost in that wait are the same failure.
+    pub(crate) fn lost(&mut self, now: T, lived: Duration) {
+        if lived >= LASTED {
+            self.lost_wait = None;
+        } else if self.may_try(now) {
+            let wait = self.lost_wait.unwrap_or(REACH_AFTER);
+            self.lost_wait = Some((wait * 2).min(RETRY_AFTER));
+            self.down_until = Some(now + wait);
+        }
+    }
+
+    /// The server said nothing to a folder asked for at `now`: as for a connection lost, but
+    /// that it did well since the last wait ended, for `LASTED`, only starts the waits over.
+    pub(crate) fn silent(&mut self, now: T) {
+        if self.down_until.is_some_and(|until| now >= until + LASTED) {
+            self.lost_wait = None;
+        }
+        self.lost(now, Duration::ZERO);
     }
 
     /// Trying at `now` failed: before the server was reached (`unreached`: no sign-in seen),
@@ -118,14 +297,17 @@ impl<T: Copy + Ord + std::ops::Add<Duration, Output = T>> Waits<T> {
 
 /// Whether to add a connection to a server that has `connections`, the least busy of them
 /// with `in_flight` folders waiting, the last added `since_grown` ago (`None`: none added).
+/// `starved`: they wait for credits, which each connection is granted its own of, and which
+/// keep a walk from ever having `GROW_AT` in flight.
 pub(crate) fn grow(
     in_flight: usize,
+    starved: bool,
     connections: usize,
     most: usize,
     full: bool,
     since_grown: Option<Duration>,
 ) -> bool {
-    in_flight >= GROW_AT
+    (in_flight >= GROW_AT || starved)
         && connections < most.max(1)
         && !full
         && since_grown.is_none_or(|d| d >= GROW_EVERY)
@@ -142,8 +324,14 @@ pub enum Listed {
 
 impl Servers {
     pub fn new(connect: Box<Connect>) -> Servers {
+        Servers::keeping(connect, Keep::default())
+    }
+
+    /// `new`, with each connection kept as `keep` says.
+    pub fn keeping(connect: Box<Connect>, keep: Keep) -> Servers {
         Servers {
-            connect,
+            connect: connect.into(),
+            keep,
             servers: Mutex::new(HashMap::new()),
         }
     }
@@ -151,20 +339,53 @@ impl Servers {
     /// The entries of `path` (`a\b`, or "" for its top) on `share` of `server`, on one of at
     /// most `most` connections to the server.
     pub fn list(&self, server: &str, share: &str, path: &str, most: usize) -> Listed {
-        let Some(l) = self.lister(server, most, Instant::now()) else {
+        self.list_at(server, share, path, most, Instant::now())
+    }
+
+    /// `list`, at a time of the caller's (`now`), for tests of the waits.
+    #[doc(hidden)]
+    pub fn list_at(
+        &self,
+        server: &str,
+        share: &str,
+        path: &str,
+        most: usize,
+        now: Instant,
+    ) -> Listed {
+        let s = self.server(server);
+        let key = share.to_lowercase();
+        if !s.takes(&key, now) {
+            return Listed::Unavailable;
+        }
+        let Some(l) = self.lister(server, most, now) else {
             return Listed::Unavailable;
         };
-        match l.list_in(share, path) {
-            Err(e) if e.kind() == LOST => Listed::Unavailable,
-            got => Listed::Done(got),
+        let alone = s.idle();
+        let got = l.list_in(share, path);
+        match got.as_ref().map_err(io::Error::kind) {
+            Err(LOST) => return Listed::Unavailable,
+            Err(SILENT) => {
+                s.silent(now);
+                return Listed::Unavailable;
+            }
+            // Too busy for this one folder: not for what we ask of it.
+            Err(BUSY) if alone && s.idle() => {
+                s.listed(&key, true, now);
+                return Listed::Unavailable;
+            }
+            // `status_error`'s kind for a status that is not about the folder.
+            Err(io::ErrorKind::Other) => s.listed(&key, true, now),
+            Ok(_) => s.listed(&key, false, now),
+            Err(_) => {}
         }
+        Listed::Done(got)
     }
 
     /// Connections open now to `server`, for tests and reports.
     pub fn connections(&self, server: &str) -> usize {
         let s = self.server(server);
-        let st = s.state.lock().unwrap_or_else(|e| e.into_inner());
-        st.listers.iter().filter(|l| !l.lost()).count()
+        let st = s.state();
+        st.listers.iter().filter(|(l, _)| !l.lost()).count()
     }
 
     fn server(&self, server: &str) -> Arc<Server> {
@@ -172,78 +393,57 @@ impl Servers {
         all.entry(server.to_lowercase()).or_default().clone()
     }
 
-    /// The connection to list on: the least busy one, after adding one if the walk keeps
-    /// enough folders waiting on each; `None` while the server is left alone.
+    /// The connection to list on: the least busy one that is not silent, after asking for
+    /// another if the walk keeps enough folders waiting on each. `None` while the server is
+    /// left alone, or silent, or takes long to connect to.
     fn lister(&self, server: &str, most: usize, now: Instant) -> Option<Arc<Lister>> {
         let s = self.server(server);
+        let mut mine = false;
+        let mut st = s.state();
+        if !st.silence.may_try(now) {
+            return None;
+        }
         loop {
-            let next = {
-                let mut st = s.state.lock().unwrap_or_else(|e| e.into_inner());
-                st.listers.retain(|l| !l.lost());
-                match st.listers.iter().min_by_key(|l| l.in_flight()).cloned() {
-                    Some(l) => {
-                        let since = st.grown_at.map(|at| now.saturating_duration_since(at));
-                        let full = !st.grow_waits.may_try(now);
-                        if !grow(l.in_flight(), st.listers.len(), most, full, since) {
-                            return Some(l);
-                        }
-                        Some(l)
-                    }
-                    None if !st.waits.may_try(now) => return None,
-                    None => None,
-                }
-            };
-            match next {
-                // Another connection, made by this thread alone: the others list on the
-                // ones there are meanwhile.
-                Some(l) => {
-                    let Ok(_held) = s.connecting.try_lock() else {
-                        return Some(l);
-                    };
-                    let made = (self.connect)(server).and_then(Lister::new);
-                    let mut st = s.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.drop_lost(now);
+            let heard = st.listers.iter().map(|(l, _)| l).filter(|l| !l.silent());
+            if let Some(l) = heard.min_by_key(|l| l.in_flight()).cloned() {
+                let since = st.grown_at.map(|at| now.saturating_duration_since(at));
+                let full = !st.grow_waits.may_try(now);
+                let n = st.listers.len();
+                if st.connecting.is_none() && grow(l.in_flight(), l.starved(), n, most, full, since)
+                {
+                    // The folders list on the connections there are meanwhile.
+                    st.connecting = Some(Instant::now());
                     st.grown_at = Some(now);
-                    match made {
-                        Ok(new) => {
-                            let new = Arc::new(new);
-                            st.listers.push(new.clone());
-                            st.grow_waits.connected();
-                            return Some(new);
-                        }
-                        Err(e) => {
-                            st.grow_waits.failed(now, crate::conn::unreached(&e));
-                            return Some(l);
-                        }
-                    }
+                    drop(st);
+                    s.connect(&self.connect, self.keep, server, now, true);
                 }
-                // The first connection, or one after all were lost: every thread waits for
-                // this one sign-in, then looks again.
-                None => {
-                    let _held = s.connecting.lock().unwrap_or_else(|e| e.into_inner());
-                    {
-                        let st = s.state.lock().unwrap_or_else(|e| e.into_inner());
-                        if st.listers.iter().any(|l| !l.lost()) {
-                            continue;
-                        }
-                        if !st.waits.may_try(now) {
-                            return None;
-                        }
-                    }
-                    let made = (self.connect)(server).and_then(Lister::new);
-                    let mut st = s.state.lock().unwrap_or_else(|e| e.into_inner());
-                    match made {
-                        Ok(new) => {
-                            let new = Arc::new(new);
-                            st.listers.push(new.clone());
-                            st.waits.connected();
-                            return Some(new);
-                        }
-                        Err(e) => {
-                            st.waits.failed(now, crate::conn::unreached(&e));
-                            return None;
-                        }
-                    }
+                return Some(l);
+            }
+            if !st.listers.is_empty() {
+                return None;
+            }
+            if st.connecting.is_none() {
+                if !st.waits.may_try(now) {
+                    return None;
                 }
+                st.connecting = Some(Instant::now());
+                mine = true;
+                drop(st);
+                s.connect(&self.connect, self.keep, server, now, false);
+                st = s.state();
+            } else if st.failed && !mine {
+                return None;
+            }
+            // The first connection, or one after all were lost: wait for the one sign-in, then
+            // look again. Not `silent_after` for each folder, but for all of them.
+            while let Some(began) = st.connecting {
+                let left = self.keep.silent_after.saturating_sub(began.elapsed());
+                if left.is_zero() {
+                    return None;
+                }
+                let waited = s.tried.wait_timeout(st, left);
+                st = waited.unwrap_or_else(|e| e.into_inner()).0;
             }
         }
     }
@@ -383,6 +583,49 @@ mod tests {
         }
     }
 
+    /// A server whose connections do not last is left alone longer each time, though it takes
+    /// every sign-in; one lost after it lasted is made again at once.
+    #[test]
+    fn connections_that_do_not_last_are_waited_for_longer_each_time() {
+        let t0 = Instant::now();
+        let mut w: Waits<Instant> = Waits::default();
+        let mut now = t0;
+        for wait in [30, 60, 120, 240, 480, 600, 600] {
+            let wait = Duration::from_secs(wait);
+            w.connected();
+            assert!(w.may_try(now));
+            w.lost(now, Duration::from_secs(9));
+            w.lost(now, Duration::from_secs(9));
+            assert!(!w.may_try(now + wait - Duration::from_secs(1)));
+            now += wait;
+            assert!(w.may_try(now));
+        }
+        w.connected();
+        w.lost(now, LASTED);
+        assert!(w.may_try(now));
+        w.lost(now, Duration::ZERO);
+        assert!(w.may_try(now + REACH_AFTER), "from the start again");
+    }
+
+    /// Silences double the wait too, whoever else met the same one; ten good minutes start over.
+    #[test]
+    fn a_server_that_goes_silent_again_is_left_alone_longer() {
+        let mut w: Waits<Instant> = Waits::default();
+        let mut now = Instant::now();
+        for wait in [30, 60, 120, 240, 480, 600, 600] {
+            let wait = Duration::from_secs(wait);
+            w.silent(now);
+            w.silent(now);
+            assert!(!w.may_try(now + wait - Duration::from_secs(1)));
+            now += wait;
+            assert!(w.may_try(now));
+        }
+        now += LASTED;
+        w.silent(now);
+        assert!(!w.may_try(now + REACH_AFTER - Duration::from_secs(1)));
+        assert!(w.may_try(now + REACH_AFTER));
+    }
+
     /// From many threads at once, a server with no connection is signed in to once.
     #[test]
     fn threads_asking_at_once_sign_in_once() {
@@ -479,23 +722,51 @@ mod proofs {
         }
     }
 
+    /// Whatever connections are lost, and whenever: a server whose connection did not last is
+    /// left alone for a while, never past `RETRY_AFTER`, longer each time until one lasts,
+    /// however often the sign-in works in between.
+    #[kani::proof]
+    #[kani::unwind(7)]
+    fn connections_that_do_not_last_are_made_less_and_less_often() {
+        let mut w: Waits<Duration> = Waits::default();
+        let mut now = Duration::ZERO;
+        let mut expect = REACH_AFTER;
+        for _ in 0..STEPS {
+            w.connected();
+            assert!(w.may_try(now));
+            if kani::any() {
+                w.lost(now, LASTED);
+                assert!(w.may_try(now));
+                expect = REACH_AFTER;
+                continue;
+            }
+            w.lost(now, Duration::ZERO);
+            // Another, lost with it.
+            w.lost(now, Duration::ZERO);
+            assert!(!w.may_try(now + expect - Duration::from_secs(1)));
+            now += expect;
+            assert!(w.may_try(now));
+            expect = (expect * 2).min(RETRY_AFTER);
+        }
+    }
+
     /// A server never gets more connections than the most it may have, nor one while the last
     /// added is under a second old, nor any once one failed, nor any with fewer than
-    /// `GROW_AT` folders waiting on the least busy.
+    /// `GROW_AT` folders waiting on the least busy unless they wait for credits.
     #[kani::proof]
     fn growing_stays_within_the_most() {
         let (in_flight, connections, most): (usize, usize, usize) =
             (kani::any(), kani::any(), kani::any());
-        let full: bool = kani::any();
+        let (full, starved): (bool, bool) = (kani::any(), kani::any());
         let since: Option<Duration> = if kani::any() {
             Some(Duration::from_millis(kani::any::<u16>().into()))
         } else {
             None
         };
-        if grow(in_flight, connections, most, full, since) {
+        if grow(in_flight, starved, connections, most, full, since) {
             assert!(connections < most.max(1));
             assert!(!full);
-            assert!(in_flight >= GROW_AT);
+            assert!(in_flight >= GROW_AT || starved);
             assert!(since.is_none_or(|d| d >= GROW_EVERY));
         }
     }

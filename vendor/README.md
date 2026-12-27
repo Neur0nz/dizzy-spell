@@ -68,6 +68,13 @@ Two more are not crates and are not changed: [`tesseract`](#tesseract-and-lepton
     ways, so the same height could give two rows of pixels.
   - Bold text in a font with no bold face is thickened: of a system font for some script the app
     loads only the regular file.
+- `src/text/native.rs` (new, Windows only): DirectWrite makes the picture of each glyph. swash and
+  `src/text/fitted.rs` still do on other systems, for glyphs with colours of their own, for bold
+  ones made of regular ones, for those DirectWrite has no picture of, and on Windows before 10
+  version 1803. Against text that Windows paints itself, in twelve fonts at 14 to 32 pixels, the
+  mean difference went from 8.5 to 1.5 of 255 with stripes and from 6.8 to 0.2 in shades of grey,
+  and a new glyph takes 2 to 3 µs instead of 5 to 17. It mattered most for Chinese at 150% and
+  200%, where swash's fitting of Microsoft YaHei runs strokes together. Starting it takes 2 ms.
 - `src/text/fitted.rs` (new): small letters drawn as Windows draws them. A font says in its `gasp`
   table up to which size its letters are to be fitted to the rows of pixels and not smoothed from
   top to bottom (16 pixels for IBM Plex); swash smooths them at every size, which spread the flat
@@ -129,8 +136,10 @@ What is drawn, and when:
   too would draw the old results again.
 - `src/lib.rs` (`wake`): a window that is not built stays a cache, as a hidden one does, until it
   gets an event, a frame or a widget operation. An operation (moving the focus) reaches every
-  window, and draws them all. A window left without a frame draws at its next pointer event
-  (`undrawn`): iced's widgets notice a change of hover only against what they showed in a frame.
+  window, and draws them all. At the next pointer event of
+  a window left without a frame (`undrawn`), its widgets are told of a frame that is not drawn,
+  with the pointer where the last one had it (`drawn_with`): iced's notice a change of hover only
+  against what they showed in a frame.
 - `src/lib.rs`, `Action::Close`: the window is hidden before it is let go. It is destroyed with
   its last handle, and a graphics driver that hung while it started (iced_wgpu's `Rules` below)
   may keep one until the program ends.

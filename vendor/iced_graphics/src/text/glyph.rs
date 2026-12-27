@@ -289,11 +289,14 @@ const THICKER: f32 = 1.0 / 48.0;
 
 /// Makes the pictures of glyphs, and keeps what it knows of their fonts.
 ///
-/// As cosmic-text's own `SwashCache` does, which makes none for an LCD's stripes.
+/// As cosmic-text's own `SwashCache` does, which makes none for an LCD's stripes. On Windows
+/// DirectWrite makes them, all but those with colours of their own and those made bolder.
 #[derive(Default)]
 pub struct Rasterizer {
     context: ScaleContext,
     fitter: Fitter,
+    #[cfg(windows)]
+    native: super::native::Native,
 }
 
 impl std::fmt::Debug for Rasterizer {
@@ -352,6 +355,15 @@ impl Rasterizer {
         } else {
             0.0
         };
+
+        // DirectWrite would thicken letters too, but sideways only: the flat strokes of a match
+        // in a Chinese name stay thin, and it hardly stands out.
+        #[cfg(windows)]
+        if thicker == 0.0
+            && let Some(image) = self.native.image(font_system, key, smoothing)
+        {
+            return Some(image);
+        }
 
         if thicker == 0.0
             && let Some(image) = self.fitter.image(data, index, key, smoothing)

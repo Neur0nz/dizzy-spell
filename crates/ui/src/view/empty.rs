@@ -213,28 +213,24 @@ pub(crate) fn empty_state(app: &App) -> El<'_> {
         words.push_str(
             ", so this search cannot be answered. Turn it on under Extra details in Settings.",
         );
-        let mut c = said(t, "Not indexed", words);
-        // The summon window has no settings; the full window's are a key away.
-        if !app.summon {
-            c = c.push(
-                container(quiet_at(
-                    t,
-                    row![label("Open settings", tk::sizes().caption, t.ink)]
-                        .extend(key_hint(t, "Ctrl ,"))
-                        .spacing(tk::SPACE_SM)
-                        .align_y(Alignment::Center),
-                    false,
-                    Message::OpenSettings,
-                    tk::sizes().control,
-                ))
-                .padding(Padding {
-                    top: tk::SPACE_SM,
-                    // The button's words line up with the text above.
-                    left: -tk::SPACE_MD,
-                    ..Padding::ZERO
-                }),
-            );
-        }
+        let c = said(t, "Not indexed", words).push(
+            container(quiet_at(
+                t,
+                row![label("Open settings", tk::sizes().caption, t.ink)]
+                    .extend(key_hint(t, "Ctrl ,"))
+                    .spacing(tk::SPACE_SM)
+                    .align_y(Alignment::Center),
+                false,
+                Message::OpenSettings,
+                tk::sizes().control,
+            ))
+            .padding(Padding {
+                top: tk::SPACE_SM,
+                // The button's words line up with the text above.
+                left: -tk::SPACE_MD,
+                ..Padding::ZERO
+            }),
+        );
         return c.padding(empty_pad()).into();
     }
     let inside = app.files_instead();

@@ -909,7 +909,8 @@ impl App {
             }
             Msg::Settled(seq) => {
                 w.before = w.before.take().filter(|(at, _)| *at != seq);
-                return Task::none();
+                // The picture that shows was over it.
+                return self.same();
             }
             Msg::Row(i) => {
                 let now = Instant::now();

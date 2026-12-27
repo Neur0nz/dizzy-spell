@@ -477,7 +477,10 @@ impl App {
                     |which, words| Task::done(Message::Shell(ForShell::SetHotkey(which, words)));
                 // First, as it may have the search's keys.
                 let off = set(desk::Shortcut::Processes, None);
-                return off.chain(set(desk::Shortcut::Search, search));
+                let win_key = Task::done(Message::Shell(ForShell::SetWinKey(false)));
+                return off
+                    .chain(set(desk::Shortcut::Search, search))
+                    .chain(win_key);
             }
             settings::Msg::Applied(answer) => {
                 let follows = self.engine.follows_settings();
@@ -585,6 +588,7 @@ mod tests {
                 ForShell::ChooseLook(look),
                 ForShell::SetHotkey(desk::Shortcut::Processes, None),
                 ForShell::SetHotkey(desk::Shortcut::Search, Some(k)),
+                ForShell::SetWinKey(false),
             ] if *look == Look::default() && k == desk::DEFAULT_HOTKEY),
             "{up:?}"
         );
@@ -835,14 +839,25 @@ mod tests {
     }
 
     #[test]
-    fn the_summon_window_has_no_settings_to_open() {
+    fn settings_asked_for_in_the_summon_window_are_the_full_window_s() {
         let mut app = app();
         app.summon = true;
-        let _ = app.update(page(&app, 0, rows(3), false));
-        let _ = app.update(Message::Key(Press::CtrlComma));
-        assert!(!app.settings_open);
-        let _ = app.update(Message::Key(Press::Down));
-        assert_eq!(app.list.selected, 1, "the keys still move the list");
+        let _ = app.update(Message::Key(Press::CtrlK));
+        let entries = app.shown_entries();
+        assert!(entries.iter().any(|e| e.name == "Open settings"));
+        for m in [
+            Message::Key(Press::CtrlComma),
+            Message::OpenSettings,
+            Message::OpenSettingsAt(settings::Section::Inside),
+        ] {
+            let asked = messages(app.update(m));
+            assert!(
+                matches!(&asked[..], [Message::Shell(ForShell::InFull(m))]
+                    if matches!(**m, Message::OpenSettings | Message::OpenSettingsAt(_))),
+                "{asked:?}"
+            );
+            assert!(!app.settings_open);
+        }
     }
 
     #[test]
