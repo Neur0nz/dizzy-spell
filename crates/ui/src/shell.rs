@@ -1297,6 +1297,7 @@ impl Shell {
                 match app.changed {
                     Shows::Everywhere => iced_winit::every(),
                     Shows::Here => iced_winit::only(id),
+                    Shows::Soon => iced_winit::soon(id, crate::HOLD),
                     Shows::Nowhere => iced_winit::unchanged(),
                 }
                 let saved = Some(&app.first.saved).filter(|now| **now != before);
@@ -2098,6 +2099,21 @@ mod tests {
     }
 
     /// Only the window whose rows wait for a picture is drawn as pictures come.
+    /// Where the last search was quick, a letter's window is drawn a moment later, with what it
+    /// finds; the other window is not.
+    #[test]
+    fn a_letter_waits_for_quick_results_in_its_own_window() {
+        let (mut sh, full, summon) = shell();
+        let app = sh.app(full).unwrap();
+        app.took.store(1_000, crate::Ordering::Relaxed);
+        let _ = iced_winit::said();
+        let _ = sh.update(Msg::To(full, Message::QueryChanged("report".into())));
+        let now = iced_winit::said();
+        assert!(!now.holds(full) && !now.holds(summon));
+        assert!(iced_winit::said_soon(full).is_some());
+        assert!(iced_winit::said_soon(summon).is_none());
+    }
+
     #[test]
     fn a_picture_that_comes_draws_the_window_that_waits_for_it() {
         crate::thumbs::on_for_test();

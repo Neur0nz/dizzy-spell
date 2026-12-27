@@ -650,7 +650,11 @@ impl App {
             results.aside.append(&mut results.rows);
             results.aside.append(&mut results.top);
         }
-        Task::batch([fetch, ranked, gather(results, self.live.clone(), seq)])
+        Task::batch([
+            fetch,
+            ranked,
+            gather(results, self.live.clone(), seq, self.took.clone()),
+        ])
     }
 
     /// Offer to look for the words of `q` inside files, if that is a search of its own.
