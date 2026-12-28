@@ -1024,10 +1024,13 @@ impl<'scope, 'env, 'p: 'env, O: Out + 'p> Worker<'scope, 'env, 'p, O> {
         pool.note(&g);
         drop(g);
         self.start(more);
-        if idle || n > 1 {
+        // One worker for each folder found: on a share 256 may wait, for a folder that holds two.
+        if idle || n >= pool.manner.most {
             pool.cv.notify_all();
-        } else if n == 1 {
-            pool.cv.notify_one();
+        } else {
+            for _ in 0..n {
+                pool.cv.notify_one();
+            }
         }
     }
 }

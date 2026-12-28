@@ -4,7 +4,9 @@
 //! `\\server\share\x` is `["\\server\share", "x"]`. A name is the platform's encoded bytes:
 //! raw bytes on Unix, WTF-8 on Windows, so every name the file system hands out round-trips.
 
+use std::collections::BTreeSet;
 use std::io;
+use std::ops::Bound;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -533,5 +535,13 @@ mod tests {
             roots(std::slice::from_ref(&rel), false).unwrap().unresolved,
             vec![rel.clone()]
         );
+    }
+}
+/// Take `p` and every path beneath it out of `set`.
+pub(crate) fn take_under(set: &mut BTreeSet<PathBuf>, p: &Path) {
+    let from = (Bound::Included(p), Bound::Unbounded);
+    let under = set.range::<Path, _>(from).take_while(|q| q.starts_with(p));
+    for q in under.cloned().collect::<Vec<_>>() {
+        set.remove(&q);
     }
 }

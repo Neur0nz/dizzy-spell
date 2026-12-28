@@ -1434,6 +1434,12 @@ impl Writer {
                 .dir
                 .set(self.next_id - 1, crate::tree::DirEntry::FREE);
         }
+        // Of the folders that went since the last merge nothing is kept but that their IDs were
+        // given (their records: `Directory::drop_free`).
+        next.listed.drop_empty();
+        if let Some(sizes) = &mut next.sizes {
+            sizes.drop_empty();
+        }
         self.last = Arc::new(next.clone());
         self.work = next;
         if let Some(j) = &mut self.journal {
@@ -2365,6 +2371,46 @@ pub(crate) mod tests {
         s.set_listed(docs, Some(16));
         assert_eq!((s.listed(again), s.listed(docs)), (Some(16), None));
         assert_eq!(validate_snapshot(&s), Ok(()));
+    }
+
+    /// Folders made and deleted over and over, as a build does all day, take new IDs every
+    /// time. A merge lets go of the records, times and totals of the ones that went, and the
+    /// IDs still go on from the last one given, here and in a writer started from the result.
+    #[test]
+    fn folders_that_went_leave_nothing_behind_but_their_ids() {
+        const MADE: u32 = 2_100;
+        let opt = crate::BuildOptions {
+            dir_chunk: 1024,
+            ..cut(4, 2)
+        };
+        let base = Base::build(&sample(), &opt).unwrap();
+        let mut w = Writer::new(&Snapshot::new(Arc::new(base)), WriterOptions::default());
+        let mut held = Vec::new();
+        for _ in 0..3 {
+            for k in 0..MADE {
+                let name = format!("d{k}");
+                let id = w.put_folder(ROOT, name.as_bytes(), 1).unwrap();
+                w.put_file(id, b"f", 1, 1).unwrap();
+                w.set_listed(id, Some(5));
+            }
+            w.publish().unwrap();
+            for k in 0..MADE {
+                w.remove(ROOT, format!("d{k}").as_bytes());
+            }
+            w.publish().unwrap();
+            let s = w.merge().unwrap();
+            assert_eq!(validate_snapshot(&s), Ok(()));
+            let sizes = s.sizes.as_ref().unwrap().bytes();
+            held.push([s.tree.dir.bytes(), sizes, s.listed.bytes()]);
+        }
+        // Two rounds more are 4,200 folders: 67 KB of records if they were kept, and 17 KB each
+        // of times and totals.
+        let grew = |k: usize| held[2][k].saturating_sub(held[0][k]);
+        assert!((0..3).all(|k| grew(k) < 5_000), "{held:?}");
+        let next = w.put_folder(ROOT, b"after", 1).unwrap();
+        assert!(next >= 3 * MADE, "{next} was given before");
+        let mut again = Writer::new(&w.last, WriterOptions::default());
+        assert_eq!(again.put_folder(ROOT, b"after", 1).unwrap(), next);
     }
 
     mod sync {

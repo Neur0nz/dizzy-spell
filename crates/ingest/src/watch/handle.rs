@@ -4,7 +4,7 @@ use super::checks::{LeftOff, StartCheck};
 use super::room::WatchRoom;
 use super::shares::rescan_millis;
 use super::watches::{max_user_watches, Watches};
-use super::WatchStats;
+use super::{Outbox, WatchStats};
 use crate::settings::IndexSettings;
 use notify::{Event, EventKind};
 use std::path::{Path, PathBuf};
@@ -23,7 +23,7 @@ pub struct WatchHandle {
     pub(super) gone: Arc<Mutex<Vec<PathBuf>>>,
     pub(super) places: Arc<Mutex<Option<PlacesRequest>>>,
     /// Wakes the watcher thread (`wake_event`).
-    pub(super) wake: Mutex<Sender<notify::Result<Event>>>,
+    pub(super) wake: Outbox,
     /// The settings the watcher walks with, as last asked for.
     pub(super) settings: Mutex<IndexSettings>,
     /// Each share's rescan clock and the roots offline, as of the watcher's last look.
@@ -202,7 +202,7 @@ impl WatchHandle {
 
     /// Wake the watcher thread to look at what was asked of it now.
     fn wake(&self) {
-        let _ = self.wake.lock().unwrap().send(wake_event());
+        self.wake.send(wake_event());
     }
 
     /// Stop and wait for the watcher thread, which drops its end of the feed. Returns how it left

@@ -210,6 +210,20 @@ python scripts\bench_runs.py --range --merge (Get-ChildItem "$t\a-*.txt").FullNa
 python scripts\bench_runs.py --range --merge (Get-ChildItem "$t\b-*.txt").FullName
 ```
 
+## Following changes for long
+
+`cargo run --profile gate -p ingest --example soak -- [churn|stuck|waiting]` follows changes on the
+disk for a while and prints what the heap holds. What a change leaves behind must not add up:
+
+- **`churn`** makes and deletes whole trees, as builds do. A folder's ID is never given again, so
+  the tables by folder ID (`tree.rs`, `listed.rs`, `sizes.rs`) let go of the chunks in which no
+  folder is left, at every merge. With `FOLDERS=15000 ROUNDS=14` the heap stays at 8 MB; it grew
+  from 8 to 12 MB, about 19 bytes for every folder ever made, while the chunks were kept.
+- **`stuck`** holds the watcher while a program writes one file 250,000 times. Repeated events are
+  kept once (`watch/inbox.rs`): 3 MB, where a queue of them all took 137 MB.
+- **`waiting`** writes a file in each of 4,000 folders over and over: the CPU time for each event,
+  6 µs on one cloud core (13 µs while every event went through all the folders waiting).
+
 ## A memory cap for paging tests
 
 `scripts/memlimit.py` runs one command under an operating-system cap. Without options it is the

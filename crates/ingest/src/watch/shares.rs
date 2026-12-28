@@ -1,6 +1,7 @@
 //! When each network share is rescanned, and whether its unchanged folders are skipped.
 
 use super::aside::Why;
+use super::gone::Gone;
 use super::handle::ShareNow;
 use super::run::Run;
 use super::Watcher;
@@ -346,7 +347,11 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         self.show_shares();
         self.w.stats.share_rescans.fetch_add(1, Relaxed);
         let began = oskit::now();
-        self.walk_aside(t.to_path_buf(), Why::Rescan { full, began }, Vec::new());
+        self.walk_aside(
+            t.to_path_buf(),
+            Why::Rescan { full, began },
+            Gone::default(),
+        );
     }
 
     /// What a rescan of the share at `t` found is sent.
@@ -560,7 +565,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         stop.store(true, Relaxed);
-        let _ = wake.send(crate::watch::handle::wake_event());
+        wake.send(crate::watch::handle::wake_event());
         let _ = thread.join().unwrap();
         crate::net::MOUNTED.lock().unwrap().retain(|p| p != &nas);
     }

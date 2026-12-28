@@ -2,6 +2,7 @@
 
 use super::catch_up::send_found;
 use super::checks::{Check, CheckNow};
+use super::gone::Gone;
 use super::handle::wake_event;
 use super::run::Run;
 use super::watches::{add_watches, Watches, PER_FOLDER};
@@ -51,7 +52,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             .spawn(move || {
                 work(&mut |x| {
                     let _ = tx.send(x);
-                    let _ = wake.send(wake_event());
+                    wake.send(wake_event());
                 });
             })
             .expect("spawning a thread");
@@ -60,7 +61,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
 
     /// Walk `tree` on a thread of its own; `aside_tick` sends what it finds, a share's as it
     /// goes. `gone`: see `Aside::gone`.
-    pub(super) fn walk_aside(&mut self, tree: PathBuf, why: Why, gone: Vec<PathBuf>) {
+    pub(super) fn walk_aside(&mut self, tree: PathBuf, why: Why, gone: Gone) {
         debug_assert!(self.aside.is_none(), "one long walk at a time");
         self.w.stats.tree_walks.fetch_add(1, Relaxed);
         let cancel = Arc::new(AtomicBool::new(false));
@@ -71,7 +72,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         let (rules, sink, t) = (self.w.rules.clone(), self.sink.clone(), tree.clone());
         let (watches, stats) = (self.w.watches.clone(), self.w.stats.clone());
         let (skips, baseline) = match why {
-            Why::Tree => (false, None),
+            Why::Tree { lost } => (lost, None),
             Why::Rescan { full, .. } => (!full, None),
             Why::Check { .. } => (self.w.checks.skips, self.w.checks.baseline.clone()),
         };
@@ -110,13 +111,13 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
     }
 
     /// Of `trees`, the ones to walk now. A root or a share is walked aside, one at a time; the
-    /// others of those wait in `self.trees`, as does what overlaps the long walk under way.
+    /// others of those wait in `self.held`, as does what overlaps the long walk under way.
     pub(super) fn set_aside(&mut self, trees: Vec<PathBuf>) -> Vec<PathBuf> {
         let mut now = Vec::new();
         for t in trees {
             if self.w.roots.contains(&t) || self.shares.contains_key(&t) {
                 if self.aside.is_some() {
-                    self.trees.insert(t);
+                    self.held.trees.insert(t);
                     continue;
                 }
                 let one = std::slice::from_ref(&t);
@@ -124,7 +125,8 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
                 self.walked_whole(one);
                 // The walk reads what these heard of before it.
                 self.lists.retain(|d| !d.starts_with(&t));
-                self.walk_aside(t, Why::Tree, Vec::new());
+                let lost = self.lost_roots.remove(&t);
+                self.walk_aside(t, Why::Tree { lost }, Gone::default());
             } else {
                 now.push(t);
             }
@@ -132,7 +134,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         if let Some(a) = &self.aside {
             let overlaps = |t: &PathBuf| t.starts_with(&a.tree) || a.tree.starts_with(t);
             let (held, free) = now.into_iter().partition(overlaps);
-            self.trees.extend::<Vec<PathBuf>>(held);
+            self.held.trees.extend::<Vec<PathBuf>>(held);
             now = free;
         }
         now
@@ -168,6 +170,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         else {
             return Ok(());
         };
+        self.let_go();
         if whole && !again {
             self.w.checks.read_whole(&tree);
         }
@@ -177,17 +180,13 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             let (tree, gone) = (tree.clone(), std::mem::take(&mut gone));
             self.w.checks.wait(Check { tree, gone }, true);
         }
-        for p in &gone {
-            // The walk may have put it back: its folder is listed now, however lately it was.
-            self.lists.extend(p.parent().map(Path::to_path_buf));
-            self.touched(p, true, false);
-        }
+        self.gone_again(gone);
         // The walk put the folders above its tree too, as they were when it began.
         let above = tree.ancestors().skip(1);
         let above = above.take_while(|a| self.w.under_roots(a));
         self.lists.extend(above.map(Path::to_path_buf));
         match why {
-            Why::Tree => {}
+            Why::Tree { .. } => {}
             Why::Rescan { full, began } => self.rescanned(&tree, full, began, whole)?,
             Why::Check { began } if !again => {
                 let now = if whole {
@@ -240,14 +239,15 @@ pub(super) struct Aside {
     pub(super) again: bool,
     /// What went from the tree meanwhile. The walk may have watched it just after it was
     /// forgotten, so it is taken to be gone again when the walk ends.
-    pub(super) gone: Vec<PathBuf>,
+    pub(super) gone: Gone,
 }
 
 /// What a long walk is for.
 #[derive(Clone, Copy)]
 pub(super) enum Why {
-    /// The tree is to be walked whole (`Run::trees`).
-    Tree,
+    /// The tree is to be walked whole (`Run::trees`). `lost`: only for events lost elsewhere
+    /// than on its shares (`Run::lost_roots`).
+    Tree { lost: bool },
     /// The rescan of a share, begun at a time (Unix seconds): listing every folder, or only
     /// what changed.
     Rescan { full: bool, began: i64 },
@@ -350,7 +350,7 @@ mod tests {
         assert!(ix.find(&root.join("top")).is_some());
         assert!(ix.find(&root.join("local/new/f")).is_some());
         assert!(ix.find(&nas.join("a/old")).is_some(), "waits");
-        assert!(!run.lists.is_empty());
+        assert!(!run.held.lists.is_empty());
         // A journal mark taken since would claim what waits: none is sent.
         let mark = run.w.start_mark.clone().unwrap();
         let taken = Instant::now();
@@ -431,17 +431,17 @@ mod tests {
         let slow = crate::net::Held::new(&roots[0].join("sub"));
         run.rescan = true;
         run.flush().unwrap();
-        assert_eq!(run.trees.iter().collect::<Vec<_>>(), [&roots[1]]);
+        assert_eq!(run.held.trees.iter().collect::<Vec<_>>(), [&roots[1]]);
         // A folder in the root walked now, and that root again: both wait.
         let sub = roots[0].join("sub");
         run.trees.insert(sub.clone());
         run.flush().unwrap();
-        assert!(run.trees.contains(&sub));
+        assert!(run.held.trees.contains(&sub));
         run.trees.insert(roots[0].clone());
         run.flush().unwrap();
         assert_eq!(
-            run.trees.iter().collect::<Vec<_>>(),
-            roots.iter().collect::<Vec<_>>()
+            run.held.trees.iter().collect::<Vec<_>>(),
+            [&roots[0], &sub, &roots[1]]
         );
         drop(slow);
         run.settle().unwrap();

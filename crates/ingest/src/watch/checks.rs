@@ -9,6 +9,7 @@
 
 use super::aside::Why;
 use super::catch_up::{send_found, Found};
+use super::gone::Gone;
 use super::run::Run;
 use super::Watcher;
 use crate::apply::{send_retry, Closed, Sink};
@@ -106,7 +107,7 @@ pub(super) struct Checks {
 pub(super) struct Check {
     pub(super) tree: PathBuf,
     /// See `Aside::gone`.
-    pub(super) gone: Vec<PathBuf>,
+    pub(super) gone: Gone,
 }
 
 impl Checks {
@@ -238,7 +239,7 @@ impl Watcher {
                 Some((l, l.walked_ago?, *closed))
             });
             let Some((l, walked_ago, closed)) = kept else {
-                let (tree, gone) = (t.clone(), Vec::new());
+                let (tree, gone) = (t.clone(), Gone::default());
                 self.checks.wait(Check { tree, gone }, false);
                 continue;
             };
@@ -357,9 +358,13 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
     }
 
     /// Events of `paths` were lost: what changed on the shares they concern is not known, nor
-    /// told by the times of the folders. Without a path of ours, that is every share.
+    /// told by the times of the folders. Without a path of ours, that is every share, but none
+    /// where folders are watched one at a time: those of a share are polled, and have no events.
     pub(super) fn missed_events(&mut self, paths: &[PathBuf]) {
         let all = !paths.iter().any(|p| self.w.under_roots(p));
+        if all && self.w.per_folder {
+            return;
+        }
         let hit = |t: &&PathBuf| all || paths.iter().any(|p| p.starts_with(t) || t.starts_with(p));
         let hit: Vec<PathBuf> = self.shares.keys().filter(hit).cloned().collect();
         self.missed.extend(hit);
@@ -403,9 +408,9 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
     /// still there, or have a baseline that holds it, so its folder is listed again after it.
     pub(super) fn went(&mut self, p: &Path) {
         if let Some(a) = self.aside.as_mut().filter(|a| p.starts_with(&a.tree)) {
-            a.gone.push(p.to_path_buf());
+            a.gone.insert(p);
         } else if let Some(c) = self.w.checks.waiting_for(p) {
-            c.gone.push(p.to_path_buf());
+            c.gone.insert(p);
         }
     }
 
@@ -415,7 +420,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
     /// there is nothing to say that a start needs.
     pub(super) fn left_off(&mut self, sent: bool) -> Option<LeftOff> {
         let began = Instant::now();
-        while let Ok(ev) = self.w.rx.try_recv() {
+        while let Some(ev) = self.w.rx.try_recv() {
             if began.elapsed() >= LAST_EVENTS {
                 self.missed_events(&[]);
                 break;
@@ -429,6 +434,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         if self.w.places.lock().unwrap().is_some() {
             return None;
         }
+        self.let_go();
         self.lists.extend(self.w.paces.lock().unwrap().waits());
         self.refresh_shares();
         let now = Instant::now();
@@ -853,9 +859,10 @@ mod tests {
         p.end();
     }
 
-    /// The system's queue of events ran over.
+    /// The system's queue of events ran over, where a share's events come by it (Windows).
     #[cfg(target_os = "linux")]
     fn lose_events(run: &mut Run<Live>) {
+        run.w.per_folder = false;
         let lost = notify::Event::new(notify::EventKind::Other);
         run.note(Ok(lost.set_flag(notify::event::Flag::Rescan)));
     }

@@ -3,6 +3,7 @@
 use super::run::{Run, POLL_TICK};
 use super::watches::{add_watches, max_user_watches};
 use crate::apply::{Closed, Sink};
+use std::collections::BTreeMap;
 use std::ops::Bound;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::Relaxed;
@@ -50,6 +51,45 @@ const CALM_AFTER: Duration = Duration::from_secs(60);
 /// further apart. A large tree with too few watches is polled without a break, so this is what
 /// it costs all day with the window hidden: 1% of a core rather than 5%.
 const CALM: u32 = 5;
+
+/// The most folders looked at in one tick.
+const PAGE: usize = 4096;
+
+type Polled = BTreeMap<PathBuf, Option<SystemTime>>;
+
+/// The next folders of `polled` after `after` in a round, at most `PAGE`, without those of the
+/// tree `aside`: passed over whole, since a share may have a million and the walk that reads it
+/// waits for the lock on them.
+fn page_of(
+    polled: &Polled,
+    after: Option<&Path>,
+    aside: Option<&Path>,
+) -> Vec<(PathBuf, Option<SystemTime>)> {
+    let from = after.map_or(Bound::Unbounded, Bound::Excluded);
+    let mut page: Vec<_> = polled
+        .range::<Path, _>((from, Bound::Unbounded))
+        .take_while(|(p, _)| aside.is_none_or(|a| !p.starts_with(a)))
+        .take(PAGE)
+        .map(|(p, t)| (p.clone(), *t))
+        .collect();
+    let Some(end) = aside.and_then(past) else {
+        return page;
+    };
+    let last = page.last().map(|(p, _)| p.as_path()).or(after);
+    if last.is_none_or(|p| p < end.as_path()) {
+        let rest = polled.range::<Path, _>((Bound::Included(end.as_path()), Bound::Unbounded));
+        let rest = rest.take(PAGE - page.len());
+        page.extend(rest.map(|(p, t)| (p.clone(), *t)));
+    }
+    page
+}
+
+/// The first path that could come after everything in `tree`; `None` when nothing does.
+fn past(tree: &Path) -> Option<PathBuf> {
+    let mut name = tree.file_name()?.to_os_string();
+    name.push("\0");
+    Some(tree.with_file_name(name))
+}
 
 impl<S: Sink + Send + Sync + 'static> Run<S> {
     /// The pace of polling now: gentler while nobody searches (`WatchOptions::searched`).
@@ -177,16 +217,9 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             Vec::new()
         } else {
             let w = self.w.watches.lock().unwrap();
-            let after = match &self.poll.cursor {
-                Some(c) => Bound::Excluded(c.clone()),
-                None => Bound::Unbounded,
-            };
-            w.polled
-                .range::<PathBuf, _>((after, Bound::Unbounded))
-                .filter(|(p, _)| !self.walked_aside(p))
-                .take(4096)
-                .map(|(k, v)| (k.clone(), *v))
-                .collect()
+            let after = self.poll.cursor.as_deref();
+            let aside = self.aside.as_ref().map(|a| a.tree.as_path());
+            page_of(&w.polled, after, aside)
         };
         let page_len = page.len();
         let mut changed: Vec<PathBuf> = Vec::new();
@@ -245,7 +278,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             self.poll.owed += now.elapsed().saturating_sub(allowed);
         }
         self.w.stats.polls.fetch_add(checked as u64, Relaxed);
-        if !owing && checked == page_len && page_len < 4096 {
+        if !owing && checked == page_len && page_len < PAGE {
             // Reached the end: the round is over.
             self.poll.cursor = None;
             self.poll.answers = None;
@@ -311,6 +344,24 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
 #[cfg_attr(not(target_os = "linux"), allow(unused_imports))]
 mod tests {
     use super::*;
+
+    /// A round goes on around the tree of a long walk, wherever it stood.
+    #[test]
+    fn a_round_passes_over_the_tree_walked_meanwhile() {
+        let all = ["/a", "/n", "/n/x", "/n/x/y", "/n!", "/n!/z", "/o"];
+        let polled: Polled = all.iter().map(|p| (p.into(), None)).collect();
+        let page = |after: Option<&str>, aside: &str| -> Vec<String> {
+            let page = page_of(&polled, after.map(Path::new), Some(Path::new(aside)));
+            let names = page.into_iter().map(|(p, _)| p);
+            names.map(|p| p.to_str().unwrap().to_string()).collect()
+        };
+        assert_eq!(page(None, "/n"), ["/a", "/n!", "/n!/z", "/o"]);
+        assert_eq!(page(Some("/a"), "/n"), ["/n!", "/n!/z", "/o"]);
+        assert_eq!(page(Some("/n/x"), "/n"), ["/n!", "/n!/z", "/o"]);
+        assert_eq!(page(Some("/n!"), "/n"), ["/n!/z", "/o"]);
+        assert_eq!(page(Some("/a"), "/elsewhere"), all[1..]);
+        assert!(page(None, "/").is_empty());
+    }
     use crate::watch::testing::*;
     use crate::watch::{WatchOptions, Watcher};
     use index_core::{BuildOptions, Snapshot, Writer, WriterOptions};

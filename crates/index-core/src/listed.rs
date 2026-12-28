@@ -89,6 +89,16 @@ impl ListedTimes {
         true
     }
 
+    /// Let go of the chunks with no time left: those of folders that went, whose IDs are never
+    /// given again.
+    pub(crate) fn drop_empty(&mut self) {
+        for at in &mut self.chunks {
+            if at.as_ref().is_some_and(|c| c.iter().all(|&t| t == 0)) {
+                *at = None;
+            }
+        }
+    }
+
     /// The folders with a time.
     pub(crate) fn folders(&self) -> impl Iterator<Item = FolderId> + '_ {
         let made = self.chunks.iter().enumerate();

@@ -163,6 +163,18 @@ fn watch_each<'a>(_backend: &Backend, want: &[&'a Path]) -> Each<'a> {
     }
 }
 
+/// The watched folders that are gone (`Inotify::recheck`).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(super) fn recheck(backend: &Backend) -> Vec<PathBuf> {
+    backend.recheck()
+}
+
+/// No folder is watched on its own here.
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+pub(super) fn recheck(_backend: &Backend) -> Vec<PathBuf> {
+    Vec::new()
+}
+
 /// Watch root `r` whole (where folders are not watched one at a time): whether it is.
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
 pub(super) fn watch_root(backend: &Backend, r: &Path) -> bool {

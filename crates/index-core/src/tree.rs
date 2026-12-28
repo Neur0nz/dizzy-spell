@@ -149,7 +149,7 @@ impl Directory {
             .any(|c| matches!(**c, DirChunk::Packed(_)))
     }
 
-    /// Every chunk plain, as outside the packed profile.
+    /// Every packed chunk plain, as outside the packed profile.
     pub(crate) fn unpack(&mut self) {
         for c in &mut self.entries.chunks {
             if let DirChunk::Packed(_) = **c {
@@ -197,6 +197,11 @@ impl Directory {
     /// back to the plain form, and only that chunk.
     pub(crate) fn pack(&mut self) {
         self.entries.pack();
+    }
+
+    /// Let go of the records of folders that no longer exist, where whole chunks hold no other.
+    pub(crate) fn drop_free(&mut self) {
+        self.entries.drop_free();
     }
 
     /// One past the highest ID ever given.
@@ -321,6 +326,9 @@ struct DirChunks {
 
 #[derive(Clone, Debug)]
 enum DirChunk {
+    /// This many IDs of folders that no longer exist. IDs are never given again, so a program
+    /// that makes and deletes folders all day leaves whole chunks of them.
+    Free(usize),
     Plain(Vec<DirEntry>),
     Packed(PackedEntries),
 }
@@ -329,6 +337,7 @@ impl DirChunk {
     #[inline]
     fn len(&self) -> usize {
         match self {
+            DirChunk::Free(n) => *n,
             DirChunk::Plain(v) => v.len(),
             DirChunk::Packed(p) => p.len,
         }
@@ -337,23 +346,32 @@ impl DirChunk {
     #[inline]
     fn get(&self, i: usize) -> DirEntry {
         match self {
+            DirChunk::Free(n) => {
+                assert!(i < *n, "index {i} past the end {n}");
+                DirEntry::FREE
+            }
             DirChunk::Plain(v) => v[i],
             DirChunk::Packed(p) => p.get(i),
         }
     }
 
     fn plain(&mut self) -> &mut Vec<DirEntry> {
-        if let DirChunk::Packed(p) = self {
-            *self = DirChunk::Plain((0..p.len).map(|i| p.get(i)).collect());
+        match self {
+            DirChunk::Free(n) => *self = DirChunk::Plain(vec![DirEntry::FREE; *n]),
+            DirChunk::Packed(p) => {
+                *self = DirChunk::Plain((0..p.len).map(|i| p.get(i)).collect());
+            }
+            DirChunk::Plain(_) => {}
         }
         match self {
             DirChunk::Plain(v) => v,
-            DirChunk::Packed(_) => unreachable!("unpacked above"),
+            _ => unreachable!("made plain above"),
         }
     }
 
     fn bytes(&self, chunk: usize) -> usize {
         match self {
+            DirChunk::Free(_) => std::mem::size_of::<DirChunk>(),
             DirChunk::Plain(_) => chunk * std::mem::size_of::<DirEntry>(),
             DirChunk::Packed(p) => p.bytes(),
         }
@@ -437,12 +455,7 @@ impl DirChunks {
         assert!(chunk > 0, "a chunk holds at least one record");
         DirChunks {
             chunks: (0..len.div_ceil(chunk))
-                .map(|k| {
-                    Arc::new(DirChunk::Plain(vec![
-                        DirEntry::FREE;
-                        chunk.min(len - k * chunk)
-                    ]))
-                })
+                .map(|k| Arc::new(DirChunk::Free(chunk.min(len - k * chunk))))
                 .collect(),
             chunk,
             len,
@@ -454,10 +467,25 @@ impl DirChunks {
         DirChunks {
             chunks: values
                 .chunks(chunk)
-                .map(|part| Arc::new(DirChunk::Plain(part.to_vec())))
+                .map(|part| {
+                    Arc::new(if part.iter().any(DirEntry::exists) {
+                        DirChunk::Plain(part.to_vec())
+                    } else {
+                        DirChunk::Free(part.len())
+                    })
+                })
                 .collect(),
             chunk,
             len: values.len(),
+        }
+    }
+
+    /// Let go of the records of the chunks where no folder is left.
+    fn drop_free(&mut self) {
+        for c in &mut self.chunks {
+            if matches!(&**c, DirChunk::Plain(v) if !v.iter().any(DirEntry::exists)) {
+                *c = Arc::new(DirChunk::Free(c.len()));
+            }
         }
     }
 
@@ -525,6 +553,7 @@ impl DirChunks {
     fn sections<'a>(&'a self, name: &'static str, s: &mut crate::pages::Sections<'a>) {
         for c in &self.chunks {
             match &**c {
+                DirChunk::Free(_) => {}
                 DirChunk::Plain(v) => s.push(name, v),
                 DirChunk::Packed(p) => {
                     for f in &p.fields {

@@ -2,6 +2,7 @@
 
 use super::aside::arrived;
 use super::checks::Check;
+use super::gone::Gone;
 use super::run::Run;
 use super::watches::{unwatch_root, watch_root, PER_FOLDER};
 use crate::apply::{Closed, Sink};
@@ -121,9 +122,10 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
                         unwatch_root(&backend, r);
                     }
                 }
+                self.w.rx.set_roots(&self.w.roots);
             }
             if owed && self.w.checks.skips && self.w.rules.net.is_remote(&q) {
-                let gone = Vec::new();
+                let gone = Gone::default();
                 self.w.checks.wait(Check { tree: q, gone }, false);
             } else {
                 self.trees.insert(q);

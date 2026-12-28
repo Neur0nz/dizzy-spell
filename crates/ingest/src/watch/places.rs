@@ -136,6 +136,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         rules.learnt = w.rules.learnt.clone();
         let old_rules = std::mem::replace(&mut w.rules, rules);
         let old_roots = std::mem::replace(&mut w.roots, roots);
+        w.rx.set_roots(&w.roots);
         w.watches.lock().unwrap().net = w.rules.net.clone();
         w.settings_key = settings_key(&w.opt.walk.settings, &w.opt.walk.skip, &w.rules);
         crate::places::diff(
