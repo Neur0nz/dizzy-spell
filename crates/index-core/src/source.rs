@@ -172,7 +172,7 @@ impl Source for FileSource {
         read_exact_at(&self.file, buf, at)
     }
 
-    #[cfg(unix)]
+    #[cfg(not(windows))]
     fn reopen(&self) -> io::Result<Option<Box<dyn Source>>> {
         Ok(None)
     }

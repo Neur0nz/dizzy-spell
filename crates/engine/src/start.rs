@@ -916,6 +916,25 @@ impl Engine {
         feed
     }
 
+    /// As `install_snapshot`, with no writer thread: the caller applies changes to the writer
+    /// and publishes them. For a browser, where a page has one thread.
+    #[doc(hidden)]
+    pub fn install_by_hand(
+        &self,
+        snapshot: Snapshot,
+        opt: WriterOptions,
+    ) -> (Writer, Publisher<Snapshot>) {
+        let next = Next::new(Arc::new(snapshot), opt);
+        let changes = self.shared.changes.clone();
+        next.index.cell.on_publish(Arc::new(move || changes.ring()));
+        drop(self.set_index(Some(next.index)));
+        self.begin(Status::Ready {
+            entries: 0,
+            unsaved: None,
+        });
+        (next.writer, next.publisher)
+    }
+
     /// Install a snapshot the engine keeps up to date itself, saving through `store` when
     /// given, with `status`. Returns the install's number; `None` once `shutdown` began, and
     /// then nothing is started.

@@ -34,7 +34,7 @@ const DICE_NAMED: usize = 12;
 /// How long an answer may take: the window waits for it. Nearly all take well under a
 /// millisecond; `9^9^9` would take for ever. (An unoptimized build is slower, and its tests run
 /// beside others.)
-const WITHIN: Duration = match cfg!(any(test, debug_assertions)) {
+const WITHIN: Duration = match cfg!(any(test, debug_assertions, target_family = "wasm")) {
     true => Duration::from_secs(2),
     false => Duration::from_millis(25),
 };
@@ -204,7 +204,7 @@ fn on_a_thread(
 ) -> Told {
     let (tell, told) = std::sync::mpsc::channel();
     let until = Until(Instant::now() + within);
-    oskit::spawn("sum", move || {
+    let work = move || {
         let mut context = fend_core::Context::new();
         let _ = tell.send(ask(&mut |text| {
             let answer = fend_core::evaluate_with_interrupt(text, &mut context, &until)?;
@@ -214,7 +214,12 @@ fn on_a_thread(
                 false => Ok(answer),
             }
         }));
-    });
+    };
+    match cfg!(target_family = "wasm") {
+        // A page in a browser has one thread.
+        true => work(),
+        false => drop(oskit::spawn("sum", work)),
+    }
     let told = told.recv_timeout(2 * within);
     told.unwrap_or_else(|_| Err(INTERRUPTED.into()))
 }

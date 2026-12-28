@@ -69,9 +69,12 @@ pub fn from_bytes(bytes: &[u8]) -> Option<PathBuf> {
         let units: Vec<u16> = units.iter().map(|u| u16::from_le_bytes(*u)).collect();
         Some(std::ffi::OsString::from_wide(&units).into())
     }
-    #[cfg(unix)]
+    #[cfg(any(unix, target_os = "wasi"))]
     {
+        #[cfg(unix)]
         use std::os::unix::ffi::OsStrExt;
+        #[cfg(target_os = "wasi")]
+        use std::os::wasi::ffi::OsStrExt;
         Some(std::ffi::OsStr::from_bytes(bytes).into())
     }
 }

@@ -65,6 +65,17 @@ fn drive_of(dir: &Path) -> Option<u64> {
     Some(std::fs::metadata(dir).ok()?.dev())
 }
 
+/// A browser has no drives.
+#[cfg(target_family = "wasm")]
+fn free_of(_: &Path) -> Option<u64> {
+    None
+}
+
+#[cfg(target_family = "wasm")]
+fn drive_of(_: &Path) -> Option<u64> {
+    None
+}
+
 #[cfg(windows)]
 fn free_of(dir: &Path) -> Option<u64> {
     use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;

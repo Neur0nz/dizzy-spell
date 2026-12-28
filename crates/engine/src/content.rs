@@ -440,19 +440,25 @@ impl Scan {
             words: words.clone(),
             source: source.clone(),
         };
+        let run = move || {
+            Run {
+                state: &state,
+                names: &names,
+                words: &words,
+                known: memory.begin(&words),
+                source: &*source,
+                guard,
+            }
+            .run()
+        };
+        // A page in a browser has one thread: the scan is done when this returns.
+        if cfg!(target_family = "wasm") {
+            run();
+            return scan;
+        }
         let started = thread::Builder::new()
             .name("dizzy-content".into())
-            .spawn(move || {
-                Run {
-                    state: &state,
-                    names: &names,
-                    words: &words,
-                    known: memory.begin(&words),
-                    source: &*source,
-                    guard,
-                }
-                .run()
-            });
+            .spawn(run);
         if started.is_err() {
             scan.state.give_up();
         }
@@ -671,7 +677,7 @@ impl Run<'_> {
             let listed = catch_unwind(AssertUnwindSafe(|| {
                 let mut readers = 0;
                 self.list(&mut |share| {
-                    while readers < most[usize::from(share)] {
+                    while !cfg!(target_family = "wasm") && readers < most[usize::from(share)] {
                         s.spawn(move || self.read(most));
                         readers += 1;
                     }
@@ -681,6 +687,9 @@ impl Run<'_> {
                 self.state.give_up();
             }
         });
+        if cfg!(target_family = "wasm") {
+            self.read(most);
+        }
         self.source.rest();
         // Every reader has returned, which a reader does once every candidate is decided or the
         // scan is stopped: done already, but for a `Scan::stop` that has yet to take the lock.

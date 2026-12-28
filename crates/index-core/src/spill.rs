@@ -161,6 +161,21 @@ pub(crate) fn read_exact_at(f: &File, buf: &mut [u8], at: u64) -> io::Result<()>
     std::os::unix::fs::FileExt::read_exact_at(f, buf, at)
 }
 
+/// In a browser (WebAssembly) nothing else moves the file's position: there is one thread.
+#[cfg(target_family = "wasm")]
+pub(crate) fn write_all_at(mut f: &File, buf: &[u8], at: u64) -> io::Result<()> {
+    use std::io::{Seek, SeekFrom, Write};
+    f.seek(SeekFrom::Start(at))?;
+    f.write_all(buf)
+}
+
+#[cfg(target_family = "wasm")]
+pub(crate) fn read_exact_at(mut f: &File, buf: &mut [u8], at: u64) -> io::Result<()> {
+    use std::io::{Read, Seek, SeekFrom};
+    f.seek(SeekFrom::Start(at))?;
+    f.read_exact(buf)
+}
+
 #[cfg(windows)]
 pub(crate) fn write_all_at(f: &File, mut buf: &[u8], mut at: u64) -> io::Result<()> {
     use std::os::windows::fs::FileExt;

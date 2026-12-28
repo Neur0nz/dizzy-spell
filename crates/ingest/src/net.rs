@@ -112,8 +112,10 @@ fn fetched(mounts: &[oskit::mounts::Mount], p: &Path) -> bool {
 /// walks: `Path::starts_with` by bytes, a component at a time only where the bytes end.
 #[cfg(not(windows))]
 fn under(p: &Path, m: &Path) -> bool {
-    use std::os::unix::ffi::OsStrExt;
-    let (p, m) = (p.as_os_str().as_bytes(), m.as_os_str().as_bytes());
+    let (p, m) = (
+        p.as_os_str().as_encoded_bytes(),
+        m.as_os_str().as_encoded_bytes(),
+    );
     let m = match m {
         [rest @ .., b'/'] if !rest.is_empty() => rest,
         _ => m,

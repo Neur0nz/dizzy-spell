@@ -15,8 +15,20 @@ pub struct Place {
 /// What a connection to the place is: a socket on Unix, a pipe opened as a file on Windows.
 #[cfg(unix)]
 pub type Conn = std::os::unix::net::UnixStream;
-#[cfg(windows)]
+#[cfg(not(unix))]
 pub type Conn = std::fs::File;
+
+/// In a browser no other copy runs.
+#[cfg(target_family = "wasm")]
+impl Place {
+    pub fn find() -> io::Result<Place> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    pub fn connect(&self) -> io::Result<Conn> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
 
 #[cfg(unix)]
 impl Place {

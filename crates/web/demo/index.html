@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dizzy Spell in the browser</title>
+<meta name="claude:search" content="A live demo of Dizzy Spell, a file-name search: the app's own engine compiled to WebAssembly, searching a made-up home folder of up to a million files as you type. One search window on a blue ground, with examples to press and a box to add a file.">
+<link rel="stylesheet" href="fonts/fonts.css">
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="style.css">
+<style>
+:root[data-theme=light] { color-scheme: light; } :root[data-theme=dark] { color-scheme: dark; }
+body { min-height: 100vh; }
+.top { padding-block: 40px 60px; }
+.top h1 { font-size: clamp(30px, 4vw, 44px); }
+.top .pitch p { color: var(--field-soft); font-size: 18px; }
+.window { margin-top: 28px; }
+.rows { position: relative; height: 352px; padding: 0; overflow-y: auto; }
+.rows > li { position: absolute; left: 0; right: 0; }
+.rows > li.say, .rows > li.answer { position: static; margin-top: 6px; }
+.say { color: var(--ink-muted); }
+.size { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-top: 18px; color: var(--ink-muted); }
+.size select, .size input, .size button { font: 16px/1.4 "IBM Plex Sans", sans-serif; min-height: 44px; padding: 6px 12px; color: var(--ink); background: var(--surface); border: 1px solid var(--cap-border); border-radius: 6px; }
+.size input { width: 230px; max-width: 100%; }
+.size button { color: var(--spell); cursor: pointer; }
+#tries button { min-height: 44px; }
+.foot { flex-wrap: wrap; height: auto; min-height: 42px; padding-block: 8px; gap: 2px 22px; }
+@media (max-width: 760px) { .top::before, .top::after { bottom: 480px; } }
+</style>
+</head>
+<body>
+<div class="top"><main class="wrap">
+  <div class="pitch">
+    <h1>Dizzy Spell in the browser</h1>
+    <p>The app’s own search engine, running in this page on a made-up home folder. Nothing you type leaves it.</p>
+  </div>
+  <div class="window">
+    <div class="query">
+      <svg viewBox="0 0 24 24" class="glass" aria-hidden="true"><path d="M8.6 13.4A4.9 4.9 0 1 1 14 11.8L20 20"/></svg>
+      <input id="q" type="text" value="report" aria-label="Search the made-up files" autocomplete="off" autocapitalize="off" spellcheck="false">
+    </div>
+    <div class="cols" aria-hidden="true"><span>Name</span><span>Folder</span><span>Size</span><span>Modified</span></div>
+    <ul id="rows" class="rows" tabindex="0" aria-label="Results"></ul>
+    <div class="foot"><span class="live" id="state">Loading the engine</span><span id="count" role="status"></span></div>
+  </div>
+  <div class="try"><p>Try</p><div id="tries">
+    <button type="button">report !draft</button><button type="button">*.jpg|*.png</button>
+    <button type="button">size:&gt;1gb</button><button type="button">in:projects ext:rs</button>
+    <button type="button">regex:^\d{4}-</button><button type="button">content:budget</button>
+    <button type="button">lantren invoice</button>
+    <button type="button" title="invoice, typed while the keyboard was still on Hebrew">ןמהםןבק</button>
+    <button type="button">72 kg to lb</button>
+  </div></div>
+  <div class="size">
+    <label for="n">Files</label>
+    <select id="n"><option value="10000">10,000</option><option value="100000" selected>100,000</option><option value="1000000">1,000,000</option></select>
+    <label for="new">Add a file</label>
+    <input id="new" type="text" value="Report from the web.pdf" autocomplete="off">
+    <button type="button" id="add">Add</button>
+  </div>
+</main></div>
+<template id="icons">{{icons}}</template>
+<script type="module">
+const worker = new Worker('worker.js', { type: 'module' }), waiting = new Map();
+let calls = 0;
+const ask = (name, ...args) => new Promise((yes, no) => { waiting.set(++calls, [yes, no]); worker.postMessage([calls, name, args]); });
+worker.onmessage = ({ data: [n, value, ms, error] }) => {
+  const [yes, no] = waiting.get(n);
+  waiting.delete(n);
+  error ? no(new Error(error)) : yes({ value, ms });
+};
+const $ = id => document.getElementById(id), HOME = '/home/you';
+const KIND = { folder: ['folder_fill1', 'light-dark(#e0a21b, #e6ab2e)'], doc: ['article_fill1', 'light-dark(#1a66d6, #5b9bff)'],
+  pdf: ['picture_as_pdf_fill1', 'light-dark(#c9372c, #ff7b72)'], sheet: ['table_fill1', 'light-dark(#1b7f4b, #4cc38a)'],
+  image: ['image_fill1', 'light-dark(#0b8a80, #2dc7bb)'], video: ['video_file_fill1', 'light-dark(#8a3fc0, #c792ea)'],
+  audio: ['audio_file_fill1', 'light-dark(#8a3fc0, #c792ea)'], zip: ['folder_zip_fill1', 'light-dark(#8a6414, #d8b25a)'],
+  code: ['code_blocks_fill1', 'light-dark(#44505f, #a9b6c4)'], other: ['draft_fill1', 'light-dark(#667080, #9098a5)'] };
+const EXT = { docx: 'doc', md: 'doc', odt: 'doc', txt: 'doc', pptx: 'doc', pdf: 'pdf', xlsx: 'sheet', csv: 'sheet', jpg: 'image', dng: 'image',
+  png: 'image', mp4: 'video', flac: 'audio', gz: 'zip', rs: 'code', ts: 'code', js: 'code', json: 'code', toml: 'code' };
+const make = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+const size = n => { let u = 0; while (n >= 1000 && u < 4) { n /= 1000; u++; } return `${u && n < 10 ? n.toFixed(1) : Math.round(n)} ${['B', 'KB', 'MB', 'GB', 'TB'][u]}`; };
+const bytes = new TextEncoder(), text = new TextDecoder();
+let ready = false, high = 32, told, asked = 0;
+
+function row(r, i, line) {
+  const [icon, colour] = KIND[r.dir ? 'folder' : EXT[r.ext] ?? 'other'], li = make('li'), name = make('div', 'name'), words = make('span');
+  name.append($('icons').content.getElementById(icon).firstElementChild.cloneNode(true), words);
+  name.style.setProperty('--c', colour);
+  const b = bytes.encode(r.name);
+  let at = 0;
+  for (const [from, to] of r.marks) { words.append(text.decode(b.slice(at, from)), make('mark', '', text.decode(b.slice(from, to)))); at = to; }
+  words.append(text.decode(b.slice(at)));
+  li.append(name, make('span', 'in', line || r.folder.replace(HOME, '').slice(1) || 'Home'), make('span', 'num', size(r.size)),
+    make('span', 'num', new Date(r.modified * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })));
+  li.style.top = `${i * high}px`;
+  if (!i) li.classList.add('on');
+  return li;
+}
+// Rows of the window's part of the list: all of it scrolls, some of it is there.
+async function draw() {
+  const list = $('rows'), from = Math.max(0, Math.floor(list.scrollTop / high) - 5);
+  if (told.count && !told.sum) {
+    const mine = asked, page = from ? (await ask('search', $('q').value, { offset: from, limit: 30 })).value : told;
+    if (mine !== asked) return;
+    const end = make('li'); // as far as a browser scrolls
+    end.style.cssText = `top:${Math.min(told.count * high, 3e7) - 1}px;height:1px;padding:0`;
+    list.replaceChildren(...page.rows.map((r, i) => row(r, from + i, page.lines[i])), end);
+  }
+}
+let busy = false;
+async function show() {
+  asked++;
+  if (!ready || busy) return;
+  // One search at a time: what was typed meanwhile is searched next, and only the last of it.
+  busy = true;
+  let q, took;
+  do {
+    q = $('q').value;
+    ({ value: told, ms: took } = await ask('search', q, { limit: 30 }));
+  } while (q !== $('q').value);
+  busy = false;
+  const list = $('rows');
+  high = matchMedia('(max-width: 760px)').matches ? 60 : 32;
+  list.scrollTop = 0;
+  for (const b of $('tries').children) b.setAttribute('aria-pressed', b.textContent === q);
+  let say = `${told.count?.toLocaleString('en') ?? 0} ${told.count === 1 ? 'result' : 'results'} in ${took.toFixed(1)} ms`;
+  if (told.read) say += `, read as “${told.read}”`;
+  if (told.sum) {
+    const li = make('li', 'on answer', told.sum.shown ?? told.sum.error);
+    list.replaceChildren(li);
+    say = 'Answer';
+  } else if (told.error || !told.count) {
+    list.replaceChildren(make('li', 'say', told.error ?? (told.similar.length ? 'No exact match. Close ones:' : 'No file here has that name.')),
+      ...(told.similar ?? []).map((r, i) => row(r, i + 1)));
+  } else draw();
+  $('count').textContent = say;
+}
+async function fill() {
+  const { value: n, ms } = await ask('make', +$('n').value);
+  $('state').textContent = `${n.toLocaleString('en')} files and folders, made and indexed in ${Math.round(ms)} ms`;
+  ready = true;
+  show();
+}
+$('q').addEventListener('input', show);
+$('rows').addEventListener('scroll', () => requestAnimationFrame(draw));
+$('n').addEventListener('change', () => { $('state').textContent = 'Making files'; fill(); });
+$('tries').addEventListener('click', e => { if (e.target.tagName === 'BUTTON') { $('q').value = e.target.textContent; show(); } });
+$('add').addEventListener('click', async () => {
+  const name = $('new').value.trim().replaceAll('/', '-');
+  if (!ready || !name) return;
+  await ask('put', `${HOME}/Documents/${name}`, 1234567);
+  $('q').value = name;
+  show();
+});
+try { await fill(); } catch (e) { $('state').textContent = `This browser could not start the engine: ${e.message}`; }
+</script>
+</body>
+</html>

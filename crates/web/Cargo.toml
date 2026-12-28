@@ -1,0 +1,24 @@
+[package]
+name = "dizzy-web"
+description = "Experiment: the search engine as a WebAssembly module over a made-up home folder"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "MIT OR Apache-2.0"
+
+# A workspace of its own, as fuzz/ is, so that the app's checks and lock file leave it out.
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+appcore = { package = "dizzy-appcore", path = "../appcore" }
+engine = { path = "../engine" }
+index-core = { path = "../index-core" }
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+codegen-units = 1
+lto = true
