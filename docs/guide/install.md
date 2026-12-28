@@ -13,7 +13,8 @@ Windows 10 or later.
 - **`DizzySpell-win-Setup.exe`** installs the window and the `dizzy` command line for you alone. It
   puts `dizzy` on your PATH, starts Dizzy Spell with Windows, and looks for a new version on GitHub
   once a day: it is downloaded in the background and goes in when Dizzy Spell next quits or starts,
-  or at once with "Restart now" in Settings > About. Take it out again in Windows' own list of installed apps.
+  or at once with "Restart now" in Settings > About. Take it out again in Windows' own list of
+  installed apps.
 - **`dizzy-spell-windows.exe`** is the window alone, in one file: put it anywhere and run it. It
   does not update itself. `dizzy-windows.exe` is the command line in the same way.
 

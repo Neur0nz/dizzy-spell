@@ -58,33 +58,53 @@ pub enum Check {
 }
 
 /// What the program's one check is at: the windows show it, whichever of them asked.
-static CHECK: Checks = Checks(Mutex::new(Check::Quiet));
+static CHECK: Checks = Checks(Mutex::new(At {
+    now: Check::Quiet,
+    asked: false,
+}));
 
-struct Checks(Mutex<Check>);
+struct Checks(Mutex<At>);
+
+#[derive(Default)]
+struct At {
+    now: Check,
+    /// Somebody asked for the look that runs, and waits for its answer.
+    asked: bool,
+}
 
 impl Checks {
-    fn at(&self) -> std::sync::MutexGuard<'_, Check> {
+    fn at(&self) -> std::sync::MutexGuard<'_, At> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Look with `find`, which is given where to say what it is at. Not while another look
-    /// runs, nor once a version waits to be applied. What only the daily look found out is
-    /// kept to itself, unless there is something to do about it: that a computer was not
-    /// online at the time says nothing now.
+    fn now(&self) -> Check {
+        self.at().now.clone()
+    }
+
+    /// Look with `find`, which is given where to say what it is at. Not once a version waits to
+    /// be applied, nor while another look runs, whose answer is then this one's too. What only
+    /// the daily look found out is kept to itself, unless there is something to do about it:
+    /// that a computer was not online at the time says nothing now.
     fn look(&self, asked: bool, find: impl FnOnce(&dyn Fn(Check)) -> Result<Check, String>) {
         {
             let mut at = self.at();
-            if matches!(
-                *at,
-                Check::Looking | Check::Downloading(_) | Check::Ready(_)
-            ) {
-                return;
+            match at.now {
+                Check::Ready(_) => return,
+                Check::Looking | Check::Downloading(_) => {
+                    at.asked |= asked;
+                    return;
+                }
+                _ => {}
             }
-            *at = Check::Looking;
+            *at = At {
+                now: Check::Looking,
+                asked,
+            };
         }
-        let found = find(&|now| *self.at() = now).unwrap_or_else(Check::Failed);
-        *self.at() = match found {
-            Check::Newest | Check::Failed(_) if !asked => Check::Quiet,
+        let found = find(&|now| self.at().now = now).unwrap_or_else(Check::Failed);
+        let mut at = self.at();
+        at.now = match found {
+            Check::Newest | Check::Failed(_) if !at.asked => Check::Quiet,
             found => found,
         };
     }
@@ -92,15 +112,15 @@ impl Checks {
     /// Settings opens: an answer from an earlier visit may be out of date.
     fn opened(&self) {
         let mut at = self.at();
-        if matches!(*at, Check::Newest | Check::Failed(_)) {
-            *at = Check::Quiet;
+        if matches!(at.now, Check::Newest | Check::Failed(_)) {
+            at.now = Check::Quiet;
         }
     }
 }
 
 /// Where looking for a newer version is at.
 pub fn check() -> Check {
-    CHECK.at().clone()
+    CHECK.now()
 }
 
 /// Look for a newer version now, because the person asked, and download it where this copy
@@ -207,12 +227,16 @@ pub use imp::*;
 mod imp {
     use super::{path_read, path_with, path_without, Check, CHECK, REPO, RESTARTED};
     use std::sync::atomic::Ordering;
+    use std::sync::mpsc::RecvTimeoutError;
     use std::sync::OnceLock;
     use std::time::Duration;
-    use velopack::{sources::GithubSource, UpdateCheck, UpdateManager, VelopackApp};
+    use velopack::{sources::GithubSource, UpdateCheck, UpdateInfo, UpdateManager, VelopackApp};
 
     /// How long GitHub may take to say what the newest version is.
     const ANSWER: Duration = Duration::from_secs(60);
+    /// How long a download may take from one word of its progress to the next: 5% of a whole
+    /// version, or all of the changes since the last one (7 to 10 MB so far).
+    const STEP: Duration = Duration::from_secs(30 * 60);
 
     /// Run first in `main`: an installer's hook runs here and the process exits. An update
     /// downloaded earlier is not applied here, before the single-instance check, but by
@@ -280,9 +304,30 @@ mod imp {
             UpdateCheck::UpdateAvailable(info) => {
                 let version = info.TargetFullRelease.Version.clone();
                 now(Check::Downloading(version.clone()));
-                match m.download_updates(&info, None) {
+                match download(info) {
                     Ok(()) => Ok(Check::Ready(version)),
                     Err(e) => Err(format!("Version {version} could not be downloaded: {e}.")),
+                }
+            }
+        }
+    }
+
+    /// Fetch an update, on a thread that is left behind when nothing comes any more: Velopack
+    /// waits without end for that too, and the daily look with it.
+    fn download(info: Box<UpdateInfo>) -> Result<(), String> {
+        let (step, steps) = std::sync::mpsc::channel();
+        let fetch = oskit::spawn("update", move || {
+            let m = manager().ok_or("not an installed copy")?;
+            m.download_updates(&info, Some(step))
+                .map_err(|e| e.to_string())
+        });
+        loop {
+            match steps.recv_timeout(STEP) {
+                Ok(_) => {}
+                Err(RecvTimeoutError::Timeout) => return Err("nothing comes any more".into()),
+                // It ended, and its end of the channel with it.
+                Err(RecvTimeoutError::Disconnected) => {
+                    return fetch.join().unwrap_or_else(|_| Err("it crashed".into()));
                 }
             }
         }
@@ -452,9 +497,9 @@ mod tests {
     fn an_answer_is_shown_to_whoever_asked_and_a_find_to_all() {
         let c = Checks(Mutex::default());
         let after = |asked, found: Result<Check, String>| {
-            *c.at() = Check::Quiet;
+            *c.at() = At::default();
             c.look(asked, |_| found);
-            c.at().clone()
+            c.now()
         };
         let failed = || Err("no network.".to_string());
         assert_eq!(after(true, Ok(Check::Newest)), Check::Newest);
@@ -466,25 +511,38 @@ mod tests {
         // What waits to be applied stays, and nothing looks again.
         c.look(true, |_| panic!("looked again"));
         c.opened();
-        assert_eq!(*c.at(), ready());
+        assert_eq!(c.now(), ready());
         // An old answer does not.
         assert_eq!(after(true, Ok(Check::Newest)), Check::Newest);
         c.opened();
-        assert_eq!(*c.at(), Check::Quiet);
+        assert_eq!(c.now(), Check::Quiet);
     }
 
     #[test]
     fn one_look_at_a_time_which_says_what_it_is_at() {
         let c = Checks(Mutex::default());
         c.look(true, |now| {
-            assert_eq!(*c.at(), Check::Looking);
+            assert_eq!(c.now(), Check::Looking);
             c.look(true, |_| panic!("a second look"));
             now(Check::Downloading("9.0.0".into()));
-            assert_eq!(*c.at(), Check::Downloading("9.0.0".into()));
+            assert_eq!(c.now(), Check::Downloading("9.0.0".into()));
             c.look(false, |_| panic!("a second look"));
             Ok(Check::Ready("9.0.0".into()))
         });
-        assert_eq!(*c.at(), Check::Ready("9.0.0".into()));
+        assert_eq!(c.now(), Check::Ready("9.0.0".into()));
+    }
+
+    #[test]
+    fn whoever_asks_while_the_daily_look_runs_gets_its_answer() {
+        let c = Checks(Mutex::default());
+        c.look(false, |_| {
+            c.look(true, |_| panic!("a second look"));
+            Ok(Check::Newest)
+        });
+        assert_eq!(c.now(), Check::Newest);
+        // The next daily look is nobody's again.
+        c.look(false, |_| Err("no network.".into()));
+        assert_eq!(c.now(), Check::Quiet);
     }
 
     /// `cargo test -p dizzy-ui --lib updates:: -- --ignored`.

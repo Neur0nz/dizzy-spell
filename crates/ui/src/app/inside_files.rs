@@ -181,8 +181,15 @@ impl App {
 
     /// How often to read again what `tick_settings` does; `None` while it is not shown.
     pub(crate) fn inside_every(&self) -> Option<Duration> {
-        let page = self.settings.inside.as_ref();
-        let page = page.filter(|_| self.settings_open && !self.is_away())?;
+        if !self.settings_open || self.is_away() {
+            return None;
+        }
+        let Some(page) = &self.settings.inside else {
+            // Only a look for a new version is then followed to its end.
+            use crate::updates::Check::{Downloading, Looking};
+            let looks = matches!(self.settings_unsaid.0, Looking | Downloading(_));
+            return looks.then_some(Duration::from_secs(1));
+        };
         Some(Duration::from_millis(match page.report.doing {
             _ if page
                 .report
@@ -205,13 +212,13 @@ impl App {
             return false;
         }
         let unsaid = settings::unsaid(self);
-        let Some(page) = &mut self.settings.inside else {
-            return false;
-        };
-        let report = inside::report();
-        let changed = report != page.report || unsaid != self.settings_unsaid;
-        page.report = report;
+        let mut changed = unsaid != self.settings_unsaid;
         self.settings_unsaid = unsaid;
+        if let Some(page) = &mut self.settings.inside {
+            let report = inside::report();
+            changed |= report != page.report;
+            page.report = report;
+        }
         changed
     }
 }
@@ -351,6 +358,13 @@ mod tests {
         app.settings_unsaid.0 = crate::updates::Check::Ready("0.0.1".into());
         assert!(drawn(&mut app) && !drawn(&mut app));
         app.away = true;
+        assert_eq!(app.inside_every(), None);
+        // With no folders to follow, only a look for a new version is followed, to its end.
+        (app.away, app.settings.inside) = (false, None);
+        assert_eq!(app.inside_every(), None);
+        app.settings_unsaid.0 = crate::updates::Check::Looking;
+        assert_eq!(app.inside_every(), Some(Duration::from_secs(1)));
+        assert!(drawn(&mut app));
         assert_eq!(app.inside_every(), None);
     }
 }
