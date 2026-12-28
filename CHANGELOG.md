@@ -11,6 +11,28 @@ download: its release was locked before the files were attached. 0.5.1 is the sa
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-28
+
+The preview can be searched and copied from, and the start page shows what you opened last.
+
+### Added
+- **Find words in the file you preview.** F3, or the magnifier beside the file's name, opens a line
+  that counts the matches and marks them all. Enter or F3 goes to the next and Shift+F3 to the one
+  before. It works in text, code, Markdown, Word files, slides, spreadsheets and PDFs, but not in
+  scanned pages. The line stays open as you go from file to file (#52).
+- **Copy text out of a preview.** Drag over it with the mouse and press Ctrl+C. A double click takes a
+  word, a third click the line or paragraph. It works in the same kinds of file, and the cells of a
+  spreadsheet paste into Excel or Google Sheets as a table. With nothing selected Ctrl+C copies the
+  file's path, as before. On a touch screen a finger still only scrolls (#53, #54).
+- **Recently opened.** With an empty search box, the window, the small window that Alt+Space summons
+  and the terminal list the last five other things you opened in Dizzy Spell, newest first, below the
+  suggestions (#51).
+- **"Search inside its files"** in a folder's preview starts a `content:` search of that folder (#52).
+
+### Changed
+- "Suggested" lists five things instead of twelve, to make room for "Recently opened". If you pinned
+  more than five, all of them show, up to twelve (#51).
+
 ## [0.8.0] - 2026-12-27
 
 Pages of the system's settings can be found by name, results show sooner after each key, and a long
@@ -308,7 +330,8 @@ voidtools Everything, with no admin rights, no installer and no service.
 - **Indexing settings:** folders to skip by name or path, and how unreadable folders are
   reported, saved and applied without a restart.
 
-[Unreleased]: https://github.com/Neur0nz/dizzy-spell/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/Neur0nz/dizzy-spell/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/Neur0nz/dizzy-spell/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/Neur0nz/dizzy-spell/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/Neur0nz/dizzy-spell/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/Neur0nz/dizzy-spell/compare/v0.5.1...v0.6.0
