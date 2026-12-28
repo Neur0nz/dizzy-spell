@@ -58,5 +58,8 @@ between two titles to resize, a title to move its column, and a row's bottom edg
 to change the height of them all. A double-click on the line fits the column to its contents. The
 menus do the same without a mouse: a right-click on a title, or Ctrl+K > "Columns…".
 
+A name, folder or other value that is too long for its place is cut with a "…". Rest the mouse on it to
+see all of it.
+
 The dates a file was created and last opened, its owner and its marks can be columns too, once the
 index keeps them. The button's menu can turn that on, as Settings > Extra details does.

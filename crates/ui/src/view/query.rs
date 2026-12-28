@@ -139,13 +139,13 @@ pub(crate) fn query_line(app: &App) -> El<'_> {
         } else {
             t
         };
-        lead = lead.push(token(
-            t,
-            f.kind.label(),
-            data::shown(&f.value()).into_owned(),
-            most,
-            Message::RemoveFilter(f.kind),
-        ));
+        let value = data::shown(&f.value()).into_owned();
+        // A value that is cut is whole in its tooltip.
+        let cut = !fit::fits(&value, most, |g| sans_width(g, tk::sizes().caption));
+        let whole = cut.then(|| data::ltr_path(&value).into_owned().into());
+        let remove = Message::RemoveFilter(f.kind);
+        let chip = token(t, f.kind.label(), value, most, remove);
+        lead = lead.push(whole_over(t, chip, whole));
     }
     if total > shown && !folded {
         let words = format!("+{} filters", total - shown);

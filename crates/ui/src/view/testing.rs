@@ -581,6 +581,18 @@ impl Live {
         sent
     }
 
+    /// What the open tooltip of a cut text says, if there is one.
+    pub fn whole(&mut self) -> Option<String> {
+        let open = |el: &mut El<'_>, tree: &mut Tree, node: &Node, r: &mut _, window: _| {
+            let layout = iced::advanced::Layout::new(node);
+            let over = el.as_widget_mut();
+            let over = over.overlay(tree, layout, r, &window, Vector::ZERO);
+            over.is_some()
+        };
+        let open = self.with(open);
+        crate::tip::said(&self.tree).filter(|_| open)
+    }
+
     /// The shape of the pointer over a place.
     pub fn shape(&mut self, x: f32, y: f32) -> iced::mouse::Interaction {
         let cursor = iced::mouse::Cursor::Available(Point::new(x, y));

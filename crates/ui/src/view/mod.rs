@@ -84,7 +84,7 @@ use rows::result_row;
 use rows::SELECTED_MARK;
 use rows::{
     big_icon, edge, long_date, result_row_with, row_button, short_date, spoken, with_edge,
-    with_mark, Look, SIZE_W,
+    with_mark, words_label, Look, SIZE_W,
 };
 pub(crate) use rows::{natural_width, short_row, COL_GAP, SHORT_BELOW};
 use status::{status_panel, STATUS_W};
@@ -122,7 +122,7 @@ pub fn view(app: &App) -> El<'_> {
             },
         ));
     }
-    page.into()
+    crate::tip::watched(page)
 }
 
 /// The window's page: settings, or the search with its list, pane, menus and bars.

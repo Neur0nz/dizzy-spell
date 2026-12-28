@@ -49,15 +49,16 @@ pub(crate) fn plain_row<'a>(t: Tokens, line: Plain<'a, '_>, width: f32) -> El<'a
     };
     let name = fit_text(line.name, name_room, s.body);
     let left = room - sans_width(&name, s.body);
+    let whole = (name != line.name).then(|| data::name_shown(line.name).into_owned().into());
     let name = label(data::name_shown(&name).into_owned(), s.body, t.ink).font(line.font);
+    // Clipped where the estimate of its width is short, so that the ends stay in line.
+    let name = whole_over(t, container(name).max_width(name_room).clip(true), whole);
     let place: El = match line.place {
         Place::Folder(folder) if left >= PLACE_LEAST => {
-            folder_label(folder, left, t.ink_faint).into()
+            folder_label(t, folder.to_string(), left, t.ink_faint)
         }
         Place::Words(words) if left >= PLACE_LEAST => {
-            let width = |g: &str| sans_width(g, s.caption);
-            let words = cut_text(words, left, Cut::End, width);
-            label(words, s.caption, t.ink_faint).into()
+            words_label(t, words.to_string().into(), left, t.ink_faint)
         }
         _ => Space::new().into(),
     };
@@ -69,8 +70,7 @@ pub(crate) fn plain_row<'a>(t: Tokens, line: Plain<'a, '_>, width: f32) -> El<'a
     });
     row![
         line.icon,
-        // Clipped where the estimate of a name's width is short, so that the ends stay in line.
-        container(name).max_width(name_room).clip(true),
+        name,
         container(place).width(Length::Fill).clip(true),
     ]
     .extend(ends)
