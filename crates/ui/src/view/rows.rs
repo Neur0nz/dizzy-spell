@@ -1546,7 +1546,8 @@ mod tests {
             text: None,
             repeat: false,
         };
-        let closes: [(&str, &dyn Fn(&mut Live)); 4] = [
+        type Close<'a> = (&'a str, &'a dyn Fn(&mut Live));
+        let closes: [Close; 4] = [
             ("a key", &|live| {
                 live.event(iced::Event::Keyboard(key.clone()));
             }),

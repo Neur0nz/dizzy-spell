@@ -217,12 +217,7 @@ fn menu_box<'a>(
     } else if menu.kind != MenuKind::Order && !pointed {
         let (lead, hint) = match menu.kind {
             MenuKind::Actions => (String::new(), "Search actions"),
-            MenuKind::Item => (
-                app.menu_is_of()
-                    .map(|name| fit_text(&name, lead_room, tk::CAPTION))
-                    .unwrap_or_default(),
-                "Search actions",
-            ),
+            MenuKind::Item => (app.menu_is_of().unwrap_or_default(), "Search actions"),
             MenuKind::Save => ("Save as".to_string(), "A name, then Enter"),
             _ => (String::new(), "Find a filter, or type one like dm:7d"),
         };
@@ -246,7 +241,7 @@ fn menu_box<'a>(
         let lead: El = if lead.is_empty() {
             Space::new().into()
         } else {
-            container(label(lead, small, t.ink_muted))
+            container(fit_label(t, &lead, lead_room, small, t.ink_muted))
                 .max_width(lead_room + tk::SPACE_MD)
                 .padding(Padding {
                     right: tk::SPACE_MD,
