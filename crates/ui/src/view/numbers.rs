@@ -287,7 +287,12 @@ fn the_panel_has_no_empty_number_for_any_check_at_the_start() {
         CheckHow::Everything(EverythingWhy::OtherSettings),
         CheckHow::Everything(EverythingWhy::Old),
     ] {
-        for now in [CheckNow::Waiting, CheckNow::Running, CheckNow::Done] {
+        for now in [
+            CheckNow::Waiting,
+            CheckNow::Running,
+            CheckNow::Done,
+            CheckNow::Partly,
+        ] {
             let mut app = window();
             app.status = Status::Ready {
                 entries: 5,

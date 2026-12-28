@@ -123,7 +123,8 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
                 }
             }
             if owed && self.w.checks.skips && self.w.rules.net.is_remote(&q) {
-                self.w.checks.wait(Check::of(q), false);
+                let gone = Vec::new();
+                self.w.checks.wait(Check { tree: q, gone }, false);
             } else {
                 self.trees.insert(q);
             }

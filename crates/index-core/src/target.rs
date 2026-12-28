@@ -49,6 +49,9 @@ pub trait Target {
     /// See `Writer::restart_full_listing`. False, with nothing done, for an index that keeps no
     /// full listing.
     fn restart_full_listing(&mut self, full: crate::FullListing) -> bool;
+    /// See `Writer::forget_listed_under`. Nothing for an index that keeps no full listing: no
+    /// folder is skipped by its times.
+    fn forget_listed_under(&mut self, top: FolderId);
     /// See `Writer::publish_listed`.
     fn publish_listed(&mut self);
     fn folder_epoch(&self) -> u64;
@@ -97,6 +100,9 @@ impl Target for Writer {
     fn restart_full_listing(&mut self, full: crate::FullListing) -> bool {
         Writer::restart_full_listing(self, full);
         true
+    }
+    fn forget_listed_under(&mut self, top: FolderId) {
+        Writer::forget_listed_under(self, top)
     }
     fn publish_listed(&mut self) {
         Writer::publish_listed(self)

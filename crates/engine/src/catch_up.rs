@@ -131,7 +131,6 @@ impl Engine {
     ) {
         // Good for this catch-up only, which changes the live layer: taken whatever happens.
         let baseline = lock(&self.shared.tiny_baseline).take();
-        let left_off = lock(&self.shared.left_off).take();
         // A walk is long: none for an index path that must stop already.
         if self.shared.stopped(n) {
             return;
@@ -182,7 +181,7 @@ impl Engine {
             // What changed on the local drives does not wait for them.
             w.check_shares_later();
         }
-        if let Some((left, ago)) = left_off.map(Left::take) {
+        if let Some((left, ago)) = lock(&self.shared.left_off).take().map(Left::take) {
             w.set_left_off(left, ago);
         }
         let asking = Asking {
@@ -216,7 +215,8 @@ impl Engine {
             );
             return;
         }
-        // A root the journal answered for was not walked, so the walk report would miss it.
+        // A root the journal answered for was not walked, so the walk report would miss it. It is
+        // of what was walked: not of the shares, which are checked later, nor of what is skipped.
         let full = found.answered_roots.is_empty() && !found.walked_roots.is_empty();
         let mut report = CatchUpReport::from(&found);
         // Under the tiny profile the changes go to the live layer over its file.

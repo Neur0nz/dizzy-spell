@@ -289,7 +289,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
                 behind: c.behind,
                 start: self.w.checks.start_of(t).0,
                 used: c.used,
-                full: c.full,
+                full: c.full.filter(|_| !self.w.checks.unfinished(t)),
                 every,
             })
             .collect();

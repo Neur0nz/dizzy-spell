@@ -1,6 +1,6 @@
 //! Long walks, of a whole root or share, beside the watcher's thread.
 
-use super::catch_up::send_found;
+use super::catch_up::{send_found, Found};
 use super::checks::{Check, CheckNow};
 use super::handle::wake_event;
 use super::run::Run;
@@ -8,6 +8,7 @@ use super::watches::{add_watches, Watches, PER_FOLDER};
 use super::WatchStats;
 use crate::apply::{send_walk, Closed, Sink};
 use crate::list::Rules;
+use crate::path::components;
 use crate::walk::{walk_normalised, walk_parts, Baseline, Hook, Seen, WalkOptions, Walked};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -73,10 +74,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         let (skips, baseline) = match why {
             Why::Tree => (false, None),
             Why::Rescan { full, .. } => (!full, None),
-            Why::Check { every, .. } => {
-                let checks = &self.w.checks;
-                (checks.skips && !every, checks.baseline.clone())
-            }
+            Why::Check { .. } => (self.w.checks.skips, self.w.checks.baseline.clone()),
         };
         let part = rules.net.any_under(&tree).then_some(self.part);
         let walked = self.many_on_the_side(move |answer| {
@@ -127,6 +125,12 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
                 self.walked_whole(one);
                 // The walk reads what these heard of before it.
                 self.lists.retain(|d| !d.starts_with(&t));
+                if self.w.rules.net.any_under(&t) {
+                    // Cut short, the next start lists what this did not get to. An index that
+                    // ended ends the walk as well.
+                    let all = Found::AllUnlisted(components(&t));
+                    let _ = send_found(&*self.sink, &all).and_then(|()| self.keep_listed());
+                }
                 self.walk_aside(t, Why::Tree, Vec::new());
             } else {
                 now.push(t);
@@ -175,8 +179,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             // What was sent since it began is no longer as the baseline holds it.
             self.w.checks.baseline = None;
             let (tree, gone) = (tree.clone(), std::mem::take(&mut gone));
-            let every = matches!(why, Why::Check { every: true, .. });
-            self.w.checks.wait(Check { tree, gone, every }, true);
+            self.w.checks.wait(Check { tree, gone }, true);
         }
         for p in &gone {
             // The walk may have put it back: its folder is listed now, however lately it was.
@@ -190,8 +193,13 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         match why {
             Why::Tree => {}
             Why::Rescan { full, began } => self.rescanned(&tree, full, began, whole)?,
-            Why::Check { began, .. } if !again => {
-                self.w.checks.set(&tree, CheckNow::Done);
+            Why::Check { began } if !again => {
+                let now = if whole {
+                    CheckNow::Done
+                } else {
+                    CheckNow::Partly
+                };
+                self.w.checks.set(&tree, now);
                 // Where the index keeps when folders were listed, its full listing began before.
                 self.rescanned(&tree, !self.w.checks.skips, began, whole)?;
             }
@@ -247,8 +255,8 @@ pub(super) enum Why {
     /// The rescan of a share, begun at a time (Unix seconds): listing every folder, or only
     /// what changed.
     Rescan { full: bool, began: i64 },
-    /// The check of a share after a start (`checks`): `Check::every`.
-    Check { began: i64, every: bool },
+    /// The check of a share after a start (`checks`).
+    Check { began: i64 },
 }
 
 /// How long a long walk of a share goes on before what it found is sent: the most that is lost

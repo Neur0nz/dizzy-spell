@@ -1,5 +1,6 @@
 //! The note a clean shutdown leaves beside the saved index of how the shares were followed
-//! until then, so that a start soon after need not check them (`ingest::LeftOff`).
+//! until then, so that a start soon after need not check them, and any start lists what this
+//! run had heard of and not listed (`ingest::LeftOff`).
 
 use crate::{path_of, Engine};
 use index_core::TinyLive;
@@ -155,6 +156,7 @@ mod tests {
         b.extend_from_slice(&(path.len() as u32).to_le_bytes());
         b.extend_from_slice(path);
         b.extend_from_slice(&60u64.to_le_bytes());
+        b.push(0);
         b.extend_from_slice(&0u32.to_le_bytes());
         LeftOff::decode(&b).unwrap()
     }

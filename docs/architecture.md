@@ -120,16 +120,18 @@ to seek there takes up to about a second.
   and the check lists only folders whose own time moved since, and those that hold folders. What
   it finds is applied every 20 seconds, so a check cut short goes on from there at the next
   start. A folder that failed, or a share that was offline, has no time and is tried again without
-  the rest being read again.
+  the rest being read again. A file written in place does not move its folder's time: a folder the
+  watcher hears of while its share waits has its kept time forgotten, and all of the share where
+  events were lost.
   - Everything is listed when the last full listing is too old (14 days with the default
     settings), was made under other settings, or was never recorded. The tiny layout records none,
     so it always lists everything. The status panel says which it was.
   - After a break of up to 5 minutes (`SHORT_BREAK`) the shares are not checked at all: at a
     clean shutdown the engine leaves a note beside the index (`engine/src/left_off.rs`) of the
-    shares that were up to date and the folders with changes it had not saved, and only those
-    folders are listed (after a longer break too, since a file written in place does not change
-    its folder's time). A file changed there by another computer in that gap shows at the next rescan. On
-    Linux a share is walked in any case, since its folders are watched or polled one by one.
+    shares that were up to date and the folders still to be listed, and only those folders are
+    listed. A file changed there by another computer in that gap shows at the next rescan. After a
+    longer break the note only adds its folders to the check. On Linux a share is walked in any
+    case, since its folders are watched or polled one by one.
 - **Shares** (`net.rs`, `smb.rs`, `smbwalk`). Many listings in flight, fewer when the server
   pushes back; what an unreachable server held stays in the index. On Windows our own client lists
   them, and hands over to Windows' client by itself where a server drops it, goes silent or fails

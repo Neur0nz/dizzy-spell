@@ -749,7 +749,9 @@ impl Engine {
         if let Some(l) = lock(&self.shared.pretend_left).take() {
             left = Some(left_off::Left::now(l));
         }
-        if let Some(left) = left {
+        // One not used yet is as good for the next start.
+        let unused = lock(&self.shared.left_off).take();
+        if let Some(left) = left.or(unused) {
             self.leave_off(left);
         }
         drop(lock(&self.shared.tiny_layer).take());

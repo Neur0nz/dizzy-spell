@@ -186,7 +186,8 @@ impl Reach {
 
 /// Whether the share's check after the start is behind it, or it had none.
 fn checked(s: &ShareNow) -> bool {
-    s.start.is_none_or(|c| c.now == CheckNow::Done)
+    s.start
+        .is_none_or(|c| matches!(c.now, CheckNow::Done | CheckNow::Partly))
 }
 
 /// One line of the places: a place the index covers, or a share mounted inside one.
@@ -415,12 +416,11 @@ pub fn fresh_words(
     };
     let mut parts = Vec::new();
     match s.start {
-        Some(c) if c.now != CheckNow::Done => parts.push(check_words(c)),
+        Some(c) if !checked(s) => parts.push(check_words(c)),
         _ if catching_up => parts.push("catching up".into()),
         _ => parts.push("watched".into()),
     }
-    // The time is that of a full reading that may not have ended before the share's check has.
-    if let Some(full) = s.full.filter(|_| checked(s)) {
+    if let Some(full) = s.full {
         parts.push(format!("fully listed {}", when_lower(full)));
     }
     if !checked(s) {
@@ -451,6 +451,7 @@ fn check_words(c: StartCheck) -> String {
                 CheckNow::Waiting => "waiting to be checked for changes",
                 CheckNow::Running => "being checked for changes, and for folders not read yet",
                 CheckNow::Done => "checked for changes at the start",
+                CheckNow::Partly => "checked at the start, but not all of it could be read",
             }
             .into()
         }
@@ -464,6 +465,7 @@ fn check_words(c: StartCheck) -> String {
         CheckNow::Waiting => "waiting to be read in full",
         CheckNow::Running => "being read in full",
         CheckNow::Done => "read in full at the start",
+        CheckNow::Partly => "read at the start as far as it could be",
     };
     format!("{doing}, as {why}")
 }
@@ -799,10 +801,10 @@ pub fn failure_words(f: &engine::FolderFailure, now: Instant) -> String {
     }
 }
 
-/// When the index's shares were last listed in full, in words. Nothing while one is still to be
-/// checked after the start, which may be what is left of that listing.
+/// When the index's shares were last listed in full, in words. Nothing while that may not be
+/// over for one of them (`ShareNow::full`).
 pub fn full_listing_words(o: &Overview) -> Option<String> {
-    if !o.shares.iter().all(checked) {
+    if o.shares.iter().any(|s| s.full.is_none()) {
         return None;
     }
     let f = o.full_listing?;
@@ -1353,7 +1355,6 @@ mod tests {
             every: Some(Duration::from_secs(3 * 86_400)),
             behind: Duration::from_secs(behind),
             start: Some(StartCheck { how, now: state }),
-            full: Some(1_764_000_000).filter(|_| state != CheckNow::Done),
             ..ShareNow::default()
         };
         let old = CheckHow::Everything(EverythingWhy::Old);

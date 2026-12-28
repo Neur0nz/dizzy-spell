@@ -49,7 +49,7 @@ pub struct ShareNow {
     /// How long before `rescanned` that was: it was walked in an earlier run, and not since.
     pub behind: Duration,
     pub used: Option<Instant>,
-    /// When its last full listing began (Unix seconds).
+    /// When its last full listing began (Unix seconds), once that is over.
     pub full: Option<i64>,
     /// How often it is walked again while in use (`WatchOptions::share_rescan`); `None` when
     /// shares are not rescanned.

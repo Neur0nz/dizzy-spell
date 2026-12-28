@@ -677,6 +677,7 @@ impl Target for TinyLive {
     fn restart_full_listing(&mut self, _full: crate::FullListing) -> bool {
         false
     }
+    fn forget_listed_under(&mut self, _top: FolderId) {}
     /// What the layer holds is not saved until a new file is written, which keeps the times.
     fn publish_listed(&mut self) {}
     fn folder_epoch(&self) -> u64 {

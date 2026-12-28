@@ -89,6 +89,16 @@ impl ListedTimes {
         true
     }
 
+    /// The folders with a time.
+    pub(crate) fn folders(&self) -> impl Iterator<Item = FolderId> + '_ {
+        let made = self.chunks.iter().enumerate();
+        made.filter_map(|(k, c)| Some((k, c.as_ref()?)))
+            .flat_map(|(k, c)| {
+                let set = (0..CHUNK).filter(|&i| c[i] != 0);
+                set.map(move |i| (k * CHUNK + i) as FolderId)
+            })
+    }
+
     /// The saved form, as u32 words: a version (1), whether there is a full listing, its time
     /// and settings key as two words each (low first), the number of chunks made, their
     /// indices in order, then each chunk's 1,024 times. Empty when there is nothing to keep,

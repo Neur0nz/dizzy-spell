@@ -219,8 +219,11 @@ pub struct CatchUp {
 pub(super) enum Found {
     Walk(Arc<Walked>),
     List(Arc<Listing>),
-    /// The folder at these names could not be listed.
+    /// The folder at these names could not be listed, or is to be: the time kept for it says
+    /// nothing.
     Unlisted(Vec<Vec<u8>>),
+    /// As `Unlisted`, for the folder and all beneath it.
+    AllUnlisted(Vec<Vec<u8>>),
 }
 
 /// Remove the entry at `p` from the index behind `sink`, with everything below it.
@@ -242,6 +245,10 @@ pub(super) fn send_found(sink: &dyn Sink, f: &Found) -> Result<(), Closed> {
         Found::Unlisted(c) => send_retry(sink, || {
             let c = c.clone();
             Box::new(move |w: &mut dyn Target| crate::apply::forget_listed(w, &c))
+        }),
+        Found::AllUnlisted(c) => send_retry(sink, || {
+            let c = c.clone();
+            Box::new(move |w: &mut dyn Target| crate::apply::forget_listed_under(w, &c))
         }),
     }
 }

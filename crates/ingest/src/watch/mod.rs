@@ -83,7 +83,7 @@ use shares::rescan_millis;
 use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -572,11 +572,10 @@ impl Watcher {
         let thread = std::thread::Builder::new()
             .name("dizzy-watch".into())
             .spawn(move || {
+                // Its way to the writer is closed before it is told to stop.
                 let sent = run.run().is_ok();
-                if run.stop.load(Relaxed) {
-                    let left = run.left_off(sent);
-                    *run.left.lock().unwrap() = left;
-                }
+                let left = run.left_off(sent);
+                *run.left.lock().unwrap() = left;
             })
             .expect("spawning the watcher thread");
         WatchHandle {

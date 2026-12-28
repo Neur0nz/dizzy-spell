@@ -408,8 +408,8 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
                 }
                 // A root stays itself even when it cannot be read now: its parent is not ours
                 // to walk.
-                let p = if let Some(c) = self.w.checks.waiting_for(p) {
-                    c.tree.clone()
+                let p = if let Some(share) = self.share_to_check(p) {
+                    share
                 } else if p.is_dir() || self.w.roots.contains(p) {
                     p.clone()
                 } else {
@@ -421,12 +421,13 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
     }
 
     /// Send what the gathered events ask for. When the writer ends first, the folders are still
-    /// in `lists`, for `left_off`.
+    /// in `lists` and `trees`, for `left_off`.
     pub(super) fn flush(&mut self) -> Result<(), Closed> {
-        let lists = self.lists.clone();
+        let (lists, trees) = (self.lists.clone(), self.trees.clone());
         let sent = self.flush_now();
         if sent.is_err() {
             self.lists.extend(lists);
+            self.trees.extend(trees);
         }
         sent
     }

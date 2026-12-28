@@ -118,6 +118,13 @@ pub(crate) fn forget_listed(w: &mut dyn Target, comps: &[Vec<u8>]) {
     }
 }
 
+/// As `forget_listed`, for the folder and all beneath it: what changed there is not known.
+pub(crate) fn forget_listed_under(w: &mut dyn Target, comps: &[Vec<u8>]) {
+    if let Some(id) = resolve(w, comps) {
+        w.forget_listed_under(id);
+    }
+}
+
 /// The folder at `comps`, in the writer's working state.
 fn resolve(w: &dyn Target, comps: &[Vec<u8>]) -> Option<FolderId> {
     let mut f = ROOT;
