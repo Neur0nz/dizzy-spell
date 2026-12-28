@@ -293,8 +293,8 @@ pub(crate) fn notice(app: &App, room: f32) -> Option<El<'_>> {
     } else {
         t.ink
     };
-    let words = fit_text(&data::shown(said), room, crate::bar::text());
-    Some(crate::bar::note(words, ink))
+    let size = crate::bar::text();
+    Some(fit_label(t, &data::shown(said), room, size, ink))
 }
 
 /// The search window's bottom bar (the summon window's too): the status, the results, the
@@ -372,17 +372,17 @@ pub(crate) fn footer(app: &App) -> El<'_> {
     let note = if let Some(e) = &app.run.error {
         let quoted = sans_width("\u{201c}\u{201d}: ", c);
         let word_room = (cap - quoted - sans_width(e.reason, c)).max(48.0);
-        let word = fit_text(&data::shown(&e.word), word_room, c);
+        let whole = data::shown(&e.word);
+        let word = fit_text(&whole, word_room, c);
+        let said = |word: &str| format!("\u{201c}{word}\u{201d}: {}", e.reason);
+        let cut = (word != whole).then(|| said(&whole).into());
         // A filter still being typed is no mistake yet: what it takes is a hint.
         let ink = if app.line.completes(&e.word) {
             t.ink_muted
         } else {
             t.danger
         };
-        Some(bar::note(
-            format!("\u{201c}{word}\u{201d}: {}", e.reason),
-            ink,
-        ))
+        Some(whole_over(t, bar::note(said(&word), ink), cut))
     } else if let Some(said) = notice(app, cap) {
         Some(said)
     } else if app.summon {
@@ -391,7 +391,7 @@ pub(crate) fn footer(app: &App) -> El<'_> {
     } else {
         // Why the selected top hit is one, in words.
         app.why_line()
-            .map(|why| bar::note(fit_text(&why, cap, c), t.ink_muted))
+            .map(|why| fit_label(t, &why, cap, c, t.ink_muted))
     };
 
     // Two key hints stay on screen: the primary action, and the menu of what the window does.

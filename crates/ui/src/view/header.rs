@@ -179,6 +179,7 @@ fn title(app: &App, c: &Cell, high: f32) -> El<'static> {
         c.w
     };
     let words = cut_text(f.title, room, Cut::End, |s| sans_width(s, size));
+    let whole = (words != f.title).then_some(f.title.into());
     // In the button's ink, which darkens under the pointer.
     let words = text(words).size(size).font(sans()).wrapping(Wrapping::None);
     let arrow = sorted.then(|| {
@@ -229,7 +230,8 @@ fn title(app: &App, c: &Cell, high: f32) -> El<'static> {
             .held(lifted.then_some(Interaction::Grabbing))
             .into()
     };
-    mouse_area(title)
+    // A title that is cut is whole in its tooltip.
+    mouse_area(whole_over(t, title, whole))
         .on_right_press(Message::HeaderMenu(Some(column)))
         .into()
 }

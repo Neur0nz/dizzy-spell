@@ -117,6 +117,10 @@ same but for a `query` of 18:
 Line height is Iced's default, 1.3 times the size. Text does not wrap in rows; long names are
 cut in the middle, long folders at the start and the other columns at the end.
 
+What is cut is whole in a tooltip over it (`whole_over`, `crates/ui/src/tip.rs`), once the mouse has
+come to rest on it for 350 ms; what shows whole has none. It opens only for a pointer that moved, so
+results that come under one lying still open nothing, and a press, a key or the wheel closes it.
+
 Letters are drawn as Windows draws them, on every system. Up to 16 pixels, where the font asks for it
 (IBM Plex does), they are fitted to the rows of pixels and smoothed only from side to side, by an
 LCD's stripes where the system does so; larger ones are smoothed both ways. Their coverage is

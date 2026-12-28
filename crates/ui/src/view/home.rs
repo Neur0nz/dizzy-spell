@@ -160,7 +160,12 @@ pub(crate) fn home(app: &App, width: f32) -> El<'_> {
                     let name = fit_text(&name, name_room, sz.body);
                     let name = label(data::name_shown(&name).into_owned(), sz.body, t.ink);
                     let folder = o.path.parent().map(data::place_path).unwrap_or_default();
-                    let folder = folder_label(&data::shown(&folder), folder_room, t.ink_faint);
+                    let folder = folder_label(
+                        t,
+                        data::shown(&folder).into_owned(),
+                        folder_room,
+                        t.ink_faint,
+                    );
                     let (name_end, folder_end) = if above {
                         (Some(when), None)
                     } else {
@@ -169,7 +174,7 @@ pub(crate) fn home(app: &App, width: f32) -> El<'_> {
                     let content = two_lines(
                         picture,
                         (name.font(font).into(), name_end),
-                        (folder.into(), folder_end),
+                        (folder, folder_end),
                     );
                     list = list.push(line(i, on, content));
                     continue;
