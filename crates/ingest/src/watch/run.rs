@@ -64,6 +64,8 @@ pub(super) struct Run<S: Sink> {
     pub(super) shown: Arc<Mutex<Vec<ShareNow>>>,
     /// What `WatchHandle::journals_now` reads.
     pub(super) journals: Arc<Mutex<Vec<crate::JournalNow>>>,
+    /// Shares whose events were lost (`missed_events`).
+    pub(super) missed: BTreeSet<PathBuf>,
     /// What `WatchHandle::stop` returns.
     pub(super) left: Arc<Mutex<Option<LeftOff>>>,
     /// How long a part of a share's walk takes (`PART`).
@@ -104,6 +106,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             marks: Marks::default(),
             shown: Arc::default(),
             journals: Arc::default(),
+            missed: BTreeSet::new(),
             left: Arc::default(),
             part: PART,
         }
@@ -308,12 +311,18 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         let ev = match ev {
             Ok(ev) => ev,
             Err(e) => {
+                // One of a share's own folder tells that the share went, not that events did.
+                let own = e.paths.iter().all(|p| self.shares.contains_key(p));
+                if e.paths.is_empty() || !own {
+                    self.missed_events(&e.paths);
+                }
                 self.lost(&e.paths);
                 self.watch_lost(&e.paths);
                 return;
             }
         };
         if ev.need_rescan() {
+            self.missed_events(&ev.paths);
             self.lost(&ev.paths);
             return;
         }
@@ -408,9 +417,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
                 }
                 // A root stays itself even when it cannot be read now: its parent is not ours
                 // to walk.
-                let p = if let Some(share) = self.share_to_check(p) {
-                    share
-                } else if p.is_dir() || self.w.roots.contains(p) {
+                let p = if p.is_dir() || self.w.roots.contains(p) {
                     p.clone()
                 } else {
                     p.parent().map_or(p.clone(), Path::to_path_buf)
@@ -442,6 +449,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             let roots = self.w.roots.iter().filter(|r| !waiting.contains(r));
             self.trees.extend(roots.cloned());
         }
+        self.forget_missed()?;
         self.leave_to_checks()?;
         let mut seen = HashMap::new();
         let trees = self

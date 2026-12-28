@@ -90,6 +90,9 @@ pub(super) struct Checks {
     how: Option<CheckHow>,
     /// Shares that were out of reach at the start: checked, not walked whole, once they are back.
     owed: Vec<PathBuf>,
+    /// Shares not read whole since the start: a full listing begun then or before may not be over
+    /// for them.
+    unfinished: BTreeSet<PathBuf>,
     /// How each share was treated, and how long before the start it was last walked when it was
     /// not walked since.
     starts: BTreeMap<PathBuf, (StartCheck, Duration)>,
@@ -122,6 +125,7 @@ impl Checks {
         let now = CheckNow::Waiting;
         let start = (StartCheck { how, now }, Duration::ZERO);
         self.starts.insert(c.tree.clone(), start);
+        self.unfinished.insert(c.tree.clone());
         if next {
             self.waiting.push_front(c);
         } else {
@@ -146,11 +150,15 @@ impl Checks {
             .map_or((None, Duration::ZERO), |(s, behind)| (Some(*s), *behind))
     }
 
-    /// Whether the last full listing may not be over for the share at `t`, as far as this start
-    /// knows.
+    /// Whether the index's full listing may not be over for the share at `t`.
     pub(super) fn unfinished(&self, t: &Path) -> bool {
-        let now = self.start_of(t).0.map(|s| s.now);
-        now.is_some_and(|n| n != CheckNow::Done) || self.owed.iter().any(|o| t.starts_with(o))
+        let across = |o: &PathBuf| t.starts_with(o) || o.starts_with(t);
+        self.unfinished.iter().any(across)
+    }
+
+    /// Everything in `tree` that the index had no time for was listed.
+    pub(super) fn read_whole(&mut self, tree: &Path) {
+        self.unfinished.retain(|t| !t.starts_with(tree));
     }
 
     /// Of the shares, only those that `keep` holds for are still to be checked.
@@ -242,6 +250,7 @@ impl Watcher {
             self.checks.starts.insert(t.clone(), (start, behind));
             self.checks.again.extend(l.again.iter().cloned());
         }
+        self.checks.unfinished.extend(away.iter().cloned());
         self.checks.owed = away;
         shares
     }
@@ -347,47 +356,45 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         self.walk_aside(tree, Why::Check { began }, gone);
     }
 
-    /// The share `p` is on, when that is being checked or waits for it.
-    pub(super) fn share_to_check(&mut self, p: &Path) -> Option<PathBuf> {
-        if let Some(c) = self.w.checks.waiting_for(p) {
-            return Some(c.tree.clone());
+    /// Events of `paths` were lost: what changed on the shares they concern is not known, nor
+    /// told by the times of the folders. Without a path of ours, that is every share.
+    pub(super) fn missed_events(&mut self, paths: &[PathBuf]) {
+        let all = !paths.iter().any(|p| self.w.under_roots(p));
+        let hit = |t: &&PathBuf| all || paths.iter().any(|p| p.starts_with(t) || t.starts_with(p));
+        let hit: Vec<PathBuf> = self.shares.keys().filter(hit).cloned().collect();
+        self.missed.extend(hit);
+    }
+
+    /// Have the index forget when it listed the folders of the shares whose events were lost, so
+    /// that each is listed again, at the next start if the app is closed before that. Those of a
+    /// walk under way are forgotten after it, as what it still sends brings times with it.
+    pub(super) fn forget_missed(&mut self) -> Result<(), Closed> {
+        let missed = self.missed.iter().filter(|t| !self.walked_aside(t));
+        let missed: Vec<PathBuf> = missed.cloned().collect();
+        for t in &missed {
+            send_found(&*self.sink, &Found::AllUnlisted(components(t)))?;
         }
-        let a = self.aside.as_ref()?;
-        let on = matches!(a.why, Why::Check { .. }) && p.starts_with(&a.tree);
-        on.then(|| a.tree.clone())
+        if !missed.is_empty() {
+            self.keep_listed()?;
+        }
+        self.missed.retain(|t| !missed.contains(t));
+        Ok(())
     }
 
     /// Leave what is to be read on the shares that wait for their check to that: it lists the
-    /// folders it has no time for. A whole share is to be read where events of it were lost.
+    /// folders it has no time for.
     pub(super) fn leave_to_checks(&mut self) -> Result<(), Closed> {
-        if !self.w.checks_wait() {
-            return Ok(());
-        }
-        let mut told = false;
-        let waits = |p: &&PathBuf| self.w.checks.waits(p);
-        let read: Vec<PathBuf> = self
-            .trees
-            .iter()
-            .chain(&self.lists)
-            .filter(waits)
-            .cloned()
-            .collect();
-        for p in read {
-            if self.w.checks.skips {
-                let share = self.w.checks.waiting.iter().any(|c| c.tree == p);
-                let c = components(&p);
-                let found = match share && self.trees.contains(&p) {
-                    true => Found::AllUnlisted(c),
-                    false => Found::Unlisted(c),
-                };
-                send_found(&*self.sink, &found)?;
-                told = true;
+        let both = self.trees.iter().chain(&self.lists);
+        let read: Vec<PathBuf> = both.filter(|p| self.w.checks.waits(p)).cloned().collect();
+        if self.w.checks.skips && !read.is_empty() {
+            for p in &read {
+                send_found(&*self.sink, &Found::Unlisted(components(p)))?;
             }
-            self.lists.remove(&p);
-            self.trees.remove(&p);
-        }
-        if told {
             self.keep_listed()?;
+        }
+        for p in &read {
+            self.lists.remove(p);
+            self.trees.remove(p);
         }
         Ok(())
     }
@@ -408,13 +415,12 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
     /// there is nothing to say that a start needs.
     pub(super) fn left_off(&mut self, sent: bool) -> Option<LeftOff> {
         let began = Instant::now();
-        let mut lost = false;
         while let Ok(ev) = self.w.rx.try_recv() {
-            self.note(ev);
             if began.elapsed() >= LAST_EVENTS {
-                lost = true;
+                self.missed_events(&[]);
                 break;
             }
+            self.note(ev);
         }
         // What this program took off the disk and the watcher did not take out yet.
         for p in std::mem::take(&mut *self.w.gone.lock().unwrap()) {
@@ -423,7 +429,6 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         if self.w.places.lock().unwrap().is_some() {
             return None;
         }
-        lost |= self.rescan || self.catch_up;
         self.lists.extend(self.w.paces.lock().unwrap().waits());
         self.refresh_shares();
         let now = Instant::now();
@@ -437,8 +442,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             let again = self.lists.iter().chain(&self.trees);
             let again = again.filter(|d| d.starts_with(t)).take(MOST_NAMED + 1);
             let mut again: Vec<PathBuf> = again.cloned().collect();
-            let lost =
-                lost || again.len() > MOST_NAMED || self.trees.iter().any(|w| t.starts_with(w));
+            let lost = self.missed.contains(t) || again.len() > MOST_NAMED;
             if lost {
                 again.clear();
             }
@@ -849,6 +853,13 @@ mod tests {
         p.end();
     }
 
+    /// The system's queue of events ran over.
+    #[cfg(target_os = "linux")]
+    fn lose_events(run: &mut Run<Live>) {
+        let lost = notify::Event::new(notify::EventKind::Other);
+        run.note(Ok(lost.set_flag(notify::event::Flag::Rescan)));
+    }
+
     /// Write `f` in place, which leaves its folder's time as it is.
     #[cfg(target_os = "linux")]
     fn write_in_place(f: &Path) {
@@ -875,8 +886,10 @@ mod tests {
 
         let (mut run, _) = p.start(&ix, None);
         write_in_place(&p.nas.join("b/y"));
-        run.trees.insert(p.nas.clone());
+        lose_events(&mut run);
         run.flush().unwrap();
+        // The local root's own walk.
+        run.settle().unwrap();
         assert!(run.trees.is_empty() && run.aside.is_none(), "one reading");
         check_all(&mut run);
         assert_eq!((size("b/y"), skipped(&run)), (4, 0));
@@ -892,7 +905,7 @@ mod tests {
             let was = size("b/y") as usize;
             std::fs::write(&f, vec![b'5'; was + 1]).unwrap();
             let held = crate::net::Held::new(&p.nas.join("b"));
-            run.trees.insert(p.nas.clone());
+            lose_events(&mut run);
             run.flush().unwrap();
             if let Some(a) = &run.aside {
                 a.cancel.store(true, Relaxed);
@@ -915,7 +928,7 @@ mod tests {
         let ix = p.first();
         let (mut run, _) = p.start(&ix, None);
         check_all(&mut run);
-        run.rescan = true;
+        lose_events(&mut run);
         let left = run.left_off(true).unwrap();
         assert_eq!(LeftOff::decode(&left.encode()), Some(left.clone()));
         drop(run);
@@ -953,15 +966,48 @@ mod tests {
             assert_eq!(full(&run).is_some(), !fails);
             let now = started(&run, &p.nas).unwrap().now;
             assert_eq!(now == CheckNow::Partly, fails);
-            run.w.checks.starts.clear();
+            if !fails {
+                continue;
+            }
+            // Nor while it is walked whole, until a walk reads everything.
+            run.trees.insert(p.nas.clone());
+            run.flush().unwrap();
+            assert_eq!(full(&run), None, "being walked");
+            run.settle().unwrap();
+            assert_eq!(full(&run), None, "fails still");
+            crate::net::FAULTS
+                .lock()
+                .unwrap()
+                .retain(|(f, _)| *f != bad);
+            run.rescan_share(&p.nas);
+            run.settle().unwrap();
             assert!(full(&run).is_some());
-            run.w.checks.owed.push(p.nas.clone());
-            assert_eq!(full(&run), None, "out of reach");
+            run.w.checks.unfinished.insert(p.nas.clone());
+            assert_eq!(full(&run), None, "out of reach at the start");
         }
-        crate::net::FAULTS
-            .lock()
-            .unwrap()
-            .retain(|(f, _)| *f != bad);
+        p.end();
+    }
+
+    /// A share that goes out of reach and is walked in vain has no events lost: the next start
+    /// reads only what changed.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_share_out_of_reach_is_not_read_in_full_at_the_next_start() {
+        let p = Place::new(&["a/x", "b/y"]);
+        let ix = p.first();
+        let (mut run, _) = p.start(&ix, None);
+        check_all(&mut run);
+        run.trees.insert(p.nas.clone());
+        let left = run.left_off(true).unwrap();
+        assert!(!left.shares[0].lost && left.shares[0].walked_ago.is_none());
+        let held = crate::net::Held::new(&p.nas);
+        run.flush().unwrap();
+        run.aside.as_ref().unwrap().cancel.store(true, Relaxed);
+        drop(held);
+        drop(run);
+        let (mut run, _) = p.start(&ix, Some(left));
+        check_all(&mut run);
+        assert_eq!(skipped(&run), 2);
         p.end();
     }
 

@@ -41,6 +41,11 @@ impl Watcher {
         let wait = &mut self.opt.walk.outage_wait;
         *wait = (*wait).min(crate::walk::WATCHER_OUTAGE_WAIT);
         self.caught_up = true;
+        let left = self.checks.left_off.take();
+        if let (Some((left, _)), Some(ix)) = (&left, index) {
+            // A writer that ended ends the start as well.
+            let _ = self.forget_unlisted(left, ix);
+        }
         // Good for this catch-up only: what it sends changes the index.
         let baseline = self.baseline.take();
         if mark.is_some() {
@@ -71,11 +76,6 @@ impl Watcher {
                 full_listing: None,
                 found: Vec::new(),
             };
-        }
-        let left = self.checks.left_off.take();
-        if let (Some((left, _)), Some(ix)) = (&left, index) {
-            // A writer that ended ends the start as well.
-            let _ = self.forget_unlisted(left, ix);
         }
         let put_off = self.put_off_shares(&plan.walk, left.as_ref());
         plan.retain_walk(|r| !put_off.iter().any(|p| p == r));

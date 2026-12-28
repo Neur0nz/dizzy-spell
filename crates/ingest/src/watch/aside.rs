@@ -1,6 +1,6 @@
 //! Long walks, of a whole root or share, beside the watcher's thread.
 
-use super::catch_up::{send_found, Found};
+use super::catch_up::send_found;
 use super::checks::{Check, CheckNow};
 use super::handle::wake_event;
 use super::run::Run;
@@ -8,7 +8,6 @@ use super::watches::{add_watches, Watches, PER_FOLDER};
 use super::WatchStats;
 use crate::apply::{send_walk, Closed, Sink};
 use crate::list::Rules;
-use crate::path::components;
 use crate::walk::{walk_normalised, walk_parts, Baseline, Hook, Seen, WalkOptions, Walked};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -125,12 +124,6 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
                 self.walked_whole(one);
                 // The walk reads what these heard of before it.
                 self.lists.retain(|d| !d.starts_with(&t));
-                if self.w.rules.net.any_under(&t) {
-                    // Cut short, the next start lists what this did not get to. An index that
-                    // ended ends the walk as well.
-                    let all = Found::AllUnlisted(components(&t));
-                    let _ = send_found(&*self.sink, &all).and_then(|()| self.keep_listed());
-                }
                 self.walk_aside(t, Why::Tree, Vec::new());
             } else {
                 now.push(t);
@@ -175,6 +168,9 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         else {
             return Ok(());
         };
+        if whole && !again {
+            self.w.checks.read_whole(&tree);
+        }
         if again {
             // What was sent since it began is no longer as the baseline holds it.
             self.w.checks.baseline = None;
