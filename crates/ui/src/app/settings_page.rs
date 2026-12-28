@@ -100,6 +100,10 @@ impl App {
         self.drop_menu();
         self.back = None;
         let was_open = std::mem::replace(&mut self.settings_open, true);
+        if !was_open {
+            crate::updates::opened();
+        }
+        self.settings_unsaid = settings::unsaid(self);
         // Another window may have changed them; a draft in progress stays.
         if self.settings.changes() == 0 && self.settings.applying.is_none() {
             let nav = std::mem::take(&mut self.settings.nav);
@@ -435,6 +439,13 @@ impl App {
                 );
             }
             settings::Msg::Rebuild => return self.rebuild(),
+            settings::Msg::CheckForUpdates => {
+                self.settings_unsaid.0 = crate::updates::Check::Looking;
+                return blocking(crate::updates::look, |()| {
+                    Message::Settings(settings::Msg::UpdatesChecked)
+                });
+            }
+            settings::Msg::UpdatesChecked => self.settings_unsaid = settings::unsaid(self),
             settings::Msg::Inside(e) => return self.edit_inside(e),
             settings::Msg::InsideOffered(folders) => self.inside_offered(folders),
             settings::Msg::InsideSaved(r) => self.inside_saved(r),
