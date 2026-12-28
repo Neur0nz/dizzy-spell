@@ -348,7 +348,7 @@ mod tests {
         assert!(drawn(&mut app), "nothing is counted any more");
         assert!(!drawn(&mut app));
         // An update came in that no message told of.
-        app.settings_unsaid.0 = Some("0.0.1".into());
+        app.settings_unsaid.0 = crate::updates::Check::Ready("0.0.1".into());
         assert!(drawn(&mut app) && !drawn(&mut app));
         app.away = true;
         assert_eq!(app.inside_every(), None);

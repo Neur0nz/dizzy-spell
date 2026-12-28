@@ -13,6 +13,8 @@ pub mod backswipe;
 mod bar;
 mod bottom_sheet;
 mod crash;
+#[cfg(not(target_os = "android"))]
+mod curl;
 mod deeds;
 mod desk;
 mod drive;
@@ -531,7 +533,7 @@ pub struct App {
     pub live_details: bool,
     pub settings: settings::Settings,
     /// What Settings last read as it was drawn (`settings::unsaid`).
-    settings_unsaid: (Option<String>, u64),
+    settings_unsaid: (updates::Check, u64),
     /// The keyboard layouts and the two-layout search's pairs.
     pub keyboards: Keyboards,
     /// Which reading of the query fills the list, and what the other one found.

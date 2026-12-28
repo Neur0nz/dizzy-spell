@@ -21,6 +21,7 @@ use crate::ease::Eases;
 use crate::icons::{self, Dot};
 use crate::places::{self, ShareState};
 use crate::tokens::{self as tk, Tokens};
+use crate::updates::{self, Check};
 use crate::view::{
     capitalized, cut_label, fill, hfill, hline, icon, icon_button, icon_button_of, kbd, key_hint,
     label, mid, sans_width, thin_scrollable, Cut, MARK,
@@ -83,6 +84,9 @@ pub enum Msg {
     PickInside(Option<PathBuf>),
     /// Build the index again.
     Rebuild,
+    /// Look for a newer version of the program.
+    CheckForUpdates,
+    UpdatesChecked,
     /// Make the drives' change journals larger.
     LengthenJournals,
     RaiseWatchLimit,
@@ -538,6 +542,7 @@ pub fn view(app: &App) -> El<'_> {
     body = body.push(measured(Section::Memory, memory_rows(app)));
 
     body = body.push(measured(Section::Troubleshooting, troubleshooting(app)));
+    body = body.push(measured(Section::About, about(app)));
     body = body.push(Space::new().height(tk::SPACE_XL));
     body = body.push(Space::new().height(tk::SPACE_XXL));
 
@@ -619,6 +624,13 @@ fn nav(app: &App) -> El<'_> {
                     )
                     .into()
             });
+            // And ends before the last section, which is no setting.
+            let item: El = match s {
+                Section::About => container(item)
+                    .padding(Padding::ZERO.top(tk::SPACE_LG))
+                    .into(),
+                _ => item,
+            };
             group.into_iter().chain(std::iter::once(item))
         });
     container(column(items).spacing(tk::SPACE_XXS))
@@ -1220,9 +1232,6 @@ fn hotkey(app: &App) -> El<'_> {
     if dizzy_beside().is_some() {
         rows.push(shells_row(app));
     }
-    if crate::updates::installed() {
-        rows.push(updates_row(app));
-    }
     boxed(t, section(t, Section::Summon, ""), rows)
 }
 
@@ -1307,40 +1316,67 @@ fn shells_row(app: &App) -> El<'_> {
     container(r).padding([tk::SPACE_MD, 0.0]).into()
 }
 
-/// What the page shows that no message tells of: the version that is ready to go in, and how
+/// What the page shows that no message tells of: where a look for a new version is at, and how
 /// many folders wait for the PC to be idle. It is asked for again while the page shows
 /// (`App::tick_settings`).
-pub(crate) fn unsaid(app: &App) -> (Option<String>, u64) {
+pub(crate) fn unsaid(app: &App) -> (Check, u64) {
     let waiting = app.engine.watch_stats().map_or(0, |w| {
         w.waiting_for_idle
             .load(std::sync::atomic::Ordering::Relaxed)
     });
-    (crate::updates::ready(), waiting)
+    (crate::updates::check(), waiting)
 }
 
-/// Updates for an installed copy: what is waiting, and a restart to take it now.
-fn updates_row(app: &App) -> El<'_> {
-    let t = app.tokens;
-    let (note, ready) = match unsaid(app).0 {
-        Some(v) => (format!("Version {v} is ready. It goes in when Dizzy Spell next quits or starts."), true),
-        None => ("Checked once a day. A new version downloads in the background and goes in when Dizzy Spell next quits or starts.".to_string(), false),
-    };
-    let mut r = row![column![
-        label("Updates", body(), t.ink),
-        note_text_owned(note, t.ink_faint)
-    ]
-    .spacing(tk::SPACE_XXS)
-    .width(Length::Fill)]
-    .spacing(tk::SPACE_SM)
-    .align_y(Alignment::Center);
-    if ready {
-        r = r.push(secondary(
-            t,
-            label("Restart now", caption(), t.ink),
-            Message::Shell(ForShell::RestartToUpdate),
-        ));
+/// What the page says of new versions, for a copy that updates itself (`installed`) or not.
+fn updates_words(check: &Check, installed: bool) -> String {
+    match check {
+        Check::Quiet if ANDROID => "This app has no access to the internet, so it cannot look \
+             for a new version itself."
+            .into(),
+        Check::Quiet if installed => "Looks for a new version once a day, downloads it in the \
+             background and puts it in when Dizzy Spell next quits or starts."
+            .into(),
+        Check::Quiet => "This copy does not update itself.".into(),
+        Check::Looking => "Looking for a new version\u{2026}".into(),
+        Check::Newest => "You\u{2019}re up to date.".into(),
+        Check::Out(v) => format!("Version {v} is out."),
+        Check::Downloading(v) => format!("Downloading version {v}\u{2026}"),
+        Check::Ready(v) => {
+            format!("Version {v} is ready. It goes in when Dizzy Spell next quits or starts.")
+        }
+        Check::Failed(why) => why.clone(),
     }
-    container(r).padding([tk::SPACE_MD, 0.0]).into()
+}
+
+/// The version of the program, whether there is a newer one, and the button that finds out or
+/// gets it.
+fn about(app: &App) -> El<'_> {
+    let t = app.tokens;
+    let check = &app.settings_unsaid.0;
+    let ink = match check {
+        Check::Quiet => t.ink_faint,
+        Check::Failed(_) => t.danger,
+        _ => t.ink_muted,
+    };
+    let words = note_text_owned(updates_words(check, updates::installed()), ink);
+    let browser = || Message::OpenLink(updates::NEWEST.to_string());
+    let button = match check {
+        _ if ANDROID => Some(("Open the newest release", browser())),
+        Check::Out(_) => Some(("Open the download page", browser())),
+        Check::Ready(_) => Some(("Restart now", Message::Shell(ForShell::RestartToUpdate))),
+        Check::Looking | Check::Downloading(_) => None,
+        Check::Quiet | Check::Newest | Check::Failed(_) => {
+            Some(("Check for updates", Message::Settings(Msg::CheckForUpdates)))
+        }
+    };
+    let button = button.map(|(name, msg)| secondary(t, label(name, caption(), t.ink), msg));
+    let version = action_row(
+        app,
+        format!("Dizzy Spell {}", updates::VERSION),
+        vec![words],
+        button.into_iter().collect(),
+    );
+    boxed(t, section(t, Section::About, ""), vec![version])
 }
 
 /// For when something is wrong: what draws the windows, where the settings and logs are, the
@@ -2643,6 +2679,8 @@ mod tests {
         s.raising = Some(Asking::Failed(format!("/etc/{long}/{long}: refused")));
         s.confirm_reset = true;
         s.inside = Some(stressed_inside(long));
+        app.settings_unsaid.0 =
+            Check::Failed(format!("GitHub could not be reached: {long}{long}."));
         app.status = Status::Ready {
             entries: 1,
             unsaved: None,

@@ -1,17 +1,16 @@
 //! The models that scanned pages are read with (`appcore::inside::Scans`): files fetched once a
 //! language is chosen, and kept beside the index of words.
 //!
-//! `curl` fetches them, which Windows and nearly every Linux desktop come with: so the app has no
-//! network code of its own for it, and trusts the certificates the system does. What came is checked against its SHA-256. A file put there by hand is taken as it is,
-//! for a computer that is not online.
+//! `curl` fetches them (`curl.rs`). What came is checked against its SHA-256. A file put there by
+//! hand is taken as it is, for a computer that is not online.
 
 use std::collections::HashMap;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::curl;
 use appcore::inside::{Language, Model};
 use sha2::{Digest, Sha256};
 
@@ -143,45 +142,21 @@ fn sum(path: &Path) -> io::Result<String> {
 
 /// Fetch from where the language's model is published.
 pub fn download(language: &Language, to: &Path) -> Result<(), String> {
-    #[cfg(windows)]
-    let mut curl = {
-        use std::os::windows::process::CommandExt;
-        // Windows' own, not another that the search for programs finds first.
-        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-        let mut c = Command::new(Path::new(&root).join(r"System32\curl.exe"));
-        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        c
-    };
-    #[cfg(not(windows))]
-    let mut curl = Command::new("curl");
+    let mut curl = curl::command();
     // By its name alone: some versions for Windows lose letters of a path that are not of the
     // system's code page.
     if let (Some(dir), Some(name)) = (to.parent(), to.file_name()) {
         curl.current_dir(dir).arg("--output").arg(name);
     }
-    curl.args(["--fail", "--silent", "--show-error", "--location"])
-        .args(["--proto", "=https", "--retry", "2"])
-        .args(["--connect-timeout", "20", "--max-time", "1200"])
+    curl.args(["--retry", "2", "--max-time", "1200"])
         // What it is published as has that size, so more is something else.
         .args(["--max-filesize", &language.bytes.to_string()])
-        .arg(language.url())
-        .stdin(Stdio::null())
-        .stdout(Stdio::null());
-    let out = curl.output().map_err(|e| match e.kind() {
-        io::ErrorKind::NotFound => "This needs the program curl, which is not installed".into(),
-        _ => format!("curl does not start: {e}"),
-    })?;
-    if out.status.success() {
-        return Ok(());
+        .arg(language.url());
+    match curl::run(curl) {
+        Ok(_) => Ok(()),
+        Err(curl::Failed::NotRun(why)) => Err(why),
+        Err(curl::Failed::Said(why)) => Err(format!("The download failed: {why}")),
     }
-    // "curl: (6) Could not resolve host: github.com"
-    let said = String::from_utf8_lossy(&out.stderr);
-    let why = said.lines().rfind(|l| !l.trim().is_empty());
-    let why = why.map(|l| l.strip_prefix("curl: ").unwrap_or(l).trim());
-    Err(format!(
-        "The download failed: {}",
-        why.unwrap_or("no reason given")
-    ))
 }
 
 #[cfg(test)]

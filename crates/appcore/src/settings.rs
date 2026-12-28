@@ -739,10 +739,11 @@ pub enum Section {
     Background,
     Memory,
     Troubleshooting,
+    About,
 }
 
 impl Section {
-    pub const ALL: [Section; 11] = [
+    pub const ALL: [Section; 12] = [
         Section::Summon,
         Section::Look,
         Section::Search,
@@ -754,6 +755,7 @@ impl Section {
         Section::Background,
         Section::Memory,
         Section::Troubleshooting,
+        Section::About,
     ];
 
     /// The page's last section.
@@ -772,11 +774,12 @@ impl Section {
             Section::Background => "Background work",
             Section::Memory => "Memory",
             Section::Troubleshooting => "Troubleshooting",
+            Section::About => "About",
         }
     }
 
     /// The first section of the advanced group, which the page and its list set apart:
-    /// settings most people never need.
+    /// settings most people never need. It ends before `About`.
     pub const ADVANCED: Section = Section::AlsoIndex;
 
     /// Whether the page has this section: Android has no summon window or hotkey, and no
@@ -1044,7 +1047,7 @@ mod tests {
         assert_eq!(s.nav.current(), Section::Folders);
         // At the end of the page, the last section, whose heading cannot reach the top.
         s.page(Page::Scrolled(1000.0, 1000.0));
-        assert_eq!(s.nav.current(), Section::Troubleshooting);
+        assert_eq!(s.nav.current(), Section::About);
     }
 
     #[test]
