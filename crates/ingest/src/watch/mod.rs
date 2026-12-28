@@ -29,6 +29,7 @@
 
 mod aside;
 mod catch_up;
+mod checks;
 mod handle;
 mod idle;
 mod lost;
@@ -46,6 +47,7 @@ mod testing;
 mod watches;
 
 pub use catch_up::{remove_entries, CatchUp};
+pub use checks::{CheckHow, CheckNow, EverythingWhy, LeftOff, StartCheck, SHORT_BREAK};
 pub use handle::{PlacesChanged, ShareNow, WatchHandle, Watching};
 pub use room::WatchRoom;
 
@@ -61,6 +63,7 @@ use crate::walk::{
     Walked,
 };
 use aside::walk_watched;
+use checks::Checks;
 use handle::PlacesRequest;
 use idle::Deferred;
 use index_core::{AttrSet, BuildError, BuildOptions, FullListing, Snapshot};
@@ -80,7 +83,7 @@ use shares::rescan_millis;
 use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -285,6 +288,17 @@ pub struct Watcher {
     /// The last listing of every share folder the index keeps, under these settings
     /// (`set_full_listing`); kept up to date by this watcher's own full listings.
     full_listing: Option<FullListing>,
+    /// Whether the index kept a full listing of other settings.
+    listed_otherwise: bool,
+    /// When this watcher was made (Unix seconds), before it listed anything.
+    created: i64,
+    /// Whether it caught up a saved index, rather than walked a first one.
+    caught_up: bool,
+    /// Whether each folder is watched by itself (`PER_FOLDER`), so that a share must be walked
+    /// before it is followed.
+    per_folder: bool,
+    /// The shares to check once attached.
+    checks: Checks,
     /// When folders that keep changing are listed again.
     paces: Mutex<Paces>,
 }
@@ -293,6 +307,7 @@ impl Watcher {
     /// Start watching. Call before the first walk, so that nothing that changes during it is
     /// missed.
     pub fn new(roots: &[PathBuf], opt: &WatchOptions) -> io::Result<Watcher> {
+        let created = oskit::now();
         let roots = normalise_roots(roots, opt.walk.roots_are_places)?;
         let (rules, roots) = Rules::for_roots(&opt.walk, roots);
         let (tx, rx) = channel();
@@ -378,6 +393,11 @@ impl Watcher {
             stats: Arc::new(WatchStats::default()),
             settings_key,
             full_listing: None,
+            listed_otherwise: false,
+            created,
+            caught_up: false,
+            per_folder: PER_FOLDER,
+            checks: Checks::default(),
             paces: Mutex::default(),
         })
     }
@@ -405,8 +425,7 @@ impl Watcher {
             &opt,
             &self.watches,
             &self.stats,
-            None,
-            None,
+            &Seen::new(None),
         )
     }
 
@@ -492,11 +511,11 @@ impl Watcher {
     /// rescans do. `index` must hold what this watcher's walks found and sent. A file changed
     /// in place inside a skipped folder keeps its old size and date until a full walk.
     pub fn walk_skipping_unchanged(&self, index: &(dyn Sink + Sync)) -> Walked {
-        self.walk_paths_skipping(self.roots.clone(), Some(index), None)
+        self.walk_paths_skipping(self.roots.clone(), Some(index), None, &[])
     }
 
     fn walk_paths(&self, paths: Vec<PathBuf>) -> Walked {
-        self.walk_paths_skipping(paths, None, None)
+        self.walk_paths_skipping(paths, None, None, &[])
     }
 
     fn walk_paths_skipping(
@@ -504,17 +523,13 @@ impl Watcher {
         paths: Vec<PathBuf>,
         index: Option<&(dyn Sink + Sync)>,
         baseline: Option<&dyn Baseline>,
+        apart: &[PathBuf],
     ) -> Walked {
         let (watches, stats) = (&self.watches, &self.stats);
-        walk_watched(
-            paths,
-            &self.rules,
-            &self.opt.walk,
-            watches,
-            stats,
-            index,
-            baseline,
-        )
+        let mut seen = Seen::new(index);
+        seen.baseline = baseline;
+        seen.apart = apart;
+        walk_watched(paths, &self.rules, &self.opt.walk, watches, stats, &seen)
     }
 
     pub fn stats(&self) -> &Arc<WatchStats> {
@@ -542,6 +557,7 @@ impl Watcher {
         let journals = run.journals.clone();
         let watches = run.w.watches.clone();
         let stop = run.stop.clone();
+        let left = run.left.clone();
         run.w.opt.walk.cancel = Some(stop.clone());
         run.w.opt.walk.outage_wait = run
             .w
@@ -556,7 +572,11 @@ impl Watcher {
         let thread = std::thread::Builder::new()
             .name("dizzy-watch".into())
             .spawn(move || {
-                let _ = run.run();
+                // Ended by its writer, it may have lost what it sent last.
+                if run.run().is_ok() && run.stop.load(Relaxed) {
+                    let left = run.left_off();
+                    *run.left.lock().unwrap() = left;
+                }
             })
             .expect("spawning the watcher thread");
         WatchHandle {
@@ -571,6 +591,7 @@ impl Watcher {
             shown,
             journals,
             watches,
+            left,
             thread: Some(thread),
         }
     }

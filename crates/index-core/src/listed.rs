@@ -60,8 +60,8 @@ impl ListedTimes {
 
     /// Keep `time` for `folder`, or forget its time. A time outside 1..=u32::MAX seconds
     /// (before 1970, at the epoch itself, or after 2106) cannot be kept and is forgotten
-    /// instead: forgetting is always safe.
-    pub(crate) fn set(&mut self, folder: FolderId, time: Option<i64>) {
+    /// instead: forgetting is always safe. Whether that changed what was kept.
+    pub(crate) fn set(&mut self, folder: FolderId, time: Option<i64>) -> bool {
         let i = folder as usize;
         let t = time
             .and_then(|t| u32::try_from(t).ok())
@@ -72,15 +72,20 @@ impl ListedTimes {
             if let Some(Some(c)) = self.chunks.get_mut(k) {
                 if c[i % CHUNK] != 0 {
                     Arc::make_mut(c)[i % CHUNK] = 0;
+                    return true;
                 }
             }
-            return;
+            return false;
         }
         if self.chunks.len() <= k {
             self.chunks.resize(k + 1, None);
         }
         let c = self.chunks[k].get_or_insert_with(|| Arc::new([0; CHUNK]));
+        if c[i % CHUNK] == t {
+            return false;
+        }
         Arc::make_mut(c)[i % CHUNK] = t;
+        true
     }
 
     /// The saved form, as u32 words: a version (1), whether there is a full listing, its time

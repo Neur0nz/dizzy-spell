@@ -130,7 +130,7 @@ fn resolve(w: &dyn Target, comps: &[Vec<u8>]) -> Option<FolderId> {
 /// How long a walk waits for the index to answer `unchanged` before it lists every folder it
 /// asked about. The writer answers between batches; a merge of a large index holds it for
 /// seconds.
-const ASK_WAIT: Duration = Duration::from_secs(30);
+pub(crate) const ASK_WAIT: Duration = Duration::from_secs(30);
 
 /// For each folder at `comps` with its time from its parent's listing, whether the index keeps
 /// that time as when the folder was last listed (`walk::Seen`): it did not change since, and

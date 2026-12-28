@@ -114,7 +114,21 @@ to seek there takes up to about a second.
   (`Engine::gone`), sees that it is off the disk, and takes it out.
 - **Restarts** (`journal.rs`). On NTFS the change journal names the folders that changed while the
   app was closed, and only those are listed. Elsewhere the folders are walked again, behind an
-  index that already answers.
+  index that already answers. Shares wait until the drives are done (next point).
+- **Shares after a restart** (`watch/checks.rs`). No share keeps a record of changes, so each is
+  checked, one at a time, by the watcher. The index keeps when each share folder was last listed,
+  and the check lists only folders whose own time moved since, and those that hold folders. What
+  it finds is applied every 20 seconds, so a check cut short goes on from there at the next
+  start. A folder that failed, or a share that was offline, has no time and is tried again without
+  the rest being read again.
+  - Everything is listed when the last full listing is too old (14 days with the default
+    settings), was made under other settings, or was never recorded. The tiny layout records none,
+    so it always lists everything. The status panel says which it was.
+  - After a break of up to 5 minutes (`SHORT_BREAK`) the shares are not checked at all: at a
+    clean shutdown the engine leaves a note beside the index (`engine/src/left_off.rs`) of the
+    shares that were up to date and the folders with changes it had not saved, and only those are
+    listed. A file changed there by another computer in that gap shows at the next rescan. On
+    Linux a share is walked in any case, since its folders are watched or polled one by one.
 - **Shares** (`net.rs`, `smb.rs`, `smbwalk`). Many listings in flight, fewer when the server
   pushes back; what an unreachable server held stays in the index. On Windows our own client lists
   them, and hands over to Windows' client by itself where a server drops it, goes silent or fails

@@ -46,6 +46,11 @@ pub trait Target {
     fn listed(&self, folder: FolderId) -> Option<i64>;
     fn set_full_listing(&mut self, full: Option<crate::FullListing>);
     fn full_listing(&self) -> Option<crate::FullListing>;
+    /// See `Writer::restart_full_listing`. False, with nothing done, for an index that keeps no
+    /// full listing.
+    fn restart_full_listing(&mut self, full: crate::FullListing) -> bool;
+    /// See `Writer::publish_listed`.
+    fn publish_listed(&mut self);
     fn folder_epoch(&self) -> u64;
     fn is_folder_at(&self, folder: FolderId, parent: FolderId, name: &[u8]) -> bool;
     fn set_mark(&mut self, mark: &[u8]) -> Outcome;
@@ -88,6 +93,13 @@ impl Target for Writer {
     }
     fn full_listing(&self) -> Option<crate::FullListing> {
         Writer::full_listing(self)
+    }
+    fn restart_full_listing(&mut self, full: crate::FullListing) -> bool {
+        Writer::restart_full_listing(self, full);
+        true
+    }
+    fn publish_listed(&mut self) {
+        Writer::publish_listed(self)
     }
     fn folder_epoch(&self) -> u64 {
         Writer::folder_epoch(self)

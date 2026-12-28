@@ -5,6 +5,7 @@ use crate::apply::Sink;
 use crate::list::Child;
 use crate::path::components;
 use index_core::ListedChild;
+use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
 
 /// What the index held when a catch-up began, for its walk to compare each listing with as it
@@ -71,6 +72,9 @@ pub(crate) struct Seen<'a> {
     pub index: Option<&'a (dyn Sink + Sync)>,
     /// What to compare each listing with, to leave out the folders that did not change.
     pub baseline: Option<&'a dyn Baseline>,
+    /// Folders not gone into, whose contents the index keeps: the shares that are walked apart
+    /// from the root around them.
+    pub apart: &'a [PathBuf],
     /// When the walk began (Unix seconds, this machine's clock): before any of its listings.
     pub(super) began: i64,
     pub skipped: AtomicU64,
@@ -84,6 +88,7 @@ impl Seen<'_> {
         Seen {
             index,
             baseline: None,
+            apart: &[],
             began: oskit::now(),
             skipped: AtomicU64::new(0),
         }

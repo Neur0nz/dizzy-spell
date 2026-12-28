@@ -1561,18 +1561,14 @@ mod tests {
                 engine::ShareNow {
                     path: PathBuf::from("/mnt/backup"),
                     offline: true,
-                    rescanned: None,
-                    used: None,
-                    full: None,
-                    every: None,
+                    ..Default::default()
                 },
                 engine::ShareNow {
                     path: PathBuf::from("/mnt/media"),
-                    offline: false,
                     rescanned: Some(now),
-                    used: None,
                     full: Some(1_764_000_000),
                     every: Some(std::time::Duration::from_secs(3 * 86_400)),
+                    ..Default::default()
                 },
             ];
             let fail = |path: &str, kind, next_try| engine::FolderFailure {

@@ -1,5 +1,6 @@
 //! Catching up at the start from what the system kept of the changes while nothing ran.
 
+use super::checks::publish_listed;
 use super::watches::{add_watches, PER_FOLDER};
 use super::Watcher;
 use crate::apply::{send_retry, send_walk, Closed, Listing, Sink};
@@ -26,9 +27,10 @@ impl Watcher {
     /// as the index behind `index` keeps it (`walk::Seen`), while its last full listing is
     /// recent (`set_full_listing`): the catch-up after a restart, from a saved index that kept
     /// its listed times. `index` must hold what this watcher's roots held when it was saved,
-    /// and answers only lookups meanwhile (the writer is not held). Otherwise, or with no
-    /// `index`, every folder is listed, and that listing becomes the new full listing, which
-    /// `send_catch_up` sends.
+    /// and answers only lookups meanwhile (the writer is not held). With an older full listing,
+    /// or none, the index starts a new one (`what_to_read`), and every folder is listed. So it is
+    /// without an `index`, or with one that keeps none: that listing is then the new full
+    /// listing, which `send_catch_up` sends, if nothing failed.
     pub fn catch_up_skipping(
         &mut self,
         mark: Option<&[u8]>,
@@ -38,7 +40,7 @@ impl Watcher {
         // An index answers searches already, and local changes wait for this to end.
         let wait = &mut self.opt.walk.outage_wait;
         *wait = (*wait).min(crate::walk::WATCHER_OUTAGE_WAIT);
-        let index = index.filter(|_| self.may_skip());
+        self.caught_up = true;
         // Good for this catch-up only: what it sends changes the index.
         let baseline = self.baseline.take();
         if mark.is_some() {
@@ -56,6 +58,7 @@ impl Watcher {
         }
         if self.no_walks && !plan.walk.is_empty() {
             return CatchUp {
+                put_off: Vec::new(),
                 refused: plan.walk.into_iter().zip(plan.why).collect(),
                 walked_roots: Vec::new(),
                 walked_why: Vec::new(),
@@ -69,8 +72,21 @@ impl Watcher {
                 found: Vec::new(),
             };
         }
+        let put_off = self.put_off_shares(&plan.walk);
+        plan.retain_walk(|r| !put_off.iter().any(|p| p == r));
+        let reads_shares =
+            self.checks_wait() || plan.walk.iter().any(|r| self.rules.net.any_under(r));
+        let index = match index {
+            Some(ix) if reads_shares => self.what_to_read(Some(ix)),
+            _ if reads_shares => self.what_to_read(None),
+            _ => None,
+        };
+        if self.checks_wait() {
+            self.checks.baseline = baseline.clone();
+        }
         // What failed under the roots not walked now fails still, as far as anyone knows.
         let mut kept = plan.answered.clone();
+        kept.extend(put_off.iter().cloned());
         kept.extend(self.deferred.iter().flat_map(|d| d.roots.iter().cloned()));
         self.rules.learnt.failures.keep_under(&kept);
         let mut found = Vec::new();
@@ -78,11 +94,11 @@ impl Watcher {
         let (mut skipped_unchanged, mut same_as_baseline) = (0, 0);
         if !plan.walk.is_empty() {
             let began = oskit::now();
-            let walked =
-                Arc::new(self.walk_paths_skipping(plan.walk.clone(), index, baseline.as_deref()));
+            let (paths, baseline) = (plan.walk.clone(), baseline.as_deref());
+            let walked = Arc::new(self.walk_paths_skipping(paths, index, baseline, &put_off));
             skipped_unchanged = walked.skipped_unchanged();
             same_as_baseline = walked.same_as_baseline();
-            if index.is_none() {
+            if index.is_none() && put_off.is_empty() {
                 full_listing = self.full_listing_of(&plan.walk, &[&walked], began);
             }
             found.push(Found::Walk(walked));
@@ -106,6 +122,7 @@ impl Watcher {
             skipped_unchanged,
             same_as_baseline,
             full_listing,
+            put_off,
             found,
         }
     }
@@ -153,6 +170,11 @@ impl Watcher {
                 return (self, Err(e));
             }
         }
+        if c.walked_roots.iter().any(|r| self.rules.net.any_under(r)) {
+            if let Err(e) = publish_listed(sink) {
+                return (self, Err(e));
+            }
+        }
         (self, Ok(()))
     }
 }
@@ -180,6 +202,8 @@ pub struct CatchUp {
     /// Roots that would have been walked whole, with why, when walks were refused
     /// (`Watcher::refuse_walks`): then nothing else was read.
     pub refused: Vec<(PathBuf, crate::WhyWalked)>,
+    /// Shares left to the attached watcher (`Watcher::check_shares_later`).
+    pub put_off: Vec<PathBuf>,
     /// The full listing the walk of the roots made, to send after what it found.
     full_listing: Option<FullListing>,
     /// What was read, in the order to send it.

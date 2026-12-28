@@ -1,5 +1,6 @@
 //! What a program holds of a running watcher: how to ask it things, and to stop it.
 
+use super::checks::{LeftOff, StartCheck};
 use super::room::WatchRoom;
 use super::shares::rescan_millis;
 use super::watches::{max_user_watches, Watches};
@@ -30,11 +31,13 @@ pub struct WatchHandle {
     /// The change journals and how fast they fill, as of the watcher's last sample.
     pub(super) journals: Arc<Mutex<Vec<crate::JournalNow>>>,
     pub(super) watches: Arc<Mutex<Watches>>,
+    /// How the watcher left the shares, once it stopped (`stop`).
+    pub(super) left: Arc<Mutex<Option<LeftOff>>>,
     pub(super) thread: Option<JoinHandle<()>>,
 }
 
 /// A share the watcher keeps current, or a root it lost, as `WatchHandle::shares_now` tells.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ShareNow {
     /// The folder a rescan walks (a root on a share, or a network mount below a root), or a
     /// root of any kind that is offline.
@@ -43,12 +46,16 @@ pub struct ShareNow {
     pub offline: bool,
     /// When it was last walked whole (or the watcher started), and when last seen in use.
     pub rescanned: Option<Instant>,
+    /// How long before `rescanned` that was: it was walked in an earlier run, and not since.
+    pub behind: Duration,
     pub used: Option<Instant>,
     /// When its last full listing began (Unix seconds).
     pub full: Option<i64>,
     /// How often it is walked again while in use (`WatchOptions::share_rescan`); `None` when
     /// shares are not rescanned.
     pub every: Option<Duration>,
+    /// How it was brought up to date after the start; `None` for one first walked in this run.
+    pub start: Option<StartCheck>,
 }
 
 /// The watches of a watcher, apart from its handle: whoever keeps that behind a lock lets go of
@@ -198,9 +205,11 @@ impl WatchHandle {
         let _ = self.wake.lock().unwrap().send(wake_event());
     }
 
-    /// Stop and wait for the watcher thread, which drops its end of the feed.
-    pub fn stop(mut self) {
+    /// Stop and wait for the watcher thread, which drops its end of the feed. Returns how it left
+    /// the shares, for the next start on the index with all it sent (`Watcher::set_left_off`).
+    pub fn stop(mut self) -> Option<LeftOff> {
         self.halt();
+        self.left.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 
     fn halt(&mut self) {

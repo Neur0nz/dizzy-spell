@@ -210,6 +210,27 @@ impl TinyLive {
         }
     }
 
+    /// The folders at or below any of `tops` that hold a change over the file, and those on the way
+    /// to them, each as the names that lead to it, parents first: all that the file lacks there,
+    /// for whoever drops the layer to list again. `None` when there are more than `most`.
+    pub fn changed_under(&self, tops: &[Vec<Vec<u8>>], most: usize) -> Option<Vec<Vec<Vec<u8>>>> {
+        let st = self.state.borrow();
+        let mut out = Vec::new();
+        for &f in &st.imported {
+            let Some(path) = st.w.folder_path(f) else {
+                continue;
+            };
+            if tops.iter().any(|t| path.starts_with(t)) {
+                if out.len() == most {
+                    return None;
+                }
+                out.push(path);
+            }
+        }
+        out.sort();
+        Some(out)
+    }
+
     /// Keep every change from now on by paths, to apply again over the file `freeze` writes.
     pub fn start_log(&self) {
         self.state.borrow_mut().log = Some(Vec::new());
@@ -653,6 +674,11 @@ impl Target for TinyLive {
     fn full_listing(&self) -> Option<crate::FullListing> {
         None
     }
+    fn restart_full_listing(&mut self, _full: crate::FullListing) -> bool {
+        false
+    }
+    /// What the layer holds is not saved until a new file is written, which keeps the times.
+    fn publish_listed(&mut self) {}
     fn folder_epoch(&self) -> u64 {
         self.epoch + self.state.borrow().w.folder_epoch()
     }

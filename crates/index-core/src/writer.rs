@@ -207,6 +207,8 @@ pub struct Writer {
     marks_off: bool,
     /// See `folder_epoch`.
     epoch: u64,
+    /// Listed times changed since the last publish (`publish_listed`).
+    listed_moved: bool,
 }
 
 /// Where each writer's `folder_epoch` comes from: never the same number twice in a process.
@@ -258,6 +260,7 @@ impl Writer {
             rewrites_tried: 0,
             marks_off: false,
             epoch: next_epoch(),
+            listed_moved: false,
         }
     }
 
@@ -1142,8 +1145,24 @@ impl Writer {
     /// the changes since the last publish.
     pub fn set_listed(&mut self, folder: FolderId, time: Option<i64>) {
         if self.exists(folder) {
-            self.work.listed.set(folder, time);
+            self.listed_moved |= self.work.listed.set(folder, time);
         }
+    }
+
+    /// Publish the listed times set since the last publish, if any changed, though nothing the
+    /// index holds did: what a long check of a share found unchanged is then saved too, and the
+    /// next start does not list it again.
+    pub fn publish_listed(&mut self) {
+        self.changed |= self.listed_moved;
+    }
+
+    /// Forget every listed time and record `full` as the last full listing: from here on a time
+    /// kept is of a listing after `full.began`, so whoever lists the folders without one has
+    /// listed every folder since then, over as many runs as that takes and whichever fail.
+    pub fn restart_full_listing(&mut self, full: crate::FullListing) {
+        self.work.listed = crate::listed::ListedTimes::default();
+        self.set_full_listing(Some(full));
+        self.changed = true;
     }
 
     /// Record the client's last listing of every share folder (`Snapshot::full_listing`).
@@ -1245,6 +1264,7 @@ impl Writer {
         // 5. A new version.
         self.work.version += 1;
         self.changed = false;
+        self.listed_moved = false;
         let snapshot = Arc::new(self.work.clone());
         #[cfg(debug_assertions)]
         if let Err(why) = crate::validate::validate_snapshot(&snapshot) {
@@ -2225,6 +2245,36 @@ pub(crate) mod tests {
             Writer::new(&w.last, WriterOptions::default()).folder_epoch(),
             moved
         );
+    }
+
+    /// Listed times alone are published when asked, and only when one changed; starting a full
+    /// listing over forgets them all and is published too.
+    #[test]
+    fn listed_times_are_published_when_asked_and_a_restart_forgets_them() {
+        let mut w = writer(4, WriterOptions::default());
+        let docs = w.resolve(&[b"docs"]).unwrap();
+        let src = w.resolve(&[b"src"]).unwrap();
+        w.set_listed(docs, None);
+        w.publish_listed();
+        assert!(w.publish().is_none(), "there was none to forget");
+        w.set_listed(docs, Some(10));
+        w.publish_listed();
+        assert_eq!(w.publish().unwrap().listed(docs), Some(10));
+        w.set_listed(docs, Some(10));
+        w.publish_listed();
+        assert!(w.publish().is_none(), "the same time");
+        let full = crate::FullListing {
+            began: 20,
+            settings: 3,
+        };
+        w.restart_full_listing(full);
+        w.set_listed(src, Some(21));
+        let s = w.publish().unwrap();
+        assert_eq!((s.listed(docs), s.listed(src)), (None, Some(21)));
+        assert_eq!(s.full_listing(), Some(full));
+        w.set_listed(src, None);
+        w.publish_listed();
+        assert_eq!(w.publish().unwrap().listed(src), None);
     }
 
     /// A folder's listed time stays with its ID: through publishes, renames, merges and
