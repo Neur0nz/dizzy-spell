@@ -112,6 +112,9 @@ to seek there takes up to about a second.
   holds exactly this". Events may come late, twice or merged, and a lost one is repaired by listing
   more. What the program itself deleted does not wait for that: the watcher is told
   (`Engine::gone`), sees that it is off the disk, and takes it out.
+  Events that wait, as behind a long walk, are kept once each, and beyond 262,144 different ones
+  they count as lost (`watch/inbox.rs`), so what waits stays small however long the wait. What the
+  watcher remembers of a folder goes when the folder does.
 - **Restarts** (`journal.rs`). On NTFS the change journal names the folders that changed while the
   app was closed, and only those are listed. Elsewhere the folders are walked again, behind an
   index that already answers. Shares wait until the drives are done (next point).
@@ -122,7 +125,7 @@ to seek there takes up to about a second.
   start. A folder that failed, or a share that was offline, has no time and is tried again without
   the rest being read again. A file written in place does not move its folder's time: a folder the
   watcher hears of while its share waits has its kept time forgotten, and all of the share where
-  events were lost.
+  events were lost. On Linux none of a share's can be: its folders are polled, not heard of.
   - Everything is listed when the last full listing is too old (14 days with the default
     settings), was made under other settings, or was never recorded. The tiny layout records none,
     so it always lists everything. The status panel says which it was.

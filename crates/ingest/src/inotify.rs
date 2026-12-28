@@ -9,16 +9,19 @@
 //!
 //! It reports what notify reported for a folder watched alone (`watch_non_recursive`), with
 //! the same event kinds, so that `Run::note` reads both alike: created and removed entries,
-//! renames (`From`, `To`, then `Both` for a pair), changed contents and attributes, a written
+//! renames (`From` and `To`; not `Both` for the pair after them, which says nothing new),
+//! changed contents and attributes, a written
 //! file closed, the folder itself removed or moved, its file system unmounted, and an overflow
 //! of the kernel's queue as a rescan. Unlike notify it drops no watch on its own when a folder
 //! moves away: `Watches::forget` unwatches what a removal or rename names, as it did with
 //! notify. When the kernel drops a watch itself (`IN_IGNORED`: the folder is gone), its
-//! number is forgotten here.
+//! number is forgotten here. An overflow can lose any of that, so after one `recheck` asks
+//! after every watch.
 //!
 //! Watches are added straight from the walk's threads, a system call each, with no round trip
 //! to another thread; the reading thread only turns events into paths.
 
+use crate::watch::Outbox;
 use notify::event::{
     AccessKind, AccessMode, CreateKind, DataChange, Flag, MetadataKind, ModifyKind, RemoveKind,
     RenameMode,
@@ -30,7 +33,6 @@ use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
 use std::thread::JoinHandle;
@@ -346,7 +348,7 @@ pub(crate) struct Inotify {
 
 impl Inotify {
     /// A new instance whose events go to `tx`.
-    pub(crate) fn new(tx: Sender<notify::Result<Event>>) -> io::Result<Inotify> {
+    pub(crate) fn new(tx: Outbox) -> io::Result<Inotify> {
         // SAFETY: plain system calls; each result is checked before it is owned.
         let fd = unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) };
         if fd < 0 {
@@ -456,6 +458,40 @@ impl Inotify {
         watched.len()
     }
 
+    /// Ask the system after every watch, once events were lost: the end of a watched folder may
+    /// have been among them. The folders that are gone, or that a new one took the place of
+    /// which cannot be watched, are returned, for `forget`; of those beneath one another, the
+    /// upper alone. A new folder in the place of another is watched instead of it.
+    pub(crate) fn recheck(&self) -> Vec<PathBuf> {
+        let mut gone: std::collections::BTreeSet<PathBuf> = Default::default();
+        let nodes = self.inner.map.lock().unwrap().tree.nodes.len();
+        for n in 0..nodes as u32 {
+            // The lock is let go of in between: walks may be adding watches.
+            let path = {
+                let m = self.inner.map.lock().unwrap();
+                match m.tree.nodes.get(n as usize) {
+                    Some(node) if node.wd != NONE => m.tree.path(n),
+                    _ => continue,
+                }
+            };
+            if path.ancestors().any(|a| gone.contains(a)) {
+                continue;
+            }
+            // Watching a folder that is watched already changes nothing.
+            let there = match self.add(&path) {
+                Ok(_) => true,
+                Err(AddError::Full) => false,
+                // One that may no longer be read is still watched as before.
+                Err(AddError::Other) => std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir()),
+            };
+            if !there {
+                gone.insert(path);
+            }
+        }
+        let upper = |p: &&PathBuf| !p.ancestors().skip(1).any(|a| gone.contains(a));
+        gone.iter().filter(upper).cloned().collect()
+    }
+
     /// Stop watching `path`, watched as `wd`. The kernel's watch goes when no other path
     /// stands for it. A watch the kernel already dropped is no error.
     #[cfg(test)]
@@ -521,10 +557,9 @@ impl Drop for Inotify {
 const ERROR_PAUSE: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// Wait for events and send them on, until `wake` is written or the receiver is gone.
-fn read_loop(inner: &Inner, wake: i32, tx: &Sender<notify::Result<Event>>) {
+fn read_loop(inner: &Inner, wake: i32, tx: &Outbox) {
     // Aligned for `inotify_event`, and large enough for many events of a full name each.
     let mut buf = vec![0u64; 8192];
-    let mut renames = Renames::default();
     loop {
         let mut fds = [
             libc::pollfd {
@@ -563,7 +598,7 @@ fn read_loop(inner: &Inner, wake: i32, tx: &Sender<notify::Result<Event>>) {
                     // Reported, as notify did (`Run::note` walks again what it may have lost),
                     // and the watcher goes on.
                     _ => {
-                        if tx.send(Err(notify::Error::io(e))).is_err() {
+                        if !tx.send(Err(notify::Error::io(e))) {
                             return;
                         }
                         std::thread::sleep(ERROR_PAUSE);
@@ -575,8 +610,8 @@ fn read_loop(inner: &Inner, wake: i32, tx: &Sender<notify::Result<Event>>) {
             let data =
                 unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), got as usize) };
             for ev in parse(data) {
-                for e in translate(&ev, &inner.map, &mut renames) {
-                    if tx.send(e).is_err() {
+                for e in translate(&ev, &inner.map) {
+                    if !tx.send(e) {
                         return;
                     }
                 }
@@ -589,7 +624,6 @@ fn read_loop(inner: &Inner, wake: i32, tx: &Sender<notify::Result<Event>>) {
 struct Raw<'a> {
     wd: Wd,
     mask: u32,
-    cookie: u32,
     name: Option<&'a OsStr>,
 }
 
@@ -599,32 +633,21 @@ fn parse(mut data: &[u8]) -> Vec<Raw<'_>> {
     let mut out = Vec::new();
     while data.len() >= HEAD {
         let u = |i: usize| u32::from_ne_bytes(data[i..i + 4].try_into().unwrap());
-        let (wd, mask, cookie, len) = (u(0) as i32, u(4), u(8), u(12) as usize);
+        let (wd, mask, len) = (u(0) as i32, u(4), u(12) as usize);
         let Some(name) = data.get(HEAD..HEAD + len) else {
             break;
         };
         // The name is padded with NULs to an aligned length.
         let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
         let name = (end > 0).then(|| OsStr::from_bytes(&name[..end]));
-        out.push(Raw {
-            wd,
-            mask,
-            cookie,
-            name,
-        });
+        out.push(Raw { wd, mask, name });
         data = &data[HEAD + len..];
     }
     out
 }
 
-/// The last rename source seen, to pair with its destination as notify does.
-#[derive(Default)]
-struct Renames {
-    from: Option<(u32, PathBuf)>,
-}
-
 /// What notify reported for `ev` on a folder watched alone.
-fn translate(ev: &Raw<'_>, map: &Mutex<Map>, renames: &mut Renames) -> Vec<notify::Result<Event>> {
+fn translate(ev: &Raw<'_>, map: &Mutex<Map>) -> Vec<notify::Result<Event>> {
     let has = |bit: u32| ev.mask & bit != 0;
     let mut out = Vec::new();
     if has(libc::IN_Q_OVERFLOW) {
@@ -638,39 +661,17 @@ fn translate(ev: &Raw<'_>, map: &Mutex<Map>, renames: &mut Renames) -> Vec<notif
         return out;
     }
     let bases = map.lock().unwrap().paths(ev.wd);
-    if has(libc::IN_MOVED_FROM) {
-        renames.from = None;
-    }
     let dir = has(libc::IN_ISDIR);
     for base in bases {
         let path = match ev.name {
             Some(n) => base.join(n),
             None => base,
         };
-        if has(libc::IN_MOVED_FROM) {
-            out.push(Ok(Event::new(EventKind::Modify(ModifyKind::Name(
-                RenameMode::From,
-            )))
-            .add_path(path.clone())
-            .set_tracker(ev.cookie as usize)));
-            renames.from = Some((ev.cookie, path.clone()));
-        } else if has(libc::IN_MOVED_TO) {
-            out.push(Ok(Event::new(EventKind::Modify(ModifyKind::Name(
-                RenameMode::To,
-            )))
-            .set_tracker(ev.cookie as usize)
-            .add_path(path.clone())));
-            if let Some((_, from)) = renames.from.take_if(|(c, _)| *c == ev.cookie) {
-                out.push(Ok(Event::new(EventKind::Modify(ModifyKind::Name(
-                    RenameMode::Both,
-                )))
-                .set_tracker(ev.cookie as usize)
-                .add_path(from)
-                .add_path(path.clone())));
-            }
-        }
         let mut push = |kind: EventKind| out.push(Ok(Event::new(kind).add_path(path.clone())));
-        if has(libc::IN_MOVE_SELF) {
+        if has(libc::IN_MOVED_TO) {
+            push(EventKind::Modify(ModifyKind::Name(RenameMode::To)));
+        }
+        if has(libc::IN_MOVED_FROM) || has(libc::IN_MOVE_SELF) {
             push(EventKind::Modify(ModifyKind::Name(RenameMode::From)));
         }
         if has(libc::IN_CREATE) {
@@ -711,15 +712,15 @@ fn translate(ev: &Raw<'_>, map: &Mutex<Map>, renames: &mut Renames) -> Vec<notif
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::mpsc::{channel, Receiver};
+    use crate::watch::{inbox, Inbox};
     use std::time::{Duration, Instant};
 
     /// The events received until `until` holds for them, or 5 s.
-    fn wait(rx: &Receiver<notify::Result<Event>>, until: impl Fn(&[Event]) -> bool) -> Vec<Event> {
+    fn wait(rx: &Inbox, until: impl Fn(&[Event]) -> bool) -> Vec<Event> {
         let mut got = Vec::new();
         let began = Instant::now();
         while !until(&got) && began.elapsed() < Duration::from_secs(5) {
-            if let Ok(e) = rx.recv_timeout(Duration::from_millis(50)) {
+            if let Some(e) = rx.recv_timeout(Duration::from_millis(50)) {
                 got.push(e.unwrap());
             }
         }
@@ -735,7 +736,7 @@ mod tests {
     fn reports_what_notify_reported_for_a_folder_watched_alone() {
         let d = testkit::TempDir::new();
         let root = d.path().to_path_buf();
-        let (tx, rx) = channel();
+        let (tx, rx) = inbox();
         let ino = Inotify::new(tx).unwrap();
         let (wd, new) = ino.add(&root).unwrap();
         assert!(new && ino.is_watched(&root));
@@ -757,20 +758,14 @@ mod tests {
 
         let g = root.join("g.txt");
         std::fs::rename(&f, &g).unwrap();
-        let both = EventKind::Modify(ModifyKind::Name(RenameMode::Both));
-        let evs = wait(&rx, |e| has(e, both, &g));
-        let pair = evs.iter().find(|e| e.kind == both).expect("a rename pair");
-        assert_eq!(pair.paths, vec![f.clone(), g.clone()]);
+        let to = EventKind::Modify(ModifyKind::Name(RenameMode::To));
+        let evs = wait(&rx, |e| has(e, to, &g));
         assert!(has(
             &evs,
             EventKind::Modify(ModifyKind::Name(RenameMode::From)),
             &f
         ));
-        assert!(has(
-            &evs,
-            EventKind::Modify(ModifyKind::Name(RenameMode::To)),
-            &g
-        ));
+        assert!(has(&evs, to, &g));
 
         // A watched folder removed: its own removal is reported, and its watch forgotten once
         // the kernel drops it.
@@ -789,15 +784,15 @@ mod tests {
         // Unwatched, nothing more is reported.
         ino.remove(wd, &root);
         assert!(ino.watched_paths().is_empty());
-        while rx.recv_timeout(Duration::from_millis(100)).is_ok() {}
+        while rx.recv_timeout(Duration::from_millis(100)).is_some() {}
         std::fs::write(root.join("late"), b"").unwrap();
-        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_none());
     }
 
     #[test]
     fn a_folder_reached_by_two_paths_keeps_its_watch_until_both_go() {
         let d = testkit::TempDir::new();
-        let (tx, _rx) = channel();
+        let (tx, _rx) = inbox();
         let ino = Inotify::new(tx).unwrap();
         let a = d.path().join("a");
         std::fs::create_dir(&a).unwrap();
@@ -867,7 +862,7 @@ mod tests {
     #[test]
     fn forgetting_a_folder_unwatches_it_and_what_is_beneath() {
         let d = testkit::TempDir::new();
-        let (tx, _rx) = channel();
+        let (tx, _rx) = inbox();
         let ino = Inotify::new(tx).unwrap();
         let a = d.path().join("a");
         let b = a.join("b");
@@ -890,7 +885,7 @@ mod tests {
     #[test]
     fn a_file_or_a_missing_folder_is_not_watched() {
         let d = testkit::TempDir::new();
-        let (tx, _rx) = channel();
+        let (tx, _rx) = inbox();
         let ino = Inotify::new(tx).unwrap();
         let f = d.path().join("f");
         std::fs::write(&f, b"").unwrap();
@@ -904,14 +899,12 @@ mod tests {
     #[test]
     fn an_overflow_asks_for_a_rescan_and_parse_reads_padded_names() {
         let map = Mutex::new(Map::default());
-        let mut r = Renames::default();
         let ev = Raw {
             wd: -1,
             mask: libc::IN_Q_OVERFLOW,
-            cookie: 0,
             name: None,
         };
-        let out = translate(&ev, &map, &mut r);
+        let out = translate(&ev, &map);
         assert_eq!(out.len(), 1);
         assert!(out[0].as_ref().unwrap().need_rescan());
 

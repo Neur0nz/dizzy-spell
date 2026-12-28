@@ -753,7 +753,10 @@ impl Engine {
     /// the changes pause (see the module).
     fn follow_live(&self, mut live: TinyLive, rx: Receiver<Change>, budget: Budget, mut at: Place) {
         let mut held = budget.charge(Tag::Delta, 0);
-        let mut resident = budget.charge(Tag::Resident, live.view().tiny().resident_bytes() as u64);
+        // The layer as it stands but for what `dirty` says; making a view goes through every
+        // folder that changed.
+        let mut view = live.view();
+        let mut resident = budget.charge(Tag::Resident, view.tiny().resident_bytes() as u64);
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let mut dirty = false;
         let mut last_change = Instant::now();
@@ -831,7 +834,8 @@ impl Engine {
                             // The old file goes once no search holds it; the next write
                             // replaces it if it is still held now.
                             let old = at.dir.join(old);
-                            *lock(&self.shared.tiny) = Some(live.view());
+                            view = live.view();
+                            *lock(&self.shared.tiny) = Some(view.clone());
                             let _ = std::fs::remove_file(old);
                             // Counted last: who sees the rewrite sees the old file's removal too.
                             self.shared.tiny_rewrites.fetch_add(1, Ordering::Relaxed);
@@ -856,7 +860,7 @@ impl Engine {
                 }
             }
             if dirty {
-                let view = live.view();
+                view = live.view();
                 // Nothing changed over the file: a new mark holds for the file as it is, so
                 // it is saved beside it, and the next start reads the journal from there.
                 if view.unchanged() {
@@ -873,7 +877,7 @@ impl Engine {
                     }
                 }
                 held.set(live.held_bytes() as u64);
-                *lock(&self.shared.tiny) = Some(view);
+                *lock(&self.shared.tiny) = Some(view.clone());
                 self.shared.tiny_views.fetch_add(1, Ordering::Release);
                 self.shared.bump();
                 dirty = false;
@@ -884,17 +888,17 @@ impl Engine {
             // whole tree again, however little changed, so the file is written again now,
             // with the layer's mark. Saving the mark alone (above) waits for a layer with no
             // change, which a drive in use seldom has.
-            let nonce = live.view().tiny().nonce();
+            let nonce = view.tiny().nonce();
             if marked.is_none_or(|m| m.0 != nonce) {
-                let has = live.view().tiny().mark().is_some()
+                let has = view.tiny().mark().is_some()
                     || saved.as_ref().is_some_and(|s| s.0 == nonce)
                     || saved_mark(&at.dir, nonce).is_some();
                 marked = Some((nonce, has));
             }
-            let unmarked = marked.is_some_and(|m| !m.1) && live.view().shadow().mark().is_some();
+            let unmarked = marked.is_some_and(|m| !m.1) && view.shadow().mark().is_some();
             let now = Instant::now();
             let asked = self.shared.tiny_rewrite_now.swap(false, Ordering::Relaxed);
-            write_at = if live.view().unchanged() {
+            write_at = if view.unchanged() {
                 None
             } else if bytes > DELTA_CAP || unmarked || (asked && now >= not_before) {
                 Some(not_before)

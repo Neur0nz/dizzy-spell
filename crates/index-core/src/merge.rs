@@ -595,6 +595,7 @@ fn put_in_place(
     for &(id, _) in &waiting {
         dir.set(id, DirEntry::FREE);
     }
+    dir.drop_free();
     // A copy carries no changes of its own to report.
     let _ = dir.take_journal();
     let merged = Base::from_parts(base.names.clone(), dir, segments, next_generation, opt);

@@ -5,7 +5,7 @@ use crate::path::{seconds, Roots};
 use crate::settings::{IndexSettings, Pattern, Place, WalkReport, SYSTEM_NAMES};
 use crate::walk::WalkOptions;
 use index_core::{AttrSet, Attrs};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -323,7 +323,7 @@ struct Counts {
 #[derive(Debug, Default)]
 pub(crate) struct Folders {
     any: AtomicBool,
-    set: Mutex<HashSet<PathBuf>>,
+    set: Mutex<BTreeSet<PathBuf>>,
 }
 
 impl Folders {
@@ -335,6 +335,13 @@ impl Folders {
     fn remove(&self, dir: &Path) {
         if self.any.load(Relaxed) {
             self.set.lock().unwrap().remove(dir);
+        }
+    }
+
+    /// Take out `p` and what is beneath it.
+    fn forget_under(&self, p: &Path) {
+        if self.any.load(Relaxed) {
+            crate::path::take_under(&mut self.set.lock().unwrap(), p);
         }
     }
 
@@ -874,6 +881,12 @@ impl Rules {
     pub fn was_skipped_dir(&self, dir: &Path) -> bool {
         // Listing it (walking it) forgets it again, in `lists_now`.
         self.learnt.skipped_dirs.contains(dir)
+    }
+
+    /// `p` went: what was learnt of it and of the folders beneath it goes too.
+    pub fn went(&self, p: &Path) {
+        self.learnt.unreadable.forget_under(p);
+        self.learnt.skipped_dirs.forget_under(p);
     }
 
     /// Whether `dir` was found unreadable and has not listed since.

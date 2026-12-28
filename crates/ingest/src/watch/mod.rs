@@ -30,8 +30,10 @@
 mod aside;
 mod catch_up;
 mod checks;
+mod gone;
 mod handle;
 mod idle;
+mod inbox;
 mod lost;
 mod marks;
 mod pace;
@@ -66,10 +68,14 @@ use aside::walk_watched;
 use checks::Checks;
 use handle::PlacesRequest;
 use idle::Deferred;
+pub(crate) use inbox::Outbox;
+#[cfg(test)]
+pub(crate) use inbox::{inbox, Inbox};
+#[cfg(not(test))]
+use inbox::{inbox, Inbox};
 use index_core::{AttrSet, BuildError, BuildOptions, FullListing, Snapshot};
 use lost::REWATCH_FIRST;
 use mft::Want;
-use notify::Event;
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
 use notify::EventKindMask;
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
@@ -84,7 +90,6 @@ use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64};
-use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
@@ -249,10 +254,10 @@ impl WatchStats {
 /// A watcher that is buffering events until it is attached to a writer.
 pub struct Watcher {
     watches: Arc<Mutex<Watches>>,
-    rx: Receiver<notify::Result<Event>>,
+    rx: Inbox,
     /// Wakes the watcher thread out of its wait (`wake_event`): for a request from another
     /// thread, which would otherwise wait for its next look.
-    wake: Sender<notify::Result<Event>>,
+    wake: Outbox,
     roots: Vec<PathBuf>,
     rules: Rules,
     /// Roots that could not be reached, or (Windows) a share root whose recursive watch could
@@ -310,7 +315,8 @@ impl Watcher {
         let created = oskit::now();
         let roots = normalise_roots(roots, opt.walk.roots_are_places)?;
         let (rules, roots) = Rules::for_roots(&opt.walk, roots);
-        let (tx, rx) = channel();
+        let (tx, rx) = inbox();
+        rx.set_roots(&roots);
         let wake = tx.clone();
         // Close-after-write is when a written file's size is final. Opens and reads are noise,
         // and listing a folder would cause one each. (`crate::inotify` asks for the same.)
@@ -319,7 +325,10 @@ impl Watcher {
             let config = notify::Config::default()
                 .with_follow_symlinks(false)
                 .with_event_kinds(EventKindMask::CORE | EventKindMask::ACCESS_CLOSE);
-            RecommendedWatcher::new(tx, config).map_err(to_io)?
+            let to = move |event| {
+                tx.send(event);
+            };
+            RecommendedWatcher::new(to, config).map_err(to_io)?
         };
         #[cfg(any(target_os = "linux", target_os = "android"))]
         let inner = crate::inotify::Inotify::new(tx)?;
@@ -550,7 +559,7 @@ impl Watcher {
         let used = self.used.clone();
         let gone = self.gone.clone();
         let places = self.places.clone();
-        let wake = Mutex::new(self.wake.clone());
+        let wake = self.wake.clone();
         let settings = Mutex::new(self.opt.walk.settings.clone());
         let mut run = Run::new(self, sink);
         let shown = run.shown.clone();
