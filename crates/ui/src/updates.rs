@@ -1,6 +1,13 @@
-//! A copy installed by the Setup.exe (Velopack, Windows): the installer's hooks and updates
-//! from GitHub Releases. A bare exe finds no install, so all of this does nothing there, and
-//! nothing at all is built in elsewhere.
+//! New versions, from GitHub Releases, and the hooks of the Windows installer.
+//!
+//! Any copy on a computer can be asked whether there is a newer version ("Check for updates" in
+//! Settings). One that was not installed by the Setup.exe looks only then, with `curl`, and
+//! leaves the download to the person. The Android app has no internet permission, so that
+//! whoever lets it read every file can be sure that none leaves the phone: its button opens the
+//! newest release in the browser.
+//!
+//! The rest is for a copy installed by the Setup.exe (Velopack). A bare exe finds no install and
+//! does none of it, and elsewhere it is not built in.
 //!
 //! - **Install**: starts with Windows (`autostart`) and puts its folder (`...\current`, the
 //!   same through every update) on the user's PATH, so `dizzy` works in a new terminal.
@@ -16,25 +23,153 @@
 //! own apply at start is off.
 
 use std::sync::atomic::AtomicBool;
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
+
+/// This program's version.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The release feed.
 #[cfg_attr(not(windows), allow(dead_code))]
 const REPO: &str = "https://github.com/Neur0nz/dizzy-spell";
 
-/// The version downloaded and waiting to be applied.
-static READY: Mutex<Option<String>> = Mutex::new(None);
+/// The newest release's page, with its downloads.
+pub const NEWEST: &str = "https://github.com/Neur0nz/dizzy-spell/releases/latest";
+
+/// Where looking for a newer version is at.
+#[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(target_os = "android", allow(dead_code))]
+pub enum Check {
+    /// Nobody asked, and nothing is waiting.
+    #[default]
+    Quiet,
+    Looking,
+    /// This is the newest version.
+    Newest,
+    /// This version is out, and this copy does not update itself.
+    Out(String),
+    /// Only a copy that updates itself has these two: the version on its way, and the one
+    /// waiting to be applied.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Downloading(String),
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Ready(String),
+    /// Why it could not be found out or fetched, as a whole sentence.
+    Failed(String),
+}
+
+/// What the program's one check is at: the windows show it, whichever of them asked.
+static CHECK: Checks = Checks(Mutex::new(At {
+    now: Check::Quiet,
+    asked: false,
+}));
+
+struct Checks(Mutex<At>);
+
+#[derive(Default)]
+struct At {
+    now: Check,
+    /// Somebody asked for the look that runs, and waits for its answer.
+    asked: bool,
+}
+
+impl Checks {
+    fn at(&self) -> std::sync::MutexGuard<'_, At> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn now(&self) -> Check {
+        self.at().now.clone()
+    }
+
+    /// Look with `find`, which is given where to say what it is at. Not once a version waits to
+    /// be applied, nor while another look runs, whose answer is then this one's too. What only
+    /// the daily look found out is kept to itself, unless there is something to do about it:
+    /// that a computer was not online at the time says nothing now.
+    fn look(&self, asked: bool, find: impl FnOnce(&dyn Fn(Check)) -> Result<Check, String>) {
+        {
+            let mut at = self.at();
+            match at.now {
+                Check::Ready(_) => return,
+                Check::Looking | Check::Downloading(_) => {
+                    at.asked |= asked;
+                    return;
+                }
+                _ => {}
+            }
+            *at = At {
+                now: Check::Looking,
+                asked,
+            };
+        }
+        let found = find(&|now| self.at().now = now).unwrap_or_else(Check::Failed);
+        let mut at = self.at();
+        at.now = match found {
+            Check::Newest | Check::Failed(_) if !at.asked => Check::Quiet,
+            found => found,
+        };
+    }
+
+    /// Settings opens: an answer from an earlier visit may be out of date.
+    fn opened(&self) {
+        let mut at = self.at();
+        if matches!(at.now, Check::Newest | Check::Failed(_)) {
+            at.now = Check::Quiet;
+        }
+    }
+}
+
+/// Where looking for a newer version is at.
+pub fn check() -> Check {
+    CHECK.now()
+}
+
+/// Look for a newer version now, because the person asked, and download it where this copy
+/// updates itself. Takes as long as that does.
+pub fn look() {
+    CHECK.look(true, find);
+}
+
+/// Settings opens, and shows no answer from its last visit.
+pub fn opened() {
+    CHECK.opened();
+}
+
+/// Whether there is a newer version, for a copy that does not update itself: the newest
+/// release's address leads to the page of its tag.
+#[cfg(not(target_os = "android"))]
+fn find_out() -> Result<Check, String> {
+    use crate::curl;
+    let mut c = curl::command();
+    c.args(["--head", "--max-time", "60"])
+        .args(["--output", if cfg!(windows) { "NUL" } else { "/dev/null" }])
+        .args(["--write-out", "%{url_effective}", NEWEST]);
+    let page = curl::run(c).map_err(|e| match e {
+        curl::Failed::NotRun(why) => format!("{why}."),
+        curl::Failed::Said(why) => format!("GitHub could not be reached: {why}."),
+    })?;
+    compared(&page, VERSION).ok_or_else(|| "GitHub names no newest version.".to_string())
+}
+
+/// What the page of the newest release's tag (`.../releases/tag/v1.2.3`) means for this `own`
+/// version; `None` where that is not a version's page.
+#[cfg_attr(target_os = "android", allow(dead_code))]
+fn compared(page: &str, own: &str) -> Option<Check> {
+    let numbers = |v: &str| -> Option<[u64; 3]> {
+        let parts: Result<Vec<u64>, _> = v.split('.').map(str::parse).collect();
+        parts.ok()?.try_into().ok()
+    };
+    let newest = page.trim().rsplit_once("/releases/tag/v")?.1;
+    Some(match numbers(newest)? > numbers(own)? {
+        true => Check::Out(newest.to_string()),
+        false => Check::Newest,
+    })
+}
 
 /// Whether Velopack's updater started this process after applying an update. Then an update
 /// still pending is not applied again at start: applying it failed, and trying again would
 /// restart the program over and over.
 #[cfg_attr(not(windows), allow(dead_code))]
 static RESTARTED: AtomicBool = AtomicBool::new(false);
-
-/// The version waiting to be applied, if one is.
-pub fn ready() -> Option<String> {
-    READY.lock().ok()?.clone()
-}
 
 /// At quit: hand a waiting update to the updater, which applies it once this process is gone,
 /// without a window, and then starts the program again if `restart`. Whether it took one:
@@ -90,11 +225,18 @@ pub use imp::*;
 
 #[cfg(windows)]
 mod imp {
-    use super::{path_read, path_with, path_without, READY, REPO, RESTARTED};
+    use super::{path_read, path_with, path_without, Check, CHECK, REPO, RESTARTED};
     use std::sync::atomic::Ordering;
+    use std::sync::mpsc::RecvTimeoutError;
     use std::sync::OnceLock;
     use std::time::Duration;
-    use velopack::{sources::GithubSource, UpdateCheck, UpdateManager, VelopackApp};
+    use velopack::{sources::GithubSource, UpdateCheck, UpdateInfo, UpdateManager, VelopackApp};
+
+    /// How long GitHub may take to say what the newest version is.
+    const ANSWER: Duration = Duration::from_secs(60);
+    /// How long a download may take from one word of its progress to the next: 5% of a whole
+    /// version, or all of the changes since the last one (7 to 10 MB so far).
+    const STEP: Duration = Duration::from_secs(30 * 60);
 
     /// Run first in `main`: an installer's hook runs here and the process exits. An update
     /// downloaded earlier is not applied here, before the single-instance check, but by
@@ -142,22 +284,66 @@ mod imp {
         let _ = std::thread::Builder::new()
             .name("dizzy-updates".into())
             .spawn(|| loop {
-                check_once();
+                CHECK.look(false, find);
                 std::thread::sleep(Duration::from_secs(24 * 3600));
             });
     }
 
-    fn check_once() {
-        let Some(m) = manager() else { return };
+    /// Whether there is a newer version, downloaded by a copy that updates itself; `now` is told
+    /// when that starts.
+    pub fn find(now: &dyn Fn(Check)) -> Result<Check, String> {
+        let Some(m) = manager() else {
+            return super::find_out();
+        };
         if let Some(waiting) = m.get_update_pending_restart() {
-            *READY.lock().unwrap() = Some(waiting.Version.clone());
-            return;
+            return Ok(Check::Ready(waiting.Version));
         }
-        // Errors (offline, the feed's rate limit) only mean trying again tomorrow.
-        if let Ok(UpdateCheck::UpdateAvailable(info)) = m.check_for_updates() {
-            if m.download_updates(&info, None).is_ok() {
-                *READY.lock().unwrap() = Some(info.TargetFullRelease.Version.clone());
+        match newest()? {
+            UpdateCheck::NoUpdateAvailable => Ok(Check::Newest),
+            UpdateCheck::RemoteIsEmpty => Err("GitHub names no newest version.".into()),
+            UpdateCheck::UpdateAvailable(info) => {
+                let version = info.TargetFullRelease.Version.clone();
+                now(Check::Downloading(version.clone()));
+                match download(info) {
+                    Ok(()) => Ok(Check::Ready(version)),
+                    Err(e) => Err(format!("Version {version} could not be downloaded: {e}.")),
+                }
             }
+        }
+    }
+
+    /// Fetch an update, on a thread that is left behind when nothing comes any more: Velopack
+    /// waits without end for that too, and the daily look with it.
+    fn download(info: Box<UpdateInfo>) -> Result<(), String> {
+        let (step, steps) = std::sync::mpsc::channel();
+        let fetch = oskit::spawn("update", move || {
+            let m = manager().ok_or("not an installed copy")?;
+            m.download_updates(&info, Some(step))
+                .map_err(|e| e.to_string())
+        });
+        loop {
+            match steps.recv_timeout(STEP) {
+                Ok(_) => {}
+                Err(RecvTimeoutError::Timeout) => return Err("nothing comes any more".into()),
+                // It ended, and its end of the channel with it.
+                Err(RecvTimeoutError::Disconnected) => {
+                    return fetch.join().unwrap_or_else(|_| Err("it crashed".into()));
+                }
+            }
+        }
+    }
+
+    /// Ask GitHub what the newest version is. Velopack waits without end for an answer, so it
+    /// is asked on a thread that is left behind.
+    fn newest() -> Result<UpdateCheck, String> {
+        let (tell, told) = std::sync::mpsc::channel();
+        oskit::spawn("newest", move || {
+            let _ = tell.send(manager().map(|m| m.check_for_updates()));
+        });
+        match told.recv_timeout(ANSWER) {
+            Ok(Some(Ok(found))) => Ok(found),
+            Ok(Some(Err(e))) => Err(format!("GitHub could not be reached: {e}.")),
+            _ => Err("GitHub did not answer within a minute.".into()),
         }
     }
 
@@ -266,6 +452,14 @@ mod imp {
         false
     }
     pub fn spawn_checks() {}
+    #[cfg(not(target_os = "android"))]
+    pub fn find(_: &dyn Fn(super::Check)) -> Result<super::Check, String> {
+        super::find_out()
+    }
+    #[cfg(target_os = "android")]
+    pub fn find(_: &dyn Fn(super::Check)) -> Result<super::Check, String> {
+        Err("This app has no access to the internet.".into())
+    }
     pub fn apply_at_start() {}
     pub fn hand_over(_restart: bool) -> Result<(), String> {
         Err("updates come with the installer, on Windows".into())
@@ -278,6 +472,90 @@ pub use imp::*;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_release_is_out_only_when_its_version_is_higher() {
+        let page = |v: &str| format!("https://github.com/Neur0nz/dizzy-spell/releases/tag/{v}");
+        let than = |v: &str, own| compared(&page(v), own);
+        assert_eq!(than("v0.10.0", "0.9.1"), Some(Check::Out("0.10.0".into())));
+        assert_eq!(than("v0.9.1", "0.9.1"), Some(Check::Newest));
+        // Built from the source of a version still to come.
+        assert_eq!(than("v0.9.1", "0.10.0"), Some(Check::Newest));
+        for odd in ["0.9.1", "v0.9", "v1.0.0-rc.1", "v"] {
+            assert_eq!(than(odd, "0.9.0"), None, "{odd}");
+        }
+        // No release at all: GitHub leads to the list of them.
+        let list = "https://github.com/Neur0nz/dizzy-spell/releases";
+        assert_eq!(compared(list, "0.9.0"), None);
+        assert!(
+            compared(&page("v0.0.1"), VERSION).is_some(),
+            "its own version reads"
+        );
+    }
+
+    #[test]
+    fn an_answer_is_shown_to_whoever_asked_and_a_find_to_all() {
+        let c = Checks(Mutex::default());
+        let after = |asked, found: Result<Check, String>| {
+            *c.at() = At::default();
+            c.look(asked, |_| found);
+            c.now()
+        };
+        let failed = || Err("no network.".to_string());
+        assert_eq!(after(true, Ok(Check::Newest)), Check::Newest);
+        assert_eq!(after(true, failed()), Check::Failed("no network.".into()));
+        assert_eq!(after(false, Ok(Check::Newest)), Check::Quiet);
+        assert_eq!(after(false, failed()), Check::Quiet);
+        let ready = || Check::Ready("9.0.0".into());
+        assert_eq!(after(false, Ok(ready())), ready());
+        // What waits to be applied stays, and nothing looks again.
+        c.look(true, |_| panic!("looked again"));
+        c.opened();
+        assert_eq!(c.now(), ready());
+        // An old answer does not.
+        assert_eq!(after(true, Ok(Check::Newest)), Check::Newest);
+        c.opened();
+        assert_eq!(c.now(), Check::Quiet);
+    }
+
+    #[test]
+    fn one_look_at_a_time_which_says_what_it_is_at() {
+        let c = Checks(Mutex::default());
+        c.look(true, |now| {
+            assert_eq!(c.now(), Check::Looking);
+            c.look(true, |_| panic!("a second look"));
+            now(Check::Downloading("9.0.0".into()));
+            assert_eq!(c.now(), Check::Downloading("9.0.0".into()));
+            c.look(false, |_| panic!("a second look"));
+            Ok(Check::Ready("9.0.0".into()))
+        });
+        assert_eq!(c.now(), Check::Ready("9.0.0".into()));
+    }
+
+    #[test]
+    fn whoever_asks_while_the_daily_look_runs_gets_its_answer() {
+        let c = Checks(Mutex::default());
+        c.look(false, |_| {
+            c.look(true, |_| panic!("a second look"));
+            Ok(Check::Newest)
+        });
+        assert_eq!(c.now(), Check::Newest);
+        // The next daily look is nobody's again.
+        c.look(false, |_| Err("no network.".into()));
+        assert_eq!(c.now(), Check::Quiet);
+    }
+
+    /// `cargo test -p dizzy-ui --lib updates:: -- --ignored`.
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    #[ignore = "asks the network"]
+    fn github_says_what_the_newest_version_is() {
+        let found = find_out();
+        assert!(
+            matches!(found, Ok(Check::Newest | Check::Out(_))),
+            "{found:?}"
+        );
+    }
 
     #[test]
     fn the_folder_joins_the_path_once() {
