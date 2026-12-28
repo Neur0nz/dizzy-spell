@@ -151,7 +151,8 @@ fn waiting(root: &Path) {
 
 fn main() {
     let asked: Vec<String> = std::env::args().skip(1).collect();
-    let parts: [(&str, fn(&Path)); 3] = [("churn", churn), ("stuck", stuck), ("waiting", waiting)];
+    type Part = (&'static str, fn(&Path));
+    let parts: [Part; 3] = [("churn", churn), ("stuck", stuck), ("waiting", waiting)];
     for (name, part) in parts {
         if asked.is_empty() || asked.iter().any(|a| a == name) {
             let d = testkit::TempDir::new();
