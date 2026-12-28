@@ -86,12 +86,14 @@ fn fit_row(item: &Item, inner: f32, fixed: f32, folder: bool) -> Fit {
 
 /// A row's name in at most `room` pixels. It is cut to fit by an estimate of its width, and
 /// clipped at `room` where the estimate is short (a script the estimate guesses at), so
-/// the columns after it never move or shrink.
+/// the columns after it never move or shrink. A name that is cut is whole in its tooltip.
 fn name_text<'a>(t: Tokens, item: &'a Item, room: f32) -> El<'a> {
-    container(name_line(t, item, room))
+    let size = tk::sizes().body;
+    let whole = !fit::fits(&item.name, room, |g| sans_width(g, size));
+    let line = container(name_line(t, item, room))
         .max_width(room)
-        .clip(true)
-        .into()
+        .clip(true);
+    whole_over(t, line, whole.then(|| data::name_shown(&item.name)))
 }
 
 /// The name, cut to fit `room` by the estimate, its match highlighted.
@@ -111,18 +113,19 @@ fn name_spans(t: Tokens, item: &Item, room: f32) -> Vec<Span<'static, (), iced::
 }
 
 /// A line of a file's text, in `ink`, the words that were looked for in it marked as a match in a
-/// name is, and cut to show the first of them in `room` pixels.
-fn quote_line<'a>(t: Tokens, item: &Item, quote: &str, room: f32, ink: Color) -> El<'a> {
+/// name is, and cut to show the first of them in `room` pixels: then the line is whole in its tooltip.
+fn quote_line<'a>(t: Tokens, item: &Item, quote: &'a str, room: f32, ink: Color) -> El<'a> {
     let size = tk::sizes().caption;
-    if item.quote_hits.is_empty() {
-        return label(quote.to_string(), size, ink).into();
-    }
     let width = |g: &str| sans_width(g, size);
+    let whole = (width(quote) > room).then_some(quote.into());
+    if item.quote_hits.is_empty() {
+        return whole_over(t, label(quote, size, ink), whole);
+    }
     let pieces = fit::line_in(quote, &item.quote_hits, room, width);
-    rich_text(spans(t, pieces, ink))
+    let line = rich_text(spans(t, pieces, ink))
         .size(size)
-        .wrapping(Wrapping::None)
-        .into()
+        .wrapping(Wrapping::None);
+    whole_over(t, line, whole)
 }
 
 /// The pieces of a line of text in `ink`, those that matched marked.
@@ -567,7 +570,7 @@ fn table_row<'a>(
             .into()
     };
     let under_name =
-        (folder && roomy && quote.is_none()).then(|| second(place_label(item, name_w, ink).into()));
+        (folder && roomy && quote.is_none()).then(|| second(place_label(t, item, name_w, ink)));
     let under_all = match quote {
         Some(q) => {
             let natural = sans_width(&item.folder, s.caption).ceil();
@@ -577,11 +580,11 @@ fn table_row<'a>(
                 0.0
             };
             let gap = if room > 0.0 { COL_GAP } else { 0.0 };
-            let folder = (room > 0.0).then(|| place_label(item, room, ink).into());
+            let folder = (room > 0.0).then(|| place_label(t, item, room, ink));
             let quote = quote_line(t, item, q, (width - room - gap).max(0.0), ink);
             Some(second(row![or_empty(folder), quote].spacing(gap).into()))
         }
-        None => (folder && !roomy).then(|| second(place_label(item, width, ink).into())),
+        None => (folder && !roomy).then(|| second(place_label(t, item, width, ink))),
     };
     let beside_name = under_all.is_some() && !roomy;
 
@@ -600,7 +603,7 @@ fn table_row<'a>(
         Some((f, _)) if item.page => {
             let room = end_of_row - f.x;
             let gap = f.x - end - COL_GAP;
-            let place = container(place_label(item, room, ink))
+            let place = container(place_label(t, item, room, ink))
                 .width(room + gap)
                 .padding(Padding::ZERO.left(gap))
                 .clip(true);
@@ -612,7 +615,7 @@ fn table_row<'a>(
         Some((f, after)) if flows && f.column == Column::Folder => {
             let natural = sans_width(&item.name, s.body) + chip_w;
             let room = f.x + f.w - indent - natural.min(name_w) - COL_GAP;
-            let folder = container(place_label(item, room, ink));
+            let folder = container(place_label(t, item, room, ink));
             line.push(name_cell.max_width(name_w).into());
             line.push(folder.width(Length::Fill).clip(true).into());
             (rest, end) = (after, f.x + f.w);
@@ -682,13 +685,22 @@ pub(crate) fn natural_width(item: &Item, chip: bool, c: &Cell, layout: &Layout) 
 
 /// Where `item` is, cut to fit `room`: a folder keeps its end, and what a page of the system's
 /// settings says there, a sentence, its start.
-fn place_label<'a>(item: &Item, room: f32, ink: Color) -> text::Text<'a> {
+fn place_label<'a>(t: Tokens, item: &'a Item, room: f32, ink: Color) -> El<'a> {
     if !item.page {
-        return folder_label(&item.folder, room, ink);
+        return folder_label(t, &item.folder, room, ink);
     }
+    words_label(t, item.folder.as_str().into(), room, ink)
+}
+
+/// `words` at the caption size, their end cut to fit `room`: then they are whole in their tooltip.
+pub(super) fn words_label<'a>(t: Tokens, words: Cow<'a, str>, room: f32, ink: Color) -> El<'a> {
     let size = tk::sizes().caption;
     let width = |g: &str| sans_width(g, size);
-    label(cut_text(&item.folder, room, Cut::End, width), size, ink)
+    if width(&words) <= room {
+        return whole_over(t, label(words, size, ink), None);
+    }
+    let cut = cut_text(&words, room, Cut::End, width);
+    whole_over(t, label(cut, size, ink), Some(words))
 }
 
 /// How wide `words` are at the caption size, as a column of `figures` or of words has them.
@@ -709,19 +721,16 @@ fn field<'a>(
     room: f32,
     s: tk::Sizes,
     ink: Color,
-) -> text::Text<'a> {
+) -> El<'a> {
     if column == Column::Folder {
-        return place_label(item, room, ink);
+        return place_label(t, item, room, ink);
     }
     let words = item.field(column, short);
     if column.facts().figures {
-        return mono(words, t.ink_muted).size(s.caption);
+        // In the tree as the others are: a row's cells keep their state as columns change places.
+        return whole_over(t, mono(words, t.ink_muted).size(s.caption), None);
     }
-    let width = |g: &str| sans_width(g, s.caption);
-    if width(&words) <= room {
-        return label(words, s.caption, ink);
-    }
-    label(cut_text(&words, room, Cut::End, width), s.caption, ink)
+    words_label(t, words, room, ink)
 }
 
 /// What stands between two columns in the line under a phone's name.
@@ -789,14 +798,14 @@ impl Under {
     }
 
     /// The line, as wide as it may be; as high as any where it is empty.
-    fn line<'a>(self, item: &Item, s: tk::Sizes, ink: Color) -> El<'a> {
+    fn line<'a>(self, t: Tokens, item: &'a Item, s: tk::Sizes, ink: Color) -> El<'a> {
         let words = |words: String| {
             let words = (!words.is_empty()).then(|| label(words, s.caption, ink).into());
             or_empty(words)
         };
         let folder = match self.folder {
-            Some(room) => place_label(item, room, ink),
-            None => label("", s.caption, ink),
+            Some(room) => place_label(t, item, room, ink),
+            None => label("", s.caption, ink).into(),
         };
         let folder = container(folder).clip(true);
         // With nothing after it, it has the rest of the line.
@@ -866,7 +875,7 @@ fn phone_row<'a>(
             let under = Under::of(item, under, (line_px - end_px - COL_GAP).max(0.0));
             column![
                 name_with_chip(t, item, line_px, &chip),
-                row![under.line(item, s, ink), at_end]
+                row![under.line(t, item, s, ink), at_end]
                     .spacing(COL_GAP)
                     .align_y(Alignment::Center),
             ]
@@ -879,14 +888,14 @@ fn phone_row<'a>(
                 ]
                 .spacing(COL_GAP)
                 .align_y(Alignment::Center),
-                Under::of(item, under, line_px).line(item, s, ink),
+                Under::of(item, under, line_px).line(t, item, s, ink),
             ]
         };
         beside(item_lead(t, item, lead), lines)
     } else {
         let fit = fit_row(item, inner, fixed, under.contains(&Column::Folder));
         let folder = match fit.folder_px {
-            Some(px) => container(place_label(item, px, ink)).clip(true),
+            Some(px) => container(place_label(t, item, px, ink)).clip(true),
             None => container(Space::new()),
         };
         let line = row![
@@ -1477,12 +1486,108 @@ mod tests {
         }
     }
 
+    /// What a row cuts short shows whole over it where the pointer comes to rest, and only that.
+    #[test]
+    fn a_cut_value_is_whole_in_its_tooltip() {
+        let folder = "/srv/projects/2026/physics/experiments/antiproton-papers/sight";
+        let quote = "The antiprotons were cooled for a minute, and then for another. ".repeat(2);
+        let mut app = table_window(Table::default(), 700.0);
+        let mut rows = vec![item(CAPS, folder, ""), item("a.txt", folder, "")];
+        rows[1].quoted(Some(quote.clone()), &data::words("another"));
+        app.list.expect_quotes(true);
+        app.list.put(0, rows, 2);
+        let mut live = Live::new(app);
+        live.settle();
+        // (Texts with a match in them do not say where they are: the name is at the row's start and
+        // the quote under it.)
+        let texts = live.texts();
+        let mut folders = texts.iter().filter(|(s, _)| s.starts_with("…/"));
+        let [first, second] = [(); 2].map(|()| folders.next().unwrap().1);
+        let (_, size) = texts.iter().find(|(s, _)| s.ends_with("KB")).unwrap();
+        let under = second.y + second.height + 10.0;
+        let cases = [
+            ((NAME_AT + 10.0, first.center_y()), Some(CAPS)),
+            ((first.x + 10.0, first.center_y()), Some(folder)),
+            ((NAME_AT + 10.0, second.center_y()), None),
+            ((NAME_AT + 10.0, under), Some(&*quote)),
+            ((size.x + 10.0, size.center_y()), None),
+        ];
+        for ((x, y), whole) in cases {
+            live.go(x, y);
+            assert_eq!(live.whole(), None, "not at once: {whole:?}");
+            live.settle();
+            assert_eq!(live.whole().as_deref(), whole);
+        }
+    }
+
+    /// The tooltip goes with a key, a press, the wheel, and when something else comes under the
+    /// pointer, and is not back until that moves.
+    #[test]
+    fn a_cut_value_s_tooltip_waits_for_the_pointer_to_move() {
+        let named = |last: &str| {
+            let folder = format!("/srv/projects/2026/physics/experiments/antiproton-papers/{last}");
+            let name = |i| format!("notes-{i}.txt");
+            let rows = (0..5).map(|i| item(&name(i), &folder, ""));
+            rows.collect::<Vec<_>>()
+        };
+        let mut app = table_window(Table::default(), 700.0);
+        app.list.put(0, named("sight"), 5);
+        let mut live = Live::new(app);
+        live.settle();
+        let texts = live.texts();
+        let (_, at) = texts.iter().find(|(s, _)| s.starts_with("…/")).unwrap();
+        let (x, y) = (at.x + 10.0, at.center_y());
+        let key = iced::keyboard::Event::KeyPressed {
+            key: iced::keyboard::Key::Character("a".into()),
+            modified_key: iced::keyboard::Key::Character("a".into()),
+            physical_key: iced::keyboard::key::Physical::Code(iced::keyboard::key::Code::KeyA),
+            location: iced::keyboard::Location::Standard,
+            modifiers: iced::keyboard::Modifiers::empty(),
+            text: None,
+            repeat: false,
+        };
+        type Close<'a> = (&'a str, &'a dyn Fn(&mut Live));
+        let closes: [Close; 4] = [
+            ("a key", &|live| {
+                live.event(iced::Event::Keyboard(key.clone()));
+            }),
+            ("a press", &|live| {
+                live.press(x, y);
+                live.release();
+            }),
+            ("the wheel", &|live| {
+                live.wheel(x, y, 0.0);
+            }),
+            ("other results", &|live| {
+                live.app.list.put(0, named("other"), 5);
+            }),
+        ];
+        for (what, close) in closes {
+            live.go(x, y);
+            live.settle();
+            assert!(live.whole().is_some(), "before {what}");
+            close(&mut live);
+            assert_eq!(live.whole(), None, "{what}");
+            live.settle();
+            assert_eq!(live.whole(), None, "{what}, the pointer lying still");
+        }
+        // Nor does one open under a drag, from the row or from the search field, which takes the
+        // press.
+        for (from_x, from_y) in [(x, y), (100.0, 30.0)] {
+            live.press(from_x, from_y);
+            live.go(x + 1.0, y);
+            live.settle();
+            assert_eq!(live.whole(), None, "a drag from {from_x}, {from_y}");
+            live.release();
+        }
+    }
+
     #[test]
     fn a_wide_script_folder_fits_its_slot_and_keeps_its_end() {
         let t = tk::LIGHT;
         let folder = "/home/tanaka/ドキュメント/プロジェクト/2026年度/設計資料/顧客向け提案書/最終版/四半期取締役会議事録";
         for room in [160.0, 220.0, 320.0, 500.0] {
-            let shown = lay(folder_label(folder, room, t.ink_faint).into(), 10_000.0);
+            let shown = lay(folder_label(t, folder, room, t.ink_faint), 10_000.0);
             assert!(shown.size().width <= room, "{room}: {}", shown.size().width);
             let fitted = fit::folder_in(folder, room, |g| sans_width(g, tk::CAPTION));
             assert!(fitted.ends_with("四半期取締役会議事録"), "{fitted}");

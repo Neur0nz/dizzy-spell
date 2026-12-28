@@ -3,6 +3,7 @@
 use super::*;
 use iced::widget::column;
 use iced::widget::responsive;
+use std::borrow::Cow;
 use std::path::Path;
 
 /// Small glyphs: chevrons, a filter's cross, the status dot.
@@ -273,12 +274,29 @@ pub(crate) fn cut_to_fit<'a>(
 /// A folder for a clipped slot `room` pixels wide, at the caption size: cut at the start to
 /// fit by `sans_width`, and drawn from the slot's end. Where the estimate is short (a script
 /// it guesses at), the clip then takes the start, beside the ellipsis, and the nearest
-/// folders stay. A folder that fits starts at the slot's start, as any label does.
-pub(crate) fn folder_label<'a>(folder: &str, room: f32, ink: Color) -> text::Text<'a> {
+/// folders stay. A folder that fits starts at the slot's start, as any label does. One that is
+/// cut is whole in its tooltip.
+pub(crate) fn folder_label<'a>(
+    t: Tokens,
+    folder: impl Into<Cow<'a, str>>,
+    room: f32,
+    ink: Color,
+) -> El<'a> {
+    let folder = folder.into();
     let size = tk::sizes().caption;
-    let fitted = fit::folder_in(folder, room, |g| sans_width(g, size));
+    let fitted = fit::folder_in(&folder, room, |g| sans_width(g, size));
+    let whole = (fitted != folder).then(|| path_shown(folder));
     let fitted = data::ltr_path(&fitted).into_owned();
-    label(fitted, size, ink).align_x(iced::alignment::Horizontal::Right)
+    let line = label(fitted, size, ink).align_x(iced::alignment::Horizontal::Right);
+    whole_over(t, line, whole)
+}
+
+/// `data::ltr_path` of a path that may be borrowed for longer.
+fn path_shown(path: Cow<'_, str>) -> Cow<'_, str> {
+    match path {
+        Cow::Borrowed(path) => data::ltr_path(path),
+        Cow::Owned(path) => data::ltr_path(&path).into_owned().into(),
+    }
 }
 
 /// Whether `c` belongs to a script whose letters join or reorder within a word (Arabic,
@@ -494,15 +512,33 @@ pub(crate) fn tip<'a>(
         .wrapping(Wrapping::WordOrGlyph);
     let tooltip = tooltip(
         over,
-        container(body)
-            .max_width(TIP_W)
-            .padding([tk::SPACE_XS, tk::SPACE_MD]),
+        container(body).max_width(TIP_W).padding(crate::tip::PAD),
         at,
     )
     .gap(tk::SPACE_SM)
     .snap_within_viewport(true)
     .delay(TIP_AFTER);
     crate::tip::fading(t, gpu(), TIP_AFTER, tooltip)
+}
+
+/// `cell`, a text that is drawn cut where there is a `whole` of it, as that is to be read: its
+/// tooltip then says it (`tip::whole`). Nothing on a touch screen, as with `tip`.
+pub(crate) fn whole_over<'a>(
+    t: Tokens,
+    cell: impl Into<El<'a>>,
+    whole: Option<Cow<'a, str>>,
+) -> El<'a> {
+    if crate::system::touch() {
+        return cell.into();
+    }
+    crate::tip::whole(t, gpu(), TIP_AFTER, cell, whole)
+}
+
+/// `fit_text` of `s` as a label, whole in its tooltip where it is cut.
+pub(crate) fn fit_label<'a>(t: Tokens, s: &str, room: f32, size: f32, ink: Color) -> El<'a> {
+    let fitted = fit_text(s, room, size);
+    let whole = (fitted != s).then(|| Cow::Owned(s.to_string()));
+    whole_over(t, label(fitted, size, ink), whole)
 }
 
 /// "1 file", "2,345 files".
