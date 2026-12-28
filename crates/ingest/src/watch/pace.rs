@@ -118,6 +118,11 @@ impl Paces {
         ready
     }
 
+    /// The folders that wait.
+    pub(super) fn waits(&self) -> impl Iterator<Item = PathBuf> + '_ {
+        self.waiting.keys().cloned()
+    }
+
     /// Only the folders that `keep` holds for still wait, and are still known as listed.
     pub(super) fn keep(&mut self, keep: impl Fn(&Path) -> bool) {
         self.waiting.retain(|d, _| keep(d));

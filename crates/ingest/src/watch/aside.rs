@@ -1,18 +1,19 @@
 //! Long walks, of a whole root or share, beside the watcher's thread.
 
 use super::catch_up::send_found;
+use super::checks::{Check, CheckNow};
 use super::handle::wake_event;
 use super::run::Run;
 use super::watches::{add_watches, Watches, PER_FOLDER};
 use super::WatchStats;
 use crate::apply::{send_walk, Closed, Sink};
 use crate::list::Rules;
-use crate::walk::{walk_normalised, Baseline, Hook, Seen, WalkOptions, Walked};
+use crate::walk::{walk_normalised, walk_parts, Baseline, Hook, Seen, WalkOptions, Walked};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 impl<S: Sink + Send + Sync + 'static> Run<S> {
     /// Walk each of `trees` whole and send it (`Watcher::walk_trees`).
@@ -35,20 +36,31 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         &self,
         work: impl FnOnce() -> T + Send + 'static,
     ) -> Receiver<T> {
+        self.many_on_the_side(move |answer| answer(work()))
+    }
+
+    /// As `on_the_side`, for work that answers a piece at a time.
+    fn many_on_the_side<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut dyn FnMut(T)) + Send + 'static,
+    ) -> Receiver<T> {
         let (tx, rx) = channel();
         let wake = self.w.wake.clone();
         std::thread::Builder::new()
             .name("dizzy-watch-walk".into())
             .spawn(move || {
-                let _ = tx.send(work());
-                let _ = wake.send(wake_event());
+                work(&mut |x| {
+                    let _ = tx.send(x);
+                    let _ = wake.send(wake_event());
+                });
             })
             .expect("spawning a thread");
         rx
     }
 
-    /// Walk `tree` on a thread of its own; `aside_tick` sends what it finds.
-    pub(super) fn walk_aside(&mut self, tree: PathBuf, why: Why) {
+    /// Walk `tree` on a thread of its own; `aside_tick` sends what it finds, a share's as it
+    /// goes. `gone`: see `Aside::gone`.
+    pub(super) fn walk_aside(&mut self, tree: PathBuf, why: Why, gone: Vec<PathBuf>) {
         debug_assert!(self.aside.is_none(), "one long walk at a time");
         self.w.stats.tree_walks.fetch_add(1, Relaxed);
         let cancel = Arc::new(AtomicBool::new(false));
@@ -58,25 +70,37 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         };
         let (rules, sink, t) = (self.w.rules.clone(), self.sink.clone(), tree.clone());
         let (watches, stats) = (self.w.watches.clone(), self.w.stats.clone());
-        let walked = self.on_the_side(move || {
-            let skips = matches!(why, Why::Rescan { full: false, .. });
+        let (skips, baseline) = match why {
+            Why::Tree => (false, None),
+            Why::Rescan { full, .. } => (!full, None),
+            Why::Check { .. } => (self.w.checks.skips, self.w.checks.baseline.clone()),
+        };
+        let part = rules.net.any_under(&tree).then_some(self.part);
+        let walked = self.many_on_the_side(move |answer| {
             let index: Option<&(dyn Sink + Sync)> = if skips { Some(&sink) } else { None };
-            Arc::new(walk_watched(
-                vec![t],
-                &rules,
-                &opt,
-                &watches,
-                &stats,
-                index,
-                None,
-            ))
+            let mut seen = Seen::new(index);
+            seen.baseline = baseline.as_deref().map(|b| b as &dyn Baseline);
+            let Some(part) = part else {
+                let w = walk_watched(vec![t], &rules, &opt, &watches, &stats, &seen);
+                return answer((Arc::new(w), true));
+            };
+            let watch = |batch: &[&Path]| add_watches(&watches, batch, &stats);
+            let hook: Option<Hook<'_>> = if PER_FOLDER { Some(&watch) } else { None };
+            let seen = Some(&seen);
+            walk_parts(vec![t], &rules, &opt, hook, seen, part, &mut |w, last| {
+                let skipped = w.skipped_unchanged();
+                stats.unchanged_skipped.fetch_add(skipped, Relaxed);
+                answer((w, last));
+            });
         });
         self.aside = Some(Aside {
             tree,
             why,
             walked,
             cancel,
-            gone: Vec::new(),
+            whole: true,
+            again: false,
+            gone,
         });
     }
 
@@ -100,7 +124,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
                 self.walked_whole(one);
                 // The walk reads what these heard of before it.
                 self.lists.retain(|d| !d.starts_with(&t));
-                self.walk_aside(t, Why::Tree);
+                self.walk_aside(t, Why::Tree, Vec::new());
             } else {
                 now.push(t);
             }
@@ -116,16 +140,43 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
 
     /// Send what the long walk found, once it is done, and then what waited for it.
     pub(super) fn aside_tick(&mut self) -> Result<(), Closed> {
-        let Some(walked) = self.aside.as_ref().and_then(|a| arrived(&a.walked)) else {
-            return Ok(());
-        };
+        loop {
+            let Some(a) = &mut self.aside else {
+                return Ok(());
+            };
+            let Some((walked, last)) = arrived(&a.walked) else {
+                return Ok(());
+            };
+            a.whole &= walked.unreachable_roots().is_empty() && walked.cut_short() == 0;
+            let share = self.w.rules.net.any_under(&a.tree);
+            send_walk(&self.sink, &walked)?;
+            if share {
+                self.keep_listed()?;
+            }
+            if last {
+                break;
+            }
+        }
         let Some(Aside {
-            tree, why, gone, ..
+            tree,
+            why,
+            whole,
+            again,
+            mut gone,
+            ..
         }) = self.aside.take()
         else {
             return Ok(());
         };
-        send_walk(&self.sink, &walked)?;
+        if whole && !again {
+            self.w.checks.read_whole(&tree);
+        }
+        if again {
+            // What was sent since it began is no longer as the baseline holds it.
+            self.w.checks.baseline = None;
+            let (tree, gone) = (tree.clone(), std::mem::take(&mut gone));
+            self.w.checks.wait(Check { tree, gone }, true);
+        }
         for p in &gone {
             // The walk may have put it back: its folder is listed now, however lately it was.
             self.lists.extend(p.parent().map(Path::to_path_buf));
@@ -135,9 +186,20 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         let above = tree.ancestors().skip(1);
         let above = above.take_while(|a| self.w.under_roots(a));
         self.lists.extend(above.map(Path::to_path_buf));
-        if let Why::Rescan { full, began } = why {
-            let whole = walked.unreachable_roots().is_empty() && walked.cut_short() == 0;
-            self.rescanned(&tree, full, began, whole)?;
+        match why {
+            Why::Tree => {}
+            Why::Rescan { full, began } => self.rescanned(&tree, full, began, whole)?,
+            Why::Check { began } if !again => {
+                let now = if whole {
+                    CheckNow::Done
+                } else {
+                    CheckNow::Partly
+                };
+                self.w.checks.set(&tree, now);
+                // Where the index keeps when folders were listed, its full listing began before.
+                self.rescanned(&tree, !self.w.checks.skips, began, whole)?;
+            }
+            Why::Check { .. } => {}
         }
         if !self.trees.is_empty() || !self.lists.is_empty() {
             self.flush()?;
@@ -167,10 +229,15 @@ pub(super) type Probed = Vec<(PathBuf, Option<PathBuf>)>;
 /// for the walk to be sent, which would otherwise put older listings over newer ones.
 pub(super) struct Aside {
     pub(super) tree: PathBuf,
-    why: Why,
-    walked: Receiver<Arc<Walked>>,
+    pub(super) why: Why,
+    /// What it found, in parts; true with the last.
+    walked: Receiver<(Arc<Walked>, bool)>,
     /// Ends the walk early, when the watcher stops.
-    cancel: Arc<AtomicBool>,
+    pub(super) cancel: Arc<AtomicBool>,
+    /// Everything was reached and listed, in the parts so far.
+    whole: bool,
+    /// A check that was cancelled, to go on later.
+    pub(super) again: bool,
     /// What went from the tree meanwhile. The walk may have watched it just after it was
     /// forgotten, so it is taken to be gone again when the walk ends.
     pub(super) gone: Vec<PathBuf>,
@@ -184,7 +251,13 @@ pub(super) enum Why {
     /// The rescan of a share, begun at a time (Unix seconds): listing every folder, or only
     /// what changed.
     Rescan { full: bool, began: i64 },
+    /// The check of a share after a start (`checks`).
+    Check { began: i64 },
 }
+
+/// How long a long walk of a share goes on before what it found is sent: the most that is lost
+/// when the app is closed.
+pub(super) const PART: Duration = Duration::from_secs(20);
 
 /// What a thread of `Run::on_the_side` answered, once it has.
 pub(super) fn arrived<T>(from: &Receiver<T>) -> Option<T> {
@@ -201,7 +274,7 @@ impl<S: Sink> Drop for Run<S> {
     fn drop(&mut self) {
         if let Some(a) = self.aside.take() {
             a.cancel.store(true, Relaxed);
-            let _ = a.walked.recv();
+            while a.walked.recv().is_ok() {}
         }
     }
 }
@@ -214,16 +287,14 @@ pub(super) fn walk_watched(
     opt: &WalkOptions,
     watches: &Mutex<Watches>,
     stats: &WatchStats,
-    index: Option<&(dyn Sink + Sync)>,
-    baseline: Option<&dyn Baseline>,
+    seen: &Seen<'_>,
 ) -> Walked {
-    let mut seen = Seen::new(index);
-    seen.baseline = baseline;
     let watch = |batch: &[&Path]| add_watches(watches, batch, stats);
     let hook: Option<Hook<'_>> = if PER_FOLDER { Some(&watch) } else { None };
-    let walked = walk_normalised(paths, rules, opt, hook, Some(&seen));
-    let skipped = seen.skipped.load(Relaxed);
-    stats.unchanged_skipped.fetch_add(skipped, Relaxed);
+    let walked = walk_normalised(paths, rules, opt, hook, Some(seen));
+    stats
+        .unchanged_skipped
+        .fetch_add(walked.skipped_unchanged(), Relaxed);
     walked
 }
 

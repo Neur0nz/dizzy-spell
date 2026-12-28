@@ -25,9 +25,10 @@ use std::sync::Arc;
 /// Folder IDs per chunk.
 const CHUNK: usize = 1024;
 
-/// The last listing that went through every share folder without skipping any, as the client
-/// records it (`Writer::set_full_listing`): when it began, and a key of the settings it listed
-/// under. Saved with the listed times; never read by the index.
+/// The last listing of every share folder, as the client records it: when it began, and a key of
+/// the settings it listed under. Recorded once it is done (`Writer::set_full_listing`), or as it
+/// begins, when every time kept is forgotten (`Writer::restart_full_listing`): either way each
+/// folder that has a time was listed since. Saved with the listed times; never read by the index.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FullListing {
     /// When the listing began, in Unix seconds by the client's clock.
@@ -60,8 +61,8 @@ impl ListedTimes {
 
     /// Keep `time` for `folder`, or forget its time. A time outside 1..=u32::MAX seconds
     /// (before 1970, at the epoch itself, or after 2106) cannot be kept and is forgotten
-    /// instead: forgetting is always safe.
-    pub(crate) fn set(&mut self, folder: FolderId, time: Option<i64>) {
+    /// instead: forgetting is always safe. Whether that changed what was kept.
+    pub(crate) fn set(&mut self, folder: FolderId, time: Option<i64>) -> bool {
         let i = folder as usize;
         let t = time
             .and_then(|t| u32::try_from(t).ok())
@@ -72,15 +73,30 @@ impl ListedTimes {
             if let Some(Some(c)) = self.chunks.get_mut(k) {
                 if c[i % CHUNK] != 0 {
                     Arc::make_mut(c)[i % CHUNK] = 0;
+                    return true;
                 }
             }
-            return;
+            return false;
         }
         if self.chunks.len() <= k {
             self.chunks.resize(k + 1, None);
         }
         let c = self.chunks[k].get_or_insert_with(|| Arc::new([0; CHUNK]));
+        if c[i % CHUNK] == t {
+            return false;
+        }
         Arc::make_mut(c)[i % CHUNK] = t;
+        true
+    }
+
+    /// The folders with a time.
+    pub(crate) fn folders(&self) -> impl Iterator<Item = FolderId> + '_ {
+        let made = self.chunks.iter().enumerate();
+        made.filter_map(|(k, c)| Some((k, c.as_ref()?)))
+            .flat_map(|(k, c)| {
+                let set = (0..CHUNK).filter(|&i| c[i] != 0);
+                set.map(move |i| (k * CHUNK + i) as FolderId)
+            })
     }
 
     /// The saved form, as u32 words: a version (1), whether there is a full listing, its time

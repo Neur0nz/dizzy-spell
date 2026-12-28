@@ -7,7 +7,6 @@ use super::Watcher;
 use crate::apply::{send_retry, Closed, Sink};
 use crate::walk::Walked;
 use index_core::{FullListing, Target};
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
@@ -19,6 +18,7 @@ impl Watcher {
     /// count from it. One of other settings is no full listing for this watcher.
     pub fn set_full_listing(&mut self, full: Option<FullListing>) {
         self.full_listing = full.filter(|f| f.settings == self.settings_key);
+        self.listed_otherwise = full.is_some() && self.full_listing.is_none();
     }
 
     /// The last full listing of the shares, as this watcher knows it.
@@ -96,6 +96,8 @@ impl Watcher {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ShareClock {
     rescanned: Instant,
+    /// How long before `rescanned` that was, in an earlier run.
+    behind: Duration,
     used: Option<Instant>,
     /// Rescans done, for `full_rescan_every`.
     done: u64,
@@ -103,6 +105,29 @@ pub(super) struct ShareClock {
     /// every folder and reached them all, or the index's full listing when the share was
     /// first seen.
     full: Option<i64>,
+}
+
+impl ShareClock {
+    /// How long ago the share was last walked, at `now`.
+    pub(super) fn since(&self, now: Instant) -> Duration {
+        now.saturating_duration_since(self.rescanned)
+            .saturating_add(self.behind)
+    }
+
+    /// When it is `d` since the share was last walked.
+    fn after(&self, d: Duration) -> Option<Instant> {
+        self.rescanned.checked_add(d.saturating_sub(self.behind))
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn set_behind(&mut self, secs: u64) {
+        self.behind = Duration::from_secs(secs);
+    }
+
+    fn walked(&mut self, now: Instant) {
+        self.rescanned = now;
+        self.behind = Duration::ZERO;
+    }
 }
 
 /// How long after the last sign of use a share's disks are taken to be still spinning. NAS
@@ -120,7 +145,7 @@ pub(super) const SHARE_CHECK: Duration = Duration::from_secs(1);
 /// twice the interval, so that a share nobody touches is still rescanned. A walk does not count
 /// as use, so a rescan never makes the next one run on time.
 fn share_due(c: &ShareClock, every: Duration, now: Instant) -> bool {
-    let since = now.saturating_duration_since(c.rescanned);
+    let since = c.since(now);
     if since < every {
         return false;
     }
@@ -140,30 +165,22 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
     /// The folders a share rescan walks: each root on a network file system, and each network
     /// mount below a local root, less those left out.
     fn share_targets(&self) -> Vec<PathBuf> {
-        let mut seen = HashMap::new();
-        let mut targets = Vec::new();
-        for r in &self.w.roots {
-            if self.w.rules.net.is_remote(r) {
-                targets.push(r.clone());
-            } else {
-                targets.extend(self.w.rules.net.mounts_under(r));
-            }
-        }
-        targets.retain(|t| !self.w.left_out(t, &mut seen));
-        targets
+        self.w.shares_of(&self.w.roots)
     }
 
     /// Bring `shares` in line with the shares there are now: a new one counts as rescanned
-    /// when the watcher started (the walk before attaching read it), one no longer there is
-    /// dropped.
+    /// when the watcher started (the walk before attaching read it) unless it is known to be
+    /// longer ago, one no longer there is dropped.
     pub(super) fn refresh_shares(&mut self) {
         let targets = self.share_targets();
         let started = self.started;
         let full = self.w.full_listing.map(|f| f.began);
         self.shares.retain(|t, _| targets.contains(t));
         for t in targets {
+            let (_, behind) = self.w.checks.start_of(&t);
             self.shares.entry(t).or_insert(ShareClock {
                 rescanned: started,
+                behind,
                 used: None,
                 done: 0,
                 full,
@@ -182,13 +199,21 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
     /// Trees walked whole bring the shares at or below them up to date as a rescan would
     /// (a share back online, a lost watch): the next rescan counts from now.
     pub(super) fn walked_whole(&mut self, trees: &[PathBuf]) {
-        if self.shares.is_empty() || trees.is_empty() {
+        if trees.is_empty() {
             return;
         }
+        // Nor need they be checked any more.
+        let under = |t: &Path| trees.iter().any(|w| t.starts_with(w));
+        self.w.checks.keep(|t| !under(t));
+        self.walked_now(trees);
+    }
+
+    /// The shares at or below `trees` are walked now: their next rescan counts from here.
+    pub(super) fn walked_now(&mut self, trees: &[PathBuf]) {
         let now = Instant::now();
         for (t, c) in &mut self.shares {
             if trees.iter().any(|w| t.starts_with(w)) {
-                c.rescanned = now;
+                c.walked(now);
             }
         }
     }
@@ -206,11 +231,11 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             return Some(checked);
         }
         let due = self.shares.values().filter_map(|c| {
-            let at = c.rescanned.checked_add(every)?;
+            let at = c.after(every)?;
             if at > now || share_due(c, every, now) {
                 return Some(at);
             }
-            at.checked_add(every)
+            c.after(every.saturating_mul(2))
         });
         due.min().map(|at| at.max(checked))
     }
@@ -234,7 +259,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         let due: Vec<PathBuf> = self
             .shares
             .iter()
-            .filter(|(_, c)| share_due(c, every, now))
+            .filter(|(t, c)| share_due(c, every, now) && !self.w.checks.waits(t))
             .map(|(t, _)| t.clone())
             .collect();
         for t in due {
@@ -249,7 +274,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
 
     /// Publish the shares' clocks and the roots offline for `WatchHandle::shares_now`: on each
     /// tick, and as a rescan begins and ends, so a long rescan does not show old times.
-    fn show_shares(&self) {
+    pub(super) fn show_shares(&self) {
         let every = match self.w.rescan_every.load(Relaxed) {
             0 => None,
             ms => Some(Duration::from_millis(ms)),
@@ -261,8 +286,10 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
                 path: t.clone(),
                 offline: self.rewatch.contains_key(t),
                 rescanned: Some(c.rescanned),
+                behind: c.behind,
+                start: self.w.checks.start_of(t).0,
                 used: c.used,
-                full: c.full,
+                full: c.full.filter(|_| !self.w.checks.unfinished(t)),
                 every,
             })
             .collect();
@@ -271,10 +298,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
                 out.push(ShareNow {
                     path: r.clone(),
                     offline: true,
-                    rescanned: None,
-                    used: None,
-                    full: None,
-                    every: None,
+                    ..ShareNow::default()
                 });
             }
         }
@@ -305,7 +329,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         let Some(c) = self.shares.get_mut(t) else {
             return;
         };
-        c.rescanned = Instant::now();
+        c.walked(Instant::now());
         if self.w.roots.iter().any(|r| r == t) && self.rewatch.contains_key(t) {
             // Offline: the walk once it is watched again covers it.
             return;
@@ -322,7 +346,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         self.show_shares();
         self.w.stats.share_rescans.fetch_add(1, Relaxed);
         let began = oskit::now();
-        self.walk_aside(t.to_path_buf(), Why::Rescan { full, began });
+        self.walk_aside(t.to_path_buf(), Why::Rescan { full, began }, Vec::new());
     }
 
     /// What a rescan of the share at `t` found is sent.
@@ -548,6 +572,7 @@ mod tests {
         let h = Duration::from_secs(3600);
         let min = Duration::from_secs(60);
         let c = |used: Option<Instant>| ShareClock {
+            behind: Duration::ZERO,
             rescanned: t0,
             used,
             done: 0,

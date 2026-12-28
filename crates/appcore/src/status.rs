@@ -21,8 +21,8 @@ use std::time::{Duration, Instant};
 use crate::data;
 use engine::admin::{LastRead, Reading};
 use engine::{
-    JournalReach, Limit, Overview, PlaceCounts, Profile, Progress, ShareNow, Status, Storage,
-    WalkNow, WatchRoom,
+    CheckHow, CheckNow, EverythingWhy, JournalReach, Limit, Overview, PlaceCounts, Profile,
+    Progress, ShareNow, StartCheck, Status, Storage, WalkNow, WatchRoom, WhyWalked,
 };
 
 /// How often the open panel reads the engine's facts again.
@@ -177,10 +177,17 @@ impl Reach {
         match status {
             _ if waits || share.is_some_and(|s| s.offline) => Reach::Offline,
             Status::Indexing(_) | Status::CatchingUp(_) => Reach::Busy,
+            Status::Ready { .. } if share.is_some_and(|s| !checked(s)) => Reach::Busy,
             Status::Ready { .. } => Reach::Live,
             Status::Idle | Status::ReadOnly(_) | Status::Failed(_) => Reach::Offline,
         }
     }
+}
+
+/// Whether the share's check after the start is behind it, or it had none.
+fn checked(s: &ShareNow) -> bool {
+    s.start
+        .is_none_or(|c| matches!(c.now, CheckNow::Done | CheckNow::Partly))
 }
 
 /// One line of the places: a place the index covers, or a share mounted inside one.
@@ -223,9 +230,11 @@ pub fn places(
         .map(|p| {
             let share = o.shares.iter().find(|s| s.path == p);
             let waits = o.waiting.contains(&p);
+            let mut walked = o.catch_up.iter().flat_map(|c| &c.walked_why);
+            let why = walked.find(|(root, _)| *root == p).map(|(_, why)| *why);
             PlaceLine {
                 name: place_name(&p, home),
-                fresh: fresh_words(status, share, waits, now),
+                fresh: fresh_words(status, share, waits, why, now),
                 reach: Reach::of(status, share, waits),
                 count: counted.of(&p, status),
                 path: p,
@@ -371,8 +380,16 @@ pub fn more_to_come_words(status: &Status) -> Option<String> {
 }
 
 /// How fresh a place's entries are: being read, kept live by watching, waiting for the computer
-/// to be idle (`waits`), or (a share) when it was listed in full and when it is looked at again.
-pub fn fresh_words(status: &Status, share: Option<&ShareNow>, waits: bool, now: Instant) -> String {
+/// to be idle (`waits`), or (a share) when it was listed in full and when it is looked at again;
+/// and what was read of it at the start, with the reason where that was all of it (`walked`: a
+/// place that is no share was, for this one).
+pub fn fresh_words(
+    status: &Status,
+    share: Option<&ShareNow>,
+    waits: bool,
+    walked: Option<WhyWalked>,
+    now: Instant,
+) -> String {
     if share.is_some_and(|s| s.offline) {
         return "offline, kept as last listed".into();
     }
@@ -388,29 +405,82 @@ pub fn fresh_words(status: &Status, share: Option<&ShareNow>, waits: bool, now: 
     }
     let catching_up = matches!(status, Status::CatchingUp(_));
     let Some(s) = share else {
-        return match catching_up {
-            true => "catching up".into(),
-            false => "live, watched for changes".into(),
+        return match (catching_up, walked) {
+            (true, _) => "catching up".into(),
+            (false, None) => "live, watched for changes".into(),
+            (false, Some(why)) => format!(
+                "live, watched for changes \u{b7} read in full at the start, as {}",
+                walked_words(why)
+            ),
         };
     };
-    let mut parts = vec![if catching_up {
-        "catching up"
-    } else {
-        "watched"
+    let mut parts = Vec::new();
+    match s.start {
+        Some(c) if !checked(s) => parts.push(check_words(c)),
+        _ if catching_up => parts.push("catching up".into()),
+        _ => parts.push("watched".into()),
     }
-    .to_string()];
     if let Some(full) = s.full {
         parts.push(format!("fully listed {}", when_lower(full)));
     }
+    if !checked(s) {
+        return parts.join(" \u{b7} ");
+    }
+    parts.extend(s.start.map(check_words));
     if let (Some(at), Some(every)) = (s.rescanned, s.every) {
-        let due = at + every;
-        parts.push(if due > now {
-            format!("looked at again in {}", span_words(due - now))
-        } else {
-            "looked at again when next in use".into()
+        let due = (at + every).checked_sub(s.behind);
+        parts.push(match due.filter(|due| *due > now) {
+            Some(due) => format!("looked at again in {}", span_words(due - now)),
+            None => "looked at again when next in use".into(),
         });
     }
     parts.join(" \u{b7} ")
+}
+
+/// What the check of a share after the start reads or read, and why that is everything.
+fn check_words(c: StartCheck) -> String {
+    let why = match c.how {
+        CheckHow::Skipped { closed } => {
+            return format!(
+                "not checked at the start, as Dizzy was closed for {}",
+                span_words(closed)
+            )
+        }
+        CheckHow::Changes => {
+            return match c.now {
+                CheckNow::Waiting => "waiting to be checked for changes",
+                CheckNow::Running => "being checked for changes, and for folders not read yet",
+                CheckNow::Done => "checked for changes at the start",
+                CheckNow::Partly => "checked at the start, but not all of it could be read",
+            }
+            .into()
+        }
+        CheckHow::Everything(EverythingWhy::NotKept) => "no full reading of it was on record",
+        CheckHow::Everything(EverythingWhy::OtherSettings) => {
+            "the settings had changed since the last full reading"
+        }
+        CheckHow::Everything(EverythingWhy::Old) => "the last full reading was too long ago",
+    };
+    let doing = match c.now {
+        CheckNow::Waiting => "waiting to be read in full",
+        CheckNow::Running => "being read in full",
+        CheckNow::Done => "read in full at the start",
+        CheckNow::Partly => "read at the start as far as it could be",
+    };
+    format!("{doing}, as {why}")
+}
+
+/// Why a place on a drive was read in full at the start.
+fn walked_words(why: WhyWalked) -> &'static str {
+    match why {
+        WhyWalked::NoMark => "no earlier reading of it was on record",
+        WhyWalked::OtherSettings => "the settings had changed",
+        WhyWalked::NoJournal => "its drive keeps no record of changes",
+        WhyWalked::Replaced => "its drive's record of changes was started anew",
+        WhyWalked::Wrapped => "its drive's record of changes no longer reached back far enough",
+        WhyWalked::TooMany => "too many of its folders had changed",
+        WhyWalked::Unreadable => "its drive's record of changes could not be read",
+    }
 }
 
 /// `data::when` for the middle of a sentence: "today 09:14", "yesterday 17:03", "10 Nov 14:31".
@@ -731,8 +801,12 @@ pub fn failure_words(f: &engine::FolderFailure, now: Instant) -> String {
     }
 }
 
-/// When the index's shares were last listed in full, in words.
+/// When the index's shares were last listed in full, in words. Nothing while that may not be
+/// over for one of them (`ShareNow::full`).
 pub fn full_listing_words(o: &Overview) -> Option<String> {
+    if o.shares.iter().any(|s| s.full.is_none()) {
+        return None;
+    }
     let f = o.full_listing?;
     let age = Some(oskit::now() - f).filter(|&a| a >= 0)?;
     Some(format!(
@@ -1198,19 +1272,14 @@ mod tests {
         };
         let nas = ShareNow {
             path: PathBuf::from("/mnt/nas"),
-            offline: false,
             rescanned: Some(now),
-            used: None,
-            full: None,
             every: Some(Duration::from_secs(3 * 86_400)),
+            ..ShareNow::default()
         };
         let gone = ShareNow {
             path: PathBuf::from("/mnt/backup"),
             offline: true,
-            rescanned: None,
-            used: None,
-            full: None,
-            every: None,
+            ..ShareNow::default()
         };
         let mut panel = Panel::default();
         panel.overview.shares = vec![gone.clone(), nas.clone()];
@@ -1266,9 +1335,70 @@ mod tests {
                 &Status::Indexing(Progress::listing(1, None)),
                 Some(&nas),
                 false,
+                None,
                 now
             ),
             "being read"
+        );
+    }
+
+    /// What was read of a place at the start, and why.
+    #[test]
+    fn places_say_why_they_were_read_in_full() {
+        let now = Instant::now();
+        let ready = Status::Ready {
+            entries: 10,
+            unsaved: None,
+        };
+        let share = |how, state, behind| ShareNow {
+            rescanned: Some(now),
+            every: Some(Duration::from_secs(3 * 86_400)),
+            behind: Duration::from_secs(behind),
+            start: Some(StartCheck { how, now: state }),
+            ..ShareNow::default()
+        };
+        let old = CheckHow::Everything(EverythingWhy::Old);
+        let closed = CheckHow::Skipped {
+            closed: Duration::from_secs(40),
+        };
+        for (share, says, reach) in [
+            (
+                share(CheckHow::Changes, CheckNow::Waiting, 0),
+                "waiting to be checked for changes",
+                Reach::Busy,
+            ),
+            (
+                share(old, CheckNow::Running, 0),
+                "being read in full, as the last full reading was too long ago",
+                Reach::Busy,
+            ),
+            (
+                share(old, CheckNow::Done, 0),
+                "watched \u{b7} read in full at the start, as the last full reading was too long \
+                 ago \u{b7} looked at again in 3 days",
+                Reach::Live,
+            ),
+            // It was last looked at a day before this run, which the wait counts from.
+            (
+                share(closed, CheckNow::Done, 86_400),
+                "watched \u{b7} not checked at the start, as Dizzy was closed for 40 s \u{b7} \
+                 looked at again in 2 days",
+                Reach::Live,
+            ),
+            (
+                share(closed, CheckNow::Done, 9 * 86_400),
+                "watched \u{b7} not checked at the start, as Dizzy was closed for 40 s \u{b7} \
+                 looked at again when next in use",
+                Reach::Live,
+            ),
+        ] {
+            assert_eq!(fresh_words(&ready, Some(&share), false, None, now), says);
+            assert_eq!(Reach::of(&ready, Some(&share), false), reach, "{says}");
+        }
+        assert_eq!(
+            fresh_words(&ready, None, false, Some(WhyWalked::TooMany), now),
+            "live, watched for changes \u{b7} read in full at the start, as too many of its \
+             folders had changed"
         );
     }
 

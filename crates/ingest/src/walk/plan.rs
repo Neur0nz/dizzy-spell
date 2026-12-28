@@ -1,7 +1,7 @@
 //! What a walk starts from: the roots, and the folders above them that name them.
 
 use super::pool::Job;
-use super::walked::{Folder, Rec, NONE};
+use super::walked::{Folder, Rec, Walked, NONE};
 use super::{Local, WalkOptions};
 use crate::failed::FailureKind;
 use crate::list::{meta_of, Rules};
@@ -16,6 +16,46 @@ pub(super) struct Plan {
     pub(super) folders: Vec<Folder>,
     pub(super) jobs: Vec<Job>,
     pub(super) unreachable: Vec<PathBuf>,
+}
+
+/// The start of the next part of a walk (`walk_parts`): the folders `left` by the part before,
+/// which `from` holds the entries of, and the folders above them, named from there without
+/// looking at the disk again.
+pub(super) fn go_on(from: &Walked, left: Vec<Job>) -> Plan {
+    let mut chain = Local::new(from.wanted());
+    let mut folders = vec![from.folders[0].bare(NONE)];
+    // The number each folder of `from` has here.
+    let mut number: HashMap<u32, u32> = HashMap::from([(0, 0)]);
+    let mut jobs = left;
+    for j in &mut jobs {
+        let mut way = Vec::new();
+        let mut at = j.folder;
+        while !number.contains_key(&at) {
+            way.push(at);
+            at = from.parent_folder(at as usize).unwrap_or(0);
+        }
+        for f in way.into_iter().rev() {
+            let entry = from.folders[f as usize].entry;
+            let rec = from.recs[entry as usize];
+            let name_at = chain.names.len();
+            chain.names.extend_from_slice(from.name(entry));
+            chain.extras.push(&from.attrs(entry as usize));
+            folders.push(from.folders[f as usize].bare(chain.recs.len() as u32));
+            chain.recs.push(Rec {
+                folder: number[&rec.folder],
+                name_at,
+                ..rec
+            });
+            number.insert(f, folders.len() as u32 - 1);
+        }
+        j.folder = number[&j.folder];
+    }
+    Plan {
+        chain,
+        folders,
+        jobs,
+        unreachable: Vec::new(),
+    }
 }
 
 pub(super) fn plan(roots: &[PathBuf], rules: &Rules, opt: &WalkOptions) -> Plan {

@@ -1,7 +1,8 @@
 //! The watcher's thread: takes events in, batches them, and applies them when they settle.
 
-use super::aside::{Aside, Probed};
+use super::aside::{Aside, Probed, PART};
 use super::catch_up::{remove_entries, send_found, Found};
+use super::checks::LeftOff;
 use super::handle::{is_wake, wake_event, ShareNow};
 use super::idle::IDLE_CHECK;
 use super::lost::RETRY_CHECK;
@@ -12,6 +13,7 @@ use super::watches::PER_FOLDER;
 use super::Watcher;
 use crate::apply::{Closed, Sink};
 use crate::changes;
+use index_core::FullListing;
 use notify::event::{AccessKind, ModifyKind, RenameMode};
 use notify::{Event, EventKind};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -38,7 +40,7 @@ pub(super) struct Run<S: Sink> {
     /// Walk every root again.
     pub(super) rescan: bool,
     /// Events were lost: catch up from the last mark (`catch_up_since_mark`) at the flush.
-    catch_up: bool,
+    pub(super) catch_up: bool,
     /// When no event was last left to read: every one that came before was noted.
     pub(super) heard: Instant,
     /// Set when the system says its record of changes moved on (`Changes::observe`): polled
@@ -62,6 +64,12 @@ pub(super) struct Run<S: Sink> {
     pub(super) shown: Arc<Mutex<Vec<ShareNow>>>,
     /// What `WatchHandle::journals_now` reads.
     pub(super) journals: Arc<Mutex<Vec<crate::JournalNow>>>,
+    /// Shares whose events were lost (`missed_events`).
+    pub(super) missed: BTreeSet<PathBuf>,
+    /// What `WatchHandle::stop` returns.
+    pub(super) left: Arc<Mutex<Option<LeftOff>>>,
+    /// How long a part of a share's walk takes (`PART`).
+    pub(super) part: Duration,
 }
 
 /// How often polled folders are looked at.
@@ -98,6 +106,9 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             marks: Marks::default(),
             shown: Arc::default(),
             journals: Arc::default(),
+            missed: BTreeSet::new(),
+            left: Arc::default(),
+            part: PART,
         }
     }
 
@@ -106,6 +117,23 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         // or catch-up that came before attaching listed it.
         if let Some(m) = self.w.start_mark.take() {
             self.send_mark(m)?;
+        }
+        // A first index holds what this watcher walked: every share folder was listed since it
+        // was made, so the next start reads only what changed.
+        let shares = self.w.roots.iter().any(|r| self.w.rules.net.any_under(r));
+        if shares && !self.w.caught_up && self.w.full_listing.is_none() {
+            let full = FullListing {
+                began: self.w.created,
+                settings: self.w.settings_key,
+            };
+            self.w.send_full_listing(&*self.sink, full)?;
+        }
+        self.lists.append(&mut self.w.checks.again);
+        // Told also where shares are not rescanned, which is what keeps them up to date.
+        self.refresh_shares();
+        self.show_shares();
+        if self.has_work() {
+            self.flush()?;
         }
         if PER_FOLDER {
             if let Some(j) = &self.w.journal {
@@ -134,6 +162,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             if !self.rewatch.is_empty() || self.probe.is_some() {
                 self.rewatch_tick()?;
             }
+            self.check_tick();
             if self
                 .share_checked
                 .is_none_or(|t| t.elapsed() >= SHARE_CHECK)
@@ -257,9 +286,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
                 continue;
             }
             self.w.forget(p);
-            if let Some(a) = self.aside.as_mut().filter(|a| p.starts_with(&a.tree)) {
-                a.gone.push(p.clone());
-            }
+            self.went(p);
             remove_entries(&*self.sink, p)?;
         }
         Ok(())
@@ -284,12 +311,18 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         let ev = match ev {
             Ok(ev) => ev,
             Err(e) => {
+                // One of a share's own folder tells that the share went, not that events did.
+                let own = e.paths.iter().all(|p| self.shares.contains_key(p));
+                if e.paths.is_empty() || !own {
+                    self.missed_events(&e.paths);
+                }
                 self.lost(&e.paths);
                 self.watch_lost(&e.paths);
                 return;
             }
         };
         if ev.need_rescan() {
+            self.missed_events(&ev.paths);
             self.lost(&ev.paths);
             return;
         }
@@ -337,9 +370,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         }
         if gone {
             self.w.forget(p);
-            if let Some(a) = self.aside.as_mut().filter(|a| p.starts_with(&a.tree)) {
-                a.gone.push(p.to_path_buf());
-            }
+            self.went(p);
         }
         // A folder that could not be listed may have become readable (its permissions
         // changed), and one left out by its attributes may no longer be: walk it. `flush`
@@ -396,8 +427,19 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         }
     }
 
-    /// Send what the gathered events ask for.
+    /// Send what the gathered events ask for. When the writer ends first, the folders are still
+    /// in `lists` and `trees`, for `left_off`.
     pub(super) fn flush(&mut self) -> Result<(), Closed> {
+        let (lists, trees) = (self.lists.clone(), self.trees.clone());
+        let sent = self.flush_now();
+        if sent.is_err() {
+            self.lists.extend(lists);
+            self.trees.extend(trees);
+        }
+        sent
+    }
+
+    fn flush_now(&mut self) -> Result<(), Closed> {
         if std::mem::take(&mut self.catch_up) && !self.rescan {
             self.catch_up_since_mark();
         }
@@ -407,6 +449,8 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             let roots = self.w.roots.iter().filter(|r| !waiting.contains(r));
             self.trees.extend(roots.cloned());
         }
+        self.forget_missed()?;
+        self.leave_to_checks()?;
         let mut seen = HashMap::new();
         let trees = self
             .w

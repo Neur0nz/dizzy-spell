@@ -17,6 +17,7 @@
 //! on one; there the index stays in memory and `tiny_problem` says
 //! why.
 
+use crate::left_off::{Saved, LEFT_OFF};
 use crate::start::Cause;
 use crate::{path_of, Engine, Profile, Progress, Row, Status};
 use index_core::{
@@ -150,7 +151,9 @@ pub(crate) const ONLY: Need = Need {
 /// note of folders not read goes too: it was of the index before.
 pub(crate) fn clear_for_tiny(dir: &Path) {
     retire_tiny(dir);
-    let _ = std::fs::remove_file(dir.join(crate::FAILED));
+    for note in [crate::FAILED, LEFT_OFF] {
+        let _ = std::fs::remove_file(dir.join(note));
+    }
     index_core::Store::clear(dir);
 }
 
@@ -593,6 +596,7 @@ impl Engine {
         *lock(&self.shared.tiny_id) = Some(id);
         let _ = std::fs::remove_file(dir.join(if file == FILE { FILE_B } else { FILE }));
         remove_leftovers(dir);
+        self.take_left_off(dir, Some(Saved::Tiny(tiny.nonce())));
         // A mark saved since the file was written, when nothing had changed over it, is
         // newer than the file's own.
         let mark = saved_mark(dir, tiny.nonce()).or_else(|| tiny.mark().map(<[u8]>::to_vec));
@@ -765,6 +769,8 @@ impl Engine {
         // When the file is to be written again if nothing else comes: until then, or for good
         // with `None`, the thread sleeps until the next change.
         let mut write_at = None;
+        // Every change sent was taken in.
+        let mut whole = true;
         loop {
             // While the file is written again, or cannot be, a layer past `PAUSE_OVER` takes
             // no more: the watcher waits (its queue fills), and the layer's memory stays
@@ -773,6 +779,7 @@ impl Engine {
             let next = if paused {
                 // Paused, the queue's end is not read: a closed route ends the thread here.
                 if at.route.as_ref().is_none_or(|r| r.closed()) {
+                    whole = false;
                     break;
                 }
                 std::thread::sleep(INTERVAL);
@@ -937,6 +944,9 @@ impl Engine {
             stop.store(true, Ordering::Relaxed);
             let _ = w.join.join();
             remove_leftovers(&at.dir);
+        }
+        if whole && self.is_shut_down() {
+            *lock(&self.shared.tiny_layer) = Some(live);
         }
     }
 

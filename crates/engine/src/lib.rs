@@ -23,6 +23,7 @@ mod folder;
 mod handle;
 mod identity;
 pub mod layout;
+mod left_off;
 mod limit;
 mod memory;
 mod overview;
@@ -60,9 +61,10 @@ pub use index_core::{fold_char, fold_name, AttrSet, Feed, Fold, QueryWatch};
 pub use ingest::admin;
 pub use ingest::{
     drives, drives_after, lower_this_thread, may_fetch, measure, on_spinning_disk, real_roots,
-    remote, Attributes, Background, Drive, FailedFolders, FailureKind, FlightNow, FolderFailure,
-    IndexSettings, Indexed, JournalReach, Limit, Measure, MeasureOptions, MeasuredFile,
-    MeasuredFolder, Place, Share, ShareNow, Shares, Speed, Sums, WalkNow, WalkReport, WatchRoom,
+    remote, Attributes, Background, CheckHow, CheckNow, Drive, EverythingWhy, FailedFolders,
+    FailureKind, FlightNow, FolderFailure, IndexSettings, Indexed, JournalReach, Limit, Measure,
+    MeasureOptions, MeasuredFile, MeasuredFolder, Place, Share, ShareNow, Shares, Speed,
+    StartCheck, Sums, WalkNow, WalkReport, WatchRoom, WhyWalked,
 };
 pub use limit::{HardDriveNeed, MemoryLimit, MemorySettings, Profile};
 pub use memory::{
@@ -265,6 +267,17 @@ struct Shared {
     /// The tiny file just opened, with no change over it yet: the next catch-up's walk
     /// compares with it (`ingest::Baseline`). Taken by that catch-up, whatever it does.
     tiny_baseline: Mutex<Option<Arc<index_core::Tiny>>>,
+    /// How the last run left the shares: for the next catch-up, whatever it does.
+    left_off: Mutex<Option<left_off::Left>>,
+    /// The tiny file and the changes over it, as the thread that followed them ended with
+    /// every one it was sent.
+    tiny_layer: Mutex<Option<index_core::TinyLive>>,
+    /// What the watcher tells as it stops, in place of its own.
+    #[cfg(test)]
+    pretend_left: Mutex<Option<ingest::LeftOff>>,
+    /// Set by `catch_up_once`: the catch-up checks the shares too before it is done, since no
+    /// watcher stays to do it.
+    one_shot: AtomicBool,
     /// See `tiny_rewrites`, `tiny_rewrite_soon`.
     tiny_rewrites: AtomicU64,
     tiny_rewrite_now: AtomicBool,
@@ -649,6 +662,11 @@ impl Engine {
                 tiny_file: Mutex::new(None),
                 tiny_id: Mutex::new(None),
                 tiny_baseline: Mutex::new(None),
+                left_off: Mutex::new(None),
+                tiny_layer: Mutex::new(None),
+                #[cfg(test)]
+                pretend_left: Mutex::new(None),
+                one_shot: AtomicBool::new(false),
                 tiny_rewrites: AtomicU64::new(0),
                 tiny_rewrite_now: AtomicBool::new(false),
                 walk_report: Mutex::new(None),
@@ -710,8 +728,15 @@ impl Engine {
             )
         };
         // Dropping the handle joins the watcher's thread, whose way to the writer is closed.
+        let mut left = None;
         if let Some(watch) = watch {
-            oskit::done_within(WATCHER_STOP, "watch-stop", move || drop(watch));
+            let (tx, rx) = std::sync::mpsc::channel();
+            let stop = move || {
+                let _ = tx.send(watch.stop());
+            };
+            if oskit::done_within(WATCHER_STOP, "watch-stop", stop) {
+                left = rx.try_recv().ok().flatten().map(left_off::Left::now);
+            }
             self.save_failures();
         }
         drop(feed);
@@ -720,6 +745,16 @@ impl Engine {
         }
         // Those a rebuild is ending.
         drop(lock(&self.shared.ending));
+        #[cfg(test)]
+        if let Some(l) = lock(&self.shared.pretend_left).take() {
+            left = Some(left_off::Left::now(l));
+        }
+        // One not used yet is as good for the next start.
+        let unused = lock(&self.shared.left_off).take();
+        if let Some(left) = left.or(unused) {
+            self.leave_off(left);
+        }
+        drop(lock(&self.shared.tiny_layer).take());
         // The tiny profile's hold on the save folder ends with its writer, as a store's does:
         // left to the last clone of the engine, a thread still finishing kept it, and the next
         // engine on the folder came up read-only.
