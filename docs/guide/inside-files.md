@@ -43,8 +43,8 @@ cells of a Word file's table. From a PDF each line on the page is one; a scan wi
 nothing to select.
 
 In a spreadsheet a click selects a cell and a drag a block of them, which pastes into Excel, Google
-Sheets or a text as a table. A number is copied as it shows, a formula as its result, and of a
-cell with more than 1,024 characters the first of them.
+Sheets or a text as a table. A number is copied as it shows, a formula as its result, and a
+very long text in a cell only as far as the preview reads it (about 1,000 letters).
 
 ## Scanned pages
 

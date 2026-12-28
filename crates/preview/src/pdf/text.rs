@@ -80,7 +80,13 @@ impl PageText {
     pub fn nearest(&self, x: f32, y: f32) -> Option<usize> {
         let near = |of: &dyn Fn(&Line) -> f32, lines: &dyn Fn(&&Line) -> bool| {
             let lines = self.lines.iter().filter(lines);
-            lines.min_by(|a, b| of(a).total_cmp(&of(b)))
+            // Of two that lie over each other the lower one, or the one whose middle is nearer: a
+            // watermark's box is most of the page.
+            let edge = |l: &Line| (l.spot.y + l.spot.height / 2.0 - y).abs() + l.spot.height / 2.0;
+            lines.min_by(|a, b| {
+                let by = of(a).total_cmp(&of(b));
+                by.then(edge(a).total_cmp(&edge(b)))
+            })
         };
         // In parts of the page's width and height, near enough to each other for this.
         let far = |l: &Line| {
@@ -527,6 +533,13 @@ mod tests {
         assert!(page.is_over(80.0 / 612.0, 90.0 / 792.0));
         assert!(!page.is_over(80.0 / 612.0, 300.0 / 792.0));
         assert_eq!(read("").nearest(0.5, 0.5), None);
+        // Over a watermark, drawn first and across the page, the line itself.
+        let page = read(
+            "BT /F1 90 Tf 0.7 0.7 -0.7 0.7 60 550 Tm (DRAFT) Tj ET \
+             BT /F1 12 Tf 72 686 Td (body) Tj ET",
+        );
+        assert_eq!(page.text, "DRAFT\nbody\n");
+        assert_eq!(page.nearest(73.0 / 612.0, 102.0 / 792.0), Some(6));
     }
 
     /// On a page turned on its side, the boxes are where the words show.

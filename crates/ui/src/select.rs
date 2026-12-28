@@ -116,14 +116,13 @@ impl Unit {
         match self {
             Unit::Letter => (at, at),
             Unit::Word => {
-                // Between a word and a space it is the word's.
-                let space = |word: &str| word.chars().all(char::is_whitespace);
+                // Between a word and what is none, such as a space or a comma, it is the word's.
+                let letters = |(_, word): &&(usize, &str)| word.contains(char::is_alphanumeric);
                 let words = text.split_word_bound_indices();
                 let words = words.take_while(|(from, _)| *from <= at);
                 let near = |(from, word): &(usize, &str)| at <= from + word.len();
                 let near: Vec<_> = words.filter(near).collect();
-                let last = near.last().filter(|(_, word)| !space(word));
-                let word = last.or(near.first()).copied();
+                let word = near.iter().rfind(letters).or(near.last()).copied();
                 word.map_or((at, at), |(from, word)| (from, from + word.len()))
             }
             Unit::Line => (0, text.len()),
@@ -883,7 +882,7 @@ mod tests {
         let text = "caf\u{e9} \u{5e9}\u{5dc}\u{5d5}\u{5dd}!";
         let word = |at| Unit::Word.around(text, at);
         assert_eq!((word(0), word(4), word(5)), ((0, 5), (0, 5), (0, 5)));
-        assert_eq!((word(6), word(14), word(15)), ((6, 14), (14, 15), (14, 15)));
+        assert_eq!((word(6), word(14), word(15)), ((6, 14), (6, 14), (14, 15)));
         assert_eq!(Unit::Word.around("", 0), (0, 0));
 
         let mut s = Selecting::default();
