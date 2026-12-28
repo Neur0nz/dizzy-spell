@@ -338,6 +338,7 @@ mod tests {
                     path: n.into(),
                     at: 1_780_000_000,
                     is_dir: false,
+                    latest: false,
                 })
                 .collect();
         } else {
@@ -418,6 +419,7 @@ mod tests {
             path: "/r/plan.txt".into(),
             at: 0,
             is_dir: false,
+            latest: false,
         }];
         assert!(app.selected_item().is_none());
         assert_eq!(app.summon_height(), shell::SUMMON.height);

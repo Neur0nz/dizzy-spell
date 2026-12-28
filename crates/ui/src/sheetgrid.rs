@@ -14,11 +14,12 @@ use iced::advanced::graphics::text::{current_version, Version};
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer::{self, Quad, Renderer as _};
 use iced::advanced::text::{self, Paragraph as _, Renderer as _};
-use iced::advanced::widget::{tree, Tree, Widget};
+use iced::advanced::widget::{tree, Operation, Tree, Widget};
 use iced::alignment::Vertical;
 use iced::{mouse, Border, Color, Element, Font, Length, Pixels, Point, Rectangle, Size};
 
-use crate::found::Find;
+use crate::found::{At, Find, Marking};
+use crate::select::{Pos, Selected, Told};
 use crate::tokens::Tokens;
 
 type Paragraph = <iced::Renderer as text::Renderer>::Paragraph;
@@ -26,6 +27,7 @@ type Paragraph = <iced::Renderer as text::Renderer>::Paragraph;
 /// Room for the row numbers at the left and the column letters on top.
 pub const HEAD_W: f32 = 34.0;
 pub const HEAD_H: f32 = 18.0;
+pub const HEAD: Size = Size::new(HEAD_W, HEAD_H);
 /// Inner margin of a cell's text.
 const PAD: f32 = 3.0;
 /// A sheet's points shown at this many pixels: a little under 4/3, the pane is narrow.
@@ -89,7 +91,9 @@ pub struct Placed {
     pub col: u32,
     pub rows: u32,
     pub cols: u32,
+    /// As it shows, and what the file has where that is not the same (`data::shown_lines`).
     pub text: String,
+    pub own: Option<Box<str>>,
     pub look: u32,
     /// Where the text sits, with "General" resolved for the value (numbers to the right).
     pub align_x: text::Alignment,
@@ -117,6 +121,8 @@ pub struct Drawn {
     pub cells: Vec<Placed>,
     /// The indexes in `cells` of those more than one row high.
     pub tall: Vec<u32>,
+    /// And of all merged ones.
+    pub merged: Vec<u32>,
     pub looks: Vec<Look>,
 }
 
@@ -156,6 +162,93 @@ impl Drawn {
     }
 }
 
+/// A block of cells: its first and last row, and its first and last column.
+type Block = ([u32; 2], [u32; 2]);
+
+impl Drawn {
+    /// The cell at `p` of the grid, or the nearest to it: from where to where it goes, all of a
+    /// merged one. Of a cell's place `nth` is its column, and it is from 0 to 1 in that.
+    fn cell_at(&self, p: Point) -> Option<(Pos, Pos)> {
+        let within = |edges: &[f32], at: f32| {
+            let cells = edges.len().checked_sub(2)?;
+            Some(
+                edges
+                    .partition_point(|&e| e <= at)
+                    .saturating_sub(1)
+                    .min(cells) as u32,
+            )
+        };
+        let (row, col) = (within(&self.ys, p.y)?, within(&self.xs, p.x)?);
+        let ([r0, r1], [c0, c1]) = self.whole(([row, row], [col, col]));
+        let pos = |row, nth, at| Pos {
+            row: row as usize,
+            nth: nth as usize,
+            at,
+        };
+        Some((pos(r0, c0, 0), pos(r1, c1, 1)))
+    }
+
+    /// The cells selected: all between two corners.
+    fn block(&self, s: &Selected) -> Block {
+        let last = |at: usize, edges: &[f32]| at.min(edges.len().saturating_sub(2)) as u32;
+        let (a, b) = (last(s.nths.0, &self.xs), last(s.nths.1, &self.xs));
+        let rows = [last(s.from.row, &self.ys), last(s.to.row, &self.ys)];
+        self.whole((rows, [a, b]))
+    }
+
+    /// `block`, grown until no merged cell is in it in part.
+    fn whole(&self, block: Block) -> Block {
+        let (mut rows, mut cols) = block;
+        loop {
+            let was = (rows, cols);
+            for p in self.merged.iter().map(|&i| &self.cells[i as usize]) {
+                let (r, c) = (p.row + p.rows - 1, p.col + p.cols - 1);
+                if p.row <= rows[1] && r >= rows[0] && p.col <= cols[1] && c >= cols[0] {
+                    rows = [rows[0].min(p.row), rows[1].max(r)];
+                    cols = [cols[0].min(p.col), cols[1].max(c)];
+                }
+            }
+            if was == (rows, cols) {
+                return was;
+            }
+        }
+    }
+
+    /// The cells selected as spreadsheets take them: tabs between those of a row, and a line for
+    /// each row. One alone is its text as it is.
+    pub fn copied(&self, s: &Selected) -> String {
+        let (rows, cols) = self.block(s);
+        let cells = self.in_rows(rows[0] as usize, rows[1] as usize + 1);
+        let cells = cells.filter(|p| (cols[0]..=cols[1]).contains(&p.col) && !p.text.is_empty());
+        let mut all = String::new();
+        let (mut row, mut col) = (rows[0], cols[0]);
+        for p in cells {
+            let text = p.own.as_deref().unwrap_or(&p.text);
+            let end = [p.row + p.rows - 1, p.col + p.cols - 1];
+            if ([p.row, p.col], end) == ([rows[0], cols[0]], [rows[1], cols[1]]) {
+                return text.to_string();
+            }
+            if row < p.row {
+                all.extend((row..p.row).map(|_| '\n'));
+                (row, col) = (p.row, cols[0]);
+            }
+            all.extend((col..p.col).map(|_| '\t'));
+            col = p.col;
+            if text.contains(['\t', '\n', '\r', '"']) {
+                all.push('"');
+                all.push_str(&text.replace('"', "\"\""));
+                all.push('"');
+            } else {
+                all.push_str(text);
+            }
+        }
+        if !all.is_empty() {
+            all.extend((row..rows[1]).map(|_| '\n'));
+        }
+        all
+    }
+}
+
 /// The shown columns `[a, b)` that overlap `[from, to)` on an axis of edges.
 fn span(edges: &[f32], from: f32, to: f32) -> (usize, usize) {
     if edges.len() < 2 {
@@ -166,13 +259,16 @@ fn span(edges: &[f32], from: f32, to: f32) -> (usize, usize) {
     (a, b.max(a))
 }
 
+/// Where the matches in a cell are, each with whether it is the current one.
+type Marks = Vec<(Rectangle, bool)>;
+
 /// The cells with a match drawn so far, laid out. A renderer draws a paragraph after the widget
 /// is done, so it has to be kept.
 #[derive(Default)]
 struct Marked {
     of: Option<Of>,
-    /// By row and column: the text, and where in it the matches are.
-    cells: HashMap<(u32, u32), (Paragraph, Vec<Rectangle>)>,
+    /// By row and column.
+    cells: HashMap<(u32, u32), (Paragraph, Marks)>,
 }
 
 /// What `Marked` holds for: the sheet by its address, and what else tells how a cell looks.
@@ -180,6 +276,7 @@ struct Marked {
 struct Of {
     sheet: usize,
     find: Find,
+    on: Option<(usize, usize)>,
     ink: Color,
     fonts: Version,
 }
@@ -190,12 +287,12 @@ const KEEP_MARKED: usize = 2_000;
 pub struct Grid<'a> {
     drawn: &'a Drawn,
     t: Tokens,
-    find: &'a Find,
+    marking: Marking<'a>,
 }
 
-/// `drawn`, with what `find` finds in its cells marked.
-pub fn grid<'a>(drawn: &'a Drawn, t: Tokens, find: &'a Find) -> Grid<'a> {
-    Grid { drawn, t, find }
+/// `drawn`, with what `marking` says marked in its cells.
+pub fn grid<'a>(drawn: &'a Drawn, t: Tokens, marking: Marking<'a>) -> Grid<'a> {
+    Grid { drawn, t, marking }
 }
 
 /// Light text on a dark fill, dark on a light one.
@@ -232,18 +329,19 @@ impl Grid<'_> {
         }
     }
 
-    /// A cell's text laid out from its left with `hits` marked, and where in it those are.
+    /// A cell's text laid out from its left with `hits` marked, `on` as the current one, and where
+    /// in it those are.
     fn marked(
         &self,
         p: &Placed,
-        hits: &[(usize, usize)],
+        (hits, on): (&[(usize, usize)], Option<usize>),
         width: f32,
         ink: Color,
-    ) -> (Paragraph, Vec<Rectangle>) {
+    ) -> (Paragraph, Marks) {
         let look = &self.drawn.looks[p.look as usize];
         let spans: Vec<text::Span<'_, (), Font>> =
             vec![text::Span::new(p.text.as_str()).color(ink)];
-        let (spans, marked) = crate::found::mark_at(self.t, spans, hits);
+        let (spans, marked) = crate::found::mark_at(self.t, spans, hits, on);
         let para = Paragraph::with_spans(text::Text {
             content: spans.as_slice(),
             bounds: Size::new(width, UNBOUNDED),
@@ -259,7 +357,11 @@ impl Grid<'_> {
                 text::Wrapping::None
             },
         });
-        let marks = marked.iter().flat_map(|&i| para.span_bounds(i)).collect();
+        let bounds = |&(i, on): &(usize, bool)| {
+            let bounds = para.span_bounds(i).into_iter();
+            bounds.map(move |b| (b, on))
+        };
+        let marks = marked.iter().flat_map(bounds).collect();
         (para, marks)
     }
 
@@ -282,13 +384,32 @@ fn quad(renderer: &mut iced::Renderer, r: Rectangle, color: Color) {
     );
 }
 
+#[derive(Default)]
+struct State {
+    marked: RefCell<Marked>,
+    told: Told,
+}
+
 impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Grid<'_> {
     fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<RefCell<Marked>>()
+        tree::Tag::of::<State>()
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(RefCell::new(Marked::default()))
+        tree::State::new(State::default())
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        _renderer: &iced::Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        let told = &mut tree.state.downcast_mut::<State>().told;
+        told.operate(operation, layout.bounds(), |p, _| {
+            self.drawn.cell_at(Point::new(p.x - HEAD_W, p.y - HEAD_H))
+        });
     }
 
     fn size(&self) -> Size<Length> {
@@ -348,10 +469,12 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Grid<'_> {
             )
         };
 
-        let mut marked = tree.state.downcast_ref::<RefCell<Marked>>().borrow_mut();
+        let State { marked, told } = tree.state.downcast_ref::<State>();
+        let mut marked = marked.borrow_mut();
         let of = Of {
             sheet: std::ptr::from_ref(d) as usize,
-            find: self.find.clone(),
+            find: self.marking.find.clone(),
+            on: self.marking.on.map(|at| (at.row, at.nth)),
             ink: t.match_ink,
             fonts: current_version(),
         };
@@ -447,11 +570,13 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Grid<'_> {
                 };
                 let ink = self.ink(look, p.ink);
                 let hits = match kept.contains_key(&(p.row, p.col)) {
-                    false => self.find.all(&p.text),
+                    false => self.marking.find.all(&p.text),
                     true => Vec::new(),
                 };
                 if !hits.is_empty() {
-                    let marked = self.marked(p, &hits, width, ink);
+                    let cell = |at: &At| d.cells.get(at.row).is_some_and(|c| std::ptr::eq(c, p));
+                    let on = self.marking.on.filter(cell).map(|at| at.nth);
+                    let marked = self.marked(p, (&hits, on), width, ink);
                     kept.insert((p.row, p.col), marked);
                 }
                 let content = text::Text {
@@ -491,10 +616,10 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Grid<'_> {
                         },
                     );
                     renderer.with_layer(clip, |renderer| {
-                        for mark in marks {
+                        for (mark, on) in marks {
                             let mark = Quad {
                                 bounds: *mark + (corner - Point::ORIGIN),
-                                border: crate::styles::hit_edge(),
+                                border: crate::styles::hit_edge(t, *on),
                                 ..Quad::default()
                             };
                             renderer.fill_quad(mark, t.match_bg);
@@ -574,6 +699,15 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Grid<'_> {
                         quad(renderer, bar, color);
                     }
                 }
+            }
+            if let Some(selected) = told.selected.filter(|_| d.xs.len() > 1 && d.ys.len() > 1) {
+                let ([r, r2], [c, c2]) = d.block(&selected);
+                let chosen = Quad {
+                    bounds: cell_rect(r, c, r2 - r + 1, c2 - c + 1),
+                    border: iced::border::color(t.spell).width(1.5),
+                    ..Quad::default()
+                };
+                renderer.fill_quad(chosen, crate::styles::selected(t));
             }
         });
 

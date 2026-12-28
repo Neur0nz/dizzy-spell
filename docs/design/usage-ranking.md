@@ -92,6 +92,12 @@ generated folders). Those keep a hand value.
 **Suggestions** (`Engine::suggestions`), the first view before typing: pins to it first, in the
 order pinned, then by usage. Only entries in the index now.
 
+**Recently opened** (`Engine::last_opened`), under the suggestions: what was opened last, newest
+first, whatever its score. The score is by habit, so a file opened once, a minute ago, ranked 16th
+behind 15 files opened daily for five days. Only the `open` kind counts: a shell's jumps would fill
+the list. The first view (`appcore::home::used`) has 5 suggestions, or all the pins if there are
+more (12 at most), then up to 5 of these, none of them listed twice. A lowered entry is in neither.
+
 **Why**: each top hit carries what made it one, shown in words in the footer when selected:
 "Used 12 times, last yesterday; picked for this text 4 times". For a similar name it leads with
 the text and ends by saying how it matched: "Picked for "rprt" 3 times; Used 3 times, last
@@ -145,9 +151,10 @@ real abbreviation share can replace the guess.
 **Window.** The top hits sit above the results under "Top hits", then "All matches", while the
 results are in the newest order; apps, which are no rows of the list, in every order. A new query's
 first top hit takes the selection when it arrives, unless the person moved it; the arrows go
-through the top hits into the results and back. The first view lists "Suggested". An entry's menu
-(a right-click, Shift+F10) adds: Always first for "text" (or Unpin), Pin to the first view (or Unpin),
-Never suggest it (or Suggest it again), Forget its history.
+through the top hits into the results and back. The first view lists "Suggested", then
+"Recently opened", then the saved filters. An entry's menu (a right-click, Shift+F10) adds: Always
+first for "text" (or Unpin), Pin to the first view (or Unpin), Never suggest it (or Suggest it
+again), Forget its history.
 
 **Command line.**
 

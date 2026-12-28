@@ -7,8 +7,10 @@
 //! scrolls toward the pointer, faster the further it goes, until the button comes up; a
 //! middle click without a drag keeps scrolling that way until the next click, as browsers do.
 //!
+//! Its text can be selected with the mouse (`select`), past its edges too: it scrolls on then.
+//!
 //! The lines it holds are a window of the file (`preview::Lines`). When the view nears either
-//! end of the window it asks for the window around it (`on_need`), and draws lines not read
+//! end of the window it asks for the window around it (`Sends::need`), and draws lines not read
 //! yet as blank until it comes.
 
 use std::cell::{Cell, RefCell};
@@ -25,12 +27,13 @@ use iced::{
     keyboard, mouse, window, Element, Event, Length, Pixels, Point, Rectangle, Size, Vector,
 };
 
-use crate::found::{scrolled, At, Find, Goal};
-use crate::preview::{Lines, Run};
+use crate::found::{scrolled, At, Goal, Marking};
+use crate::preview::{text_of as text_in, Lines, Run};
+use crate::select::{self, Pos, Selected, Selecting, Unit};
 use crate::tokens::{self as tk, Tokens};
 use crate::wrap::forward;
 
-type P = <iced::Renderer as text::Renderer>::Paragraph;
+type P = crate::select::Para;
 
 /// Height of a line of text at `MEASURED_AT`.
 const LINE_H: f32 = 17.0;
@@ -68,31 +71,37 @@ pub struct View<'a, Message> {
     /// Which file: the view goes back to its top when this changes.
     file: u64,
     t: Tokens,
-    on_need: Box<dyn Fn(usize, usize) -> Message + 'a>,
-    /// What is marked, where the first match is, and a number for these words in this file: the
-    /// view scrolls there once for each.
-    find: &'a Find,
+    sends: Sends<Message>,
+    /// What is marked, where the match to show is, and a number for this match of these words in
+    /// this file: the view scrolls there once for each.
+    marking: Marking<'a>,
     at: Option<At>,
     goal: u64,
 }
 
-/// The lines of `lines` in a view that scrolls; `on_need(first, last)` asks for the window
-/// around lines `first..=last` when the view nears the end of the one it has. What `find` finds
-/// is marked, and for each new `goal` it scrolls to the match given with it.
+/// What the view says: that it nears the end of the window of lines it has, with the first and
+/// the last in view, and that what is selected is to be copied.
+pub struct Sends<Message> {
+    pub need: fn(usize, usize) -> Message,
+    pub copy: fn(Selected) -> Message,
+}
+
+/// The lines of `lines` in a view that scrolls. What `marking` says is marked, and for each new
+/// `goal` it scrolls to the match given with it.
 pub fn view<'a, Message: 'a>(
     lines: &'a Lines,
     file: u64,
     t: Tokens,
-    find: &'a Find,
+    marking: Marking<'a>,
     (goal, at): (u64, Option<At>),
-    on_need: impl Fn(usize, usize) -> Message + 'a,
+    sends: Sends<Message>,
 ) -> Element<'a, Message> {
     Element::new(View {
         lines,
         file,
         t,
-        on_need: Box::new(on_need),
-        find,
+        sends,
+        marking,
         at,
         goal,
     })
@@ -123,8 +132,9 @@ struct State {
     /// A thumb being dragged, and where on it it was grabbed.
     drag: Option<(Bar, f32)>,
     auto: Option<Auto>,
-    /// Shift is down: the wheel scrolls sideways.
+    /// Shift is down: the wheel scrolls sideways, and a click selects as far as there.
     shift: bool,
+    selecting: Selecting,
     /// The body the window last checked it covers (`Lines` by address).
     checked: usize,
     /// The last goal scrolled to, and the last whose lines were asked for, with
@@ -156,8 +166,8 @@ struct Paras {
 
 struct Laid {
     para: P,
-    /// Where in it the marked words are.
-    marks: Vec<Rectangle>,
+    /// Where in it the marked words are, and which are of the current match.
+    marks: Vec<(Rectangle, bool)>,
 }
 
 impl Paras {
@@ -174,7 +184,7 @@ impl Paras {
     }
 
     /// Line `i` of `lines`, which has it, laid out unless it is already.
-    fn line(&mut self, i: usize, lines: &Lines, find: &Find, t: Tokens) -> &Laid {
+    fn line(&mut self, i: usize, lines: &Lines, marking: Marking<'_>, t: Tokens) -> &Laid {
         self.laid.entry(i).or_insert_with(|| {
             let runs = &lines.lines[i - lines.start];
             self.chars += chars(runs);
@@ -182,9 +192,13 @@ impl Paras {
                 .iter()
                 .map(|r| text::Span::new(r.text.as_str()).color_maybe(r.color))
                 .collect();
-            let (spans, marked) = crate::found::mark_at(t, spans, &hits(i, lines, find));
+            let (hits, on) = hits(i, lines, marking);
+            let (spans, marked) = crate::found::mark_at(t, spans, &hits, on);
             let para = P::with_spans(text_of(spans.as_slice()));
-            let marks = marked.iter().flat_map(|&k| para.span_bounds(k));
+            let marks = marked.iter().flat_map(|&(k, on)| {
+                let bounds = para.span_bounds(k).into_iter();
+                bounds.map(move |b| (b, on))
+            });
             Laid {
                 marks: marks.collect(),
                 para,
@@ -218,14 +232,16 @@ fn chars(runs: &[Run]) -> usize {
     runs.iter().map(|r| r.text.len()).sum()
 }
 
-/// Where in line `i` the matches are: of one that goes on over lines, what is in this one.
-fn hits(i: usize, lines: &Lines, find: &Find) -> Vec<(usize, usize)> {
+/// Where in line `i` the matches are, of one that goes on over lines what is in this one, and
+/// which of them is the current one.
+fn hits(i: usize, lines: &Lines, marking: Marking<'_>) -> (Vec<(usize, usize)>, Option<usize>) {
+    let find = marking.find;
     if find.is_empty() {
-        return Vec::new();
+        return (Vec::new(), None);
     }
     let on = find.lines_on();
     let mut text = String::new();
-    let mut own = 0..0;
+    let (mut own, mut current) = (0..0, 0..0);
     for k in (i.saturating_sub(on)..=i + on).filter(|&k| lines.has(k)) {
         let from = text.len();
         let runs = &lines.lines[k - lines.start];
@@ -233,12 +249,24 @@ fn hits(i: usize, lines: &Lines, find: &Find) -> Vec<(usize, usize)> {
         if k == i {
             own = from..text.len();
         }
+        if marking.on.is_some_and(|at| at.row == k) {
+            current = from..text.len() + 1;
+        }
         text.push('\n');
     }
-    let found = find.all(&text).into_iter();
-    let found = found.map(|(a, b)| (a.max(own.start), b.min(own.end)));
-    let found = found.filter(|(a, b)| a < b);
-    found.map(|(a, b)| (a - own.start, b - own.start)).collect()
+    let all = find.all(&text);
+    let mut starts = all.iter().filter(|(a, _)| current.contains(a));
+    let current = marking.on.and_then(|at| starts.nth(at.nth)).copied();
+    let mut on = None;
+    let mut found = Vec::new();
+    for hit in all {
+        let (a, b) = (hit.0.max(own.start), hit.1.min(own.end));
+        if a < b {
+            on = on.or((Some(hit) == current).then_some(found.len()));
+            found.push((a - own.start, b - own.start));
+        }
+    }
+    (found, on)
 }
 
 /// Where the parts of the view are, for a state and bounds.
@@ -320,11 +348,11 @@ impl<Message> View<'_, Message> {
         let short_above = l.start > 0 && first < l.start + MARGIN;
         let short_below = end < l.total && last + MARGIN > end;
         if short_above || short_below || l.grey {
-            shell.publish((self.on_need)(first, last));
+            shell.publish((self.sends.need)(first, last));
         }
     }
 
-    /// Scroll to the first match, once for each goal. Whether it waits for the lines there: a
+    /// Scroll to the match to show, once for each goal. Whether it waits for the lines there: a
     /// pane opened again may hold those of another place.
     fn reach(&self, s: &mut State, b: Rectangle, shell: &mut Shell<'_, Message>) -> bool {
         let line = self.at.map(|at| at.row).filter(|&i| i < self.lines.total);
@@ -335,7 +363,7 @@ impl<Message> View<'_, Message> {
             let now = Some((self.goal, std::ptr::from_ref(self.lines) as usize));
             if s.sought != now {
                 s.sought = now;
-                shell.publish((self.on_need)(line, line));
+                shell.publish((self.sends.need)(line, line));
             }
             return true;
         }
@@ -347,10 +375,11 @@ impl<Message> View<'_, Message> {
                 self.goal,
                 current_version(),
             );
-            let laid = paras.line(line, self.lines, self.find, self.t);
+            let laid = paras.line(line, self.lines, self.marking, self.t);
             s.measured
                 .set(s.measured.get().max(laid.para.min_bounds().width));
-            laid.marks.first().copied()
+            let on = laid.marks.iter().find(|(_, on)| *on);
+            on.or(laid.marks.first()).map(|(mark, _)| *mark)
         };
         let g = self.geo(s, b);
         // In f64, as the lines are drawn; near the view, what is left fits an f32.
@@ -367,6 +396,40 @@ impl<Message> View<'_, Message> {
             }
         }
         false
+    }
+
+    /// What `unit` takes at `p`: of the line there, or the nearest to it, if that is held.
+    fn at(&self, s: &State, b: Rectangle, p: Point, unit: Unit) -> Option<(Pos, Pos)> {
+        let p = select::into(p, b);
+        let y = f64::from(p.y - b.y - PAD_Y) + s.y;
+        let row = (y / f64::from(line_h())).max(0.0) as usize;
+        let row = row.min(self.lines.total.checked_sub(1)?);
+        if !self.lines.has(row) {
+            return None;
+        }
+        let mut paras = s.paras.borrow_mut();
+        let body = std::ptr::from_ref(self.lines) as usize;
+        paras.keep_for(body, self.goal, current_version());
+        let laid = paras.line(row, self.lines, self.marking, self.t);
+        let at = select::hit(&laid.para, Point::new(p.x - b.x - PAD_X + s.x, 0.0));
+        let text = text_in(&self.lines.lines[row - self.lines.start]);
+        Some(unit.at(row, 0, &text, at))
+    }
+
+    /// Where line `i`, laid out as `para`, is selected; where that goes on to the next line, a
+    /// little past its end.
+    fn selected(&self, s: &State, i: usize, para: &P) -> Vec<Rectangle> {
+        let Some(all) = s.selecting.selected().filter(|all| all.touches(i, 0)) else {
+            return Vec::new();
+        };
+        let len = chars(&self.lines.lines[i - self.lines.start]);
+        let part = all.within(i, 0, len).unwrap_or_default();
+        let mut boxes = select::boxes(para, part);
+        if all.to.row > i {
+            let end = Point::new(para.min_bounds().width, 0.0);
+            boxes.push(Rectangle::new(end, Size::new(advance(s) / 2.0, line_h())));
+        }
+        boxes
     }
 
     fn set_y(&self, s: &mut State, g: &Geo, y: f64) -> bool {
@@ -518,6 +581,12 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for View<'_, Message>
 
         let mut scrolled = false;
         match event {
+            _ if select::copies(event, shell) => {
+                if let Some(selected) = s.selecting.selected() {
+                    shell.publish((self.sends.copy)(selected));
+                    shell.capture_event();
+                }
+            }
             Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => s.shift = m.shift(),
             Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
                 if !cursor.is_over(b) {
@@ -544,6 +613,9 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for View<'_, Message>
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let Some(p) = cursor.position_over(b) else {
+                    if s.selecting.clear() {
+                        shell.request_redraw();
+                    }
                     return;
                 };
                 for (bar, lane) in [(Bar::Y, g.y_bar), (Bar::X, g.x_bar)] {
@@ -567,14 +639,26 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for View<'_, Message>
                     s.drag = Some((bar, grab));
                     scrolled = self.drag_to(s, &g, bar, grab, p);
                     shell.capture_event();
-                    shell.request_redraw();
                     break;
                 }
-            }
-            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if s.drag.is_some() => {
-                s.drag = None;
-                shell.capture_event();
+                if s.drag.is_none() {
+                    let unit = s.selecting.press(p);
+                    match self.at(s, b, p, unit) {
+                        Some(what) => s.selecting.take(what, s.shift),
+                        None => _ = s.selecting.clear(),
+                    }
+                }
                 shell.request_redraw();
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                if s.drag.take().is_some() {
+                    shell.capture_event();
+                    shell.request_redraw();
+                } else if let Some((p, unit)) = s.selecting.release() {
+                    let what = self.at(s, b, p, unit);
+                    s.selecting.to(what);
+                    shell.request_redraw();
+                }
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Middle)) => {
                 let Some(p) = cursor.position_over(b) else {
@@ -603,9 +687,24 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for View<'_, Message>
                         auto.moved = true;
                     }
                     shell.request_redraw();
+                } else if s.selecting.drag(*position) {
+                    shell.request_redraw();
                 }
             }
             Event::Window(window::Event::RedrawRequested(now)) => {
+                if let Some((p, unit)) = s.selecting.held() {
+                    let what = self.at(s, b, p, unit);
+                    s.selecting.to(what);
+                    if let Some(by) = s.selecting.scroll(*now, b) {
+                        let y = self.set_y(s, &g, s.y + f64::from(by.y));
+                        let x = self.set_x(s, &g, s.x + by.x);
+                        scrolled = y || x;
+                        // The first frame past the edge only starts the clock.
+                        if by == Vector::ZERO {
+                            shell.request_redraw();
+                        }
+                    }
+                }
                 if let Some(auto) = s.auto {
                     let dt = auto
                         .last
@@ -622,7 +721,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for View<'_, Message>
                     let d = auto.at - auto.origin;
                     let y = self.set_y(s, &g, s.y + f64::from(speed(d.y) * dt));
                     let x = self.set_x(s, &g, s.x + speed(d.x) * dt);
-                    scrolled = y || x;
+                    scrolled |= y || x;
                     s.auto = Some(Auto {
                         last: Some(*now),
                         ..auto
@@ -651,8 +750,15 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for View<'_, Message>
             mouse::Interaction::AllScroll
         } else if s.drag.is_some() {
             mouse::Interaction::Grabbing
-        } else if cursor.is_over(layout.bounds()) {
-            mouse::Interaction::Text
+        } else if let Some(p) = cursor.position_over(layout.bounds()) {
+            let g = self.geo(s, layout.bounds());
+            let over = |bar: Option<(Rectangle, Rectangle)>| {
+                bar.is_some_and(|(lane, _)| grows(lane, 3.0).contains(p))
+            };
+            match over(g.y_bar) || over(g.x_bar) {
+                true => mouse::Interaction::default(),
+                false => mouse::Interaction::Text,
+            }
         } else {
             mouse::Interaction::default()
         }
@@ -690,22 +796,25 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for View<'_, Message>
                 if !l.has(i) {
                     continue;
                 }
-                let runs = &l.lines[i - l.start];
-                if runs.is_empty() {
+                let empty = l.lines[i - l.start].is_empty();
+                if empty && !s.selecting.selected().is_some_and(|all| all.touches(i, 0)) {
                     continue;
                 }
-                let laid = paras.line(i, l, self.find, t);
+                let laid = paras.line(i, l, self.marking, t);
                 widest = widest.max(laid.para.min_bounds().width);
                 let at = Point::new(left, line_y(i));
-                for &mark in &laid.marks {
+                for &(mark, on) in &laid.marks {
                     let mark = Quad {
                         bounds: mark + (at - Point::ORIGIN),
-                        border: crate::styles::hit_edge(),
+                        border: crate::styles::hit_edge(t, on),
                         ..Quad::default()
                     };
                     renderer.fill_quad(mark, t.match_bg);
                 }
-                renderer.fill_paragraph(&laid.para, at, t.ink, clip);
+                select::show(renderer, t, at, &self.selected(s, i, &laid.para));
+                if !empty {
+                    renderer.fill_paragraph(&laid.para, at, t.ink, clip);
+                }
             }
             if l.capped && last + 1 >= l.total {
                 let y = line_y(l.total);
@@ -889,6 +998,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for ReleaseEnds<'_, M
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::found::Find;
     use iced::advanced::text::Difference;
 
     /// A font loaded after lines were laid out (one with characters they show as boxes) lays
@@ -910,13 +1020,18 @@ mod tests {
             widest: 20,
             capped: false,
             grey: false,
+            hex: false,
         };
+        let none = Find::default();
         let mut v = View {
             lines: &lines,
             file: 1,
             t: tk::LIGHT,
-            on_need: Box::new(|_, _| ()),
-            find: &Find::default(),
+            sends: Sends {
+                need: |_, _| (),
+                copy: |_| (),
+            },
+            marking: Marking::of(&none),
             at: None,
             goal: 0,
         };
@@ -974,6 +1089,7 @@ mod tests {
             widest: 4,
             capped: false,
             grey: false,
+            hex: false,
         };
         let (top, other, there) = (held(0), held(64), held(6_976));
         let find = Find::new(&["text".into()]);
@@ -981,11 +1097,15 @@ mod tests {
             lines,
             file: 1,
             t: tk::LIGHT,
-            on_need: Box::new(|first, last| (first, last)),
-            find: &find,
+            sends: Sends {
+                need: |first, last| (first, last),
+                copy: |_| (0, 0),
+            },
+            marking: Marking::of(&find),
             at: Some(At {
                 row: 7_500,
                 part: 0.0,
+                nth: 0,
             }),
             goal: 1,
         };
@@ -1029,13 +1149,14 @@ mod tests {
                 widest: len,
                 capped: false,
                 grey: false,
+                hex: false,
             };
             let mut paras = Paras::default();
             (0..400)
                 .map(|first| {
                     let last = first + view - 1;
                     for i in first..=last {
-                        paras.line(i, &lines, &Find::default(), tk::LIGHT);
+                        paras.line(i, &lines, Marking::of(&Find::default()), tk::LIGHT);
                     }
                     paras.tidy(first, last, &lines);
                     assert!((first..=last).all(|i| paras.laid.contains_key(&i)));

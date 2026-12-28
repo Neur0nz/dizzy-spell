@@ -157,6 +157,8 @@ pub(crate) struct Item {
     pub uses: u32,
     /// Unix seconds of the last use; 0 for none.
     pub last: i64,
+    /// Unix seconds it was last opened from the window or the terminal's list; 0 for never.
+    pub opened: i64,
     pub home: bool,
     pub lowered: bool,
 }
@@ -253,6 +255,7 @@ impl Model {
             long: NONE,
             uses: 0,
             last: 0,
+            opened: 0,
             home: false,
             lowered: false,
         });
@@ -306,6 +309,9 @@ impl Model {
                     it.uses += 1;
                 }
                 it.last = it.last.max(e.at);
+                if matches!(k, Kind::Open) {
+                    it.opened = it.opened.max(e.at);
+                }
                 let parent = it.parent().to_vec();
                 if !parent.is_empty() {
                     add(self.folders.entry(parent).or_insert(NONE), ls, t, 0.5 * w);

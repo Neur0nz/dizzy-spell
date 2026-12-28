@@ -22,10 +22,11 @@ Windows can drop what listens for the key without saying so.
   with an administrator's password. It writes `/etc/sysctl.d/zz-dizzy-spell.conf`; delete that file
   to go back.
 
-Up to five **top hits** sit above the results while they are ordered newest first, ranked by what you
-open, how recently, and what you typed to get there. With an empty box you see suggestions.
-As with a result, a click selects one, and a double-click or Enter opens it. An entry's right-click
-menu can pin it, lower it, or forget it.
+Up to five **top hits** sit above the results while they are ordered newest first, ranked by what
+you open, how recently, and what you typed to get there. With an empty box you see five suggestions,
+the last five other things you opened in Dizzy Spell, newest first, and your saved filters. As with
+a result, a click selects one, and a double-click or Enter opens it. An entry's right-click menu can
+pin it, lower it, or forget it.
 
 ## Two menus
 

@@ -844,6 +844,7 @@ mod tests {
                 widest: 20,
                 capped: true,
                 grey: false,
+                hex: false,
             })),
             Body::Note("password protected".into()),
             sheet_body(tricky),

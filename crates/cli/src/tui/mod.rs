@@ -26,7 +26,6 @@ pub use screen::possible;
 use crate::args::write_path;
 use appcore::actions::{self, Acted};
 use appcore::data::{self, Item};
-use appcore::home::HOME_OPENED;
 use appcore::search::{self, Order};
 use appcore::store;
 use crossterm::event::{self, Event};
@@ -34,7 +33,7 @@ use engine::{Count, Engine, Handle, Progress, SettingsProblem, Status, UsedItem}
 use look::{Depth, Look};
 use preview::{Documents, Previewer};
 use screen::Screen;
-use state::{Act, App, Do, Found, Index, Notice, Search, Window};
+use state::{Act, App, Do, Found, Index, Notice, Search, Used, Window};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -80,7 +79,7 @@ enum News {
     /// What a change to the history came to.
     Remembered(String),
     /// What the first view suggests after it.
-    Suggested(Vec<(Item, String)>),
+    Suggested(Vec<Used>),
     /// What came of a key's act.
     Acted(Acted),
     /// The entry at this path is in the trash, and the word for it.
@@ -97,7 +96,7 @@ struct Fresh {
     then: SystemTime,
     /// "saved 14:32".
     asof: String,
-    suggested: Vec<(Item, String)>,
+    suggested: Vec<Used>,
     past: Vec<String>,
 }
 
@@ -577,11 +576,11 @@ impl Fresh {
     }
 }
 
-/// What the history suggests for the first view, and why. Asks the disk.
-fn suggested(engine: &Engine) -> Vec<(Item, String)> {
+/// The entries used before that the first view lists. Asks the disk.
+fn suggested(engine: &Engine) -> Vec<Used> {
     let now = oskit::now();
-    let hits = engine.suggestions(HOME_OPENED).into_iter();
-    hits.map(|h| (Item::new(h.row, &[]), h.why.describe(now)))
+    let used = appcore::home::used(engine).into_iter();
+    used.map(|(h, latest)| (Item::new(h.row, &[]), h.why.describe(now), latest))
         .collect()
 }
 

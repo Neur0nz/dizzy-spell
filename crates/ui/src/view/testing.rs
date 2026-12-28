@@ -520,6 +520,17 @@ impl Live {
         self.with(|el, tree, node, renderer, _| texts_at(el, tree, node, renderer))
     }
 
+    /// The texts of the preview that can be selected, the same way.
+    pub fn selectable(&mut self) -> Vec<(String, iced::Rectangle)> {
+        let mut texts = crate::select::Texts::default();
+        self.with(|el, tree, node, renderer, _| {
+            let layout = iced::advanced::Layout::new(node);
+            let el = el.as_widget_mut();
+            el.operate(tree, layout, renderer, &mut texts);
+        });
+        texts.0
+    }
+
     /// Turn the wheel over a place, by so many pixels.
     pub fn wheel(&mut self, x: f32, y: f32, dy: f32) -> Vec<Message> {
         self.at = Point::new(x, y);

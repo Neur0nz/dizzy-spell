@@ -1,4 +1,5 @@
-//! The words of a search inside files, marked in the preview of a file it found.
+//! Words marked in the preview: those of the search inside files that found it, or those typed in
+//! the pane's find line (`app::finding`), one match of which is the current one.
 //!
 //! `Find` is what to look for, and part of what is asked of the preview (`preview::Ask`): the
 //! loader reads on to the first match (`preview::load`), says where it is (`At`), and the views
@@ -38,7 +39,7 @@ impl Find {
         self.0.is_none()
     }
 
-    fn words(&self) -> &[String] {
+    pub fn words(&self) -> &[String] {
         self.0.as_ref().map_or(&[], |f| &f.0)
     }
 
@@ -61,27 +62,54 @@ impl Find {
         self.0.as_ref().map_or(0, |f| f.1.spaces().min(8))
     }
 
-    /// `spans` of one line or paragraph with the matches marked, and which of them are marked.
-    /// They keep their font: another weight would part letters that join.
+    /// `spans` of one line or paragraph with the matches marked, match `on` as the current one,
+    /// and how many matches there are. They keep their font: another weight would part letters
+    /// that join.
     pub fn mark<'a, L: Clone>(
         &self,
         t: Tokens,
         spans: Vec<Span<'a, L, Font>>,
-    ) -> (Vec<Span<'a, L, Font>>, Vec<usize>) {
+        on: Option<usize>,
+    ) -> (Vec<Span<'a, L, Font>>, usize) {
         if self.is_empty() {
-            return (spans, Vec::new());
+            return (spans, 0);
         }
         let text: String = spans.iter().map(|s| &*s.text).collect();
-        mark_at(t, spans, &self.all(&text))
+        let hits = self.all(&text);
+        (mark_at(t, spans, &hits, on).0, hits.len())
     }
 }
 
-/// `spans` with the parts at `hits`, bytes of their text together, marked, and which are.
+/// What a view marks: what `find` finds, and which match of all is the current one, if any is.
+#[derive(Clone, Copy)]
+pub struct Marking<'a> {
+    pub find: &'a Find,
+    pub on: Option<At>,
+}
+
+impl<'a> Marking<'a> {
+    /// Without a current one.
+    pub fn of(find: &'a Find) -> Self {
+        Marking { find, on: None }
+    }
+
+    /// The current match, if it is in `row`: which of those there.
+    pub fn on_row(self, row: usize) -> Option<usize> {
+        self.on.filter(|at| at.row == row).map(|at| at.nth)
+    }
+}
+
+/// A line or a paragraph in its styles.
+type Spans<'a, L> = Vec<Span<'a, L, Font>>;
+
+/// `spans` with the parts at `hits`, bytes of their text together, marked, hit `on` as the current
+/// one, and which are, each with whether it is of that one.
 pub fn mark_at<'a, L: Clone>(
     t: Tokens,
     spans: Vec<Span<'a, L, Font>>,
     hits: &[(usize, usize)],
-) -> (Vec<Span<'a, L, Font>>, Vec<usize>) {
+    on: Option<usize>,
+) -> (Spans<'a, L>, Vec<(usize, bool)>) {
     if hits.is_empty() {
         return (spans, Vec::new());
     }
@@ -91,7 +119,7 @@ pub fn mark_at<'a, L: Clone>(
     for span in spans {
         let end = from + span.text.len();
         let mut at = from;
-        let mut add = |a: usize, b: usize, hit: bool| {
+        let mut add = |a: usize, b: usize, hit: Option<bool>| {
             if a >= b {
                 return;
             }
@@ -103,22 +131,23 @@ pub fn mark_at<'a, L: Clone>(
                 text,
                 ..span.clone()
             };
-            if hit {
-                marked.push(out.len());
+            if let Some(on) = hit {
+                marked.push((out.len(), on));
                 let part = part.color(t.match_ink).background(t.match_bg);
-                out.push(part.border(styles::hit_edge()));
+                out.push(part.border(styles::hit_edge(t, on)));
             } else {
                 out.push(part);
             }
         };
         let first = hits.partition_point(|h| h.1 <= from);
-        for &(a, b) in hits[first..].iter().take_while(|h| h.0 < end) {
+        let here = hits.iter().enumerate().skip(first);
+        for (i, &(a, b)) in here.take_while(|(_, h)| h.0 < end) {
             let (a, b) = (a.max(from), b.min(end));
-            add(at, a, false);
-            add(a, b, true);
+            add(at, a, None);
+            add(a, b, Some(on == Some(i)));
             at = b;
         }
-        add(at, end, false);
+        add(at, end, None);
         from = end;
     }
     (out, marked)
@@ -144,12 +173,13 @@ impl std::fmt::Debug for Find {
     }
 }
 
-/// Where the first match is: in which line, block, page or cell of what the preview shows, and
-/// how far down it, in parts of its height.
+/// Where a match is: in which line, block, page or cell of what the preview shows, how far down
+/// it, in parts of its height, and how many others start before it there.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct At {
     pub row: usize,
     pub part: f32,
+    pub nth: usize,
 }
 
 /// Where a view is to scroll, once: `id` is another number for another file or other words.

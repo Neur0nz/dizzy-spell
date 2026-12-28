@@ -169,7 +169,7 @@ fn spans(t: Tokens, pieces: Vec<fit::Piece>, ink: Color) -> Vec<Span<'static, ()
                 .color(t.match_ink)
                 .font(if bold { SANS_SEMIBOLD } else { font })
                 .background(t.match_bg)
-                .border(styles::hit_edge())
+                .border(styles::hit_edge(t, false))
         })
         .collect()
 }

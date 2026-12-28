@@ -27,9 +27,11 @@
 use std::collections::VecDeque;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use dizzy_preview::pdf::PageText;
 use iced::widget::markdown;
 use iced::Color;
 
@@ -38,12 +40,15 @@ use crate::textfile::TextFile;
 
 mod colour;
 mod load;
+mod places;
 pub(crate) mod turns;
 
 pub(crate) use colour::syntax_for;
 #[cfg(test)]
 pub(crate) use colour::theme;
+pub use load::on_paper;
 pub(crate) use load::read_text;
+pub use places::{Found, Places};
 use turns::Turns;
 
 /// Lines (or rows) read for a first look; scrolling to the end asks for `DEEPER` times more.
@@ -284,6 +289,13 @@ pub struct Lines {
     pub capped: bool,
     /// Shown without colours while the grammar catches up (the window asks again).
     pub grey: bool,
+    /// The bytes of a file that is no text.
+    pub hex: bool,
+}
+
+/// The text of a line.
+pub fn text_of(line: &[Run]) -> String {
+    line.iter().map(|r| r.text.as_str()).collect()
 }
 
 impl Lines {
@@ -325,6 +337,15 @@ impl Markdown {
 }
 
 impl Body {
+    /// Whether it is text that words can be found in.
+    pub fn is_text(&self) -> bool {
+        match self {
+            Body::Lines(l) => !l.hex,
+            Body::Markdown(_) | Body::Sheet(_) | Body::Pages(_) | Body::Doc(_) => true,
+            Body::None | Body::Picture(_) | Body::Note(_) | Body::Listing { .. } => false,
+        }
+    }
+
     /// About how many bytes it holds, for the cache's bound: the pixels, and for the rest what
     /// there may be hundreds of thousands of (runs, cells, names).
     fn weight(&self) -> usize {
@@ -401,21 +422,33 @@ pub struct Page {
     pub height: u32,
     /// Where the words found are, in parts of the page's width and height.
     pub marks: Arc<[iced::Rectangle]>,
+    /// Its text, to select. None on a touch screen, where a finger only scrolls.
+    pub text: Option<Arc<PageText>>,
 }
 
 impl Page {
     fn weight(&self) -> usize {
-        self.width as usize * self.height as usize * 4 + size_of_val(&*self.marks)
+        let text = self.text.as_ref().map_or(0, |text| text.weight());
+        self.width as usize * self.height as usize * 4 + size_of_val(&*self.marks) + text
     }
 }
 
 pub use dizzy_preview::doc::Kind as BlockKind;
+
+/// What stands between the cells in a table row of a document, which is a line of text.
+pub const CELLS: &str = "  │  ";
 
 /// A block of a document, its text made safe to lay out.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Block {
     pub kind: BlockKind,
     pub runs: Vec<DocRun>,
+}
+
+impl Block {
+    pub fn text(&self) -> String {
+        self.runs.iter().map(|r| r.text.as_str()).collect()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -493,6 +526,11 @@ impl Kind {
         self != Kind::Text
     }
 
+    /// Whether a file like that may be text that words can be found in.
+    pub fn is_text(self) -> bool {
+        !matches!(self, Kind::Picture | Kind::Archive(_) | Kind::Folder)
+    }
+
     /// Whether loading costs enough that it waits for the selection to stand still.
     pub fn heavy(self) -> bool {
         matches!(
@@ -509,6 +547,9 @@ type FileSlot = Arc<Mutex<Option<TextFile>>>;
 
 type Wanted = (u64, Option<(FileKey, Find)>);
 
+/// The turns of all reads. One for every window: they share the threads.
+static TURNS: Turns = Turns::new(AT_ONCE, THREADS, OVERDUE);
+
 /// The loader shared by every worker of a window.
 pub struct Previews {
     cache: Mutex<VecDeque<Arc<Preview>>>,
@@ -519,6 +560,9 @@ pub struct Previews {
     document: Mutex<Option<(FileKey, Arc<dizzy_preview::pdf::Document>)>>,
     /// The sequence number of the newest selection, its file and the words marked in it.
     wanted: Mutex<Wanted>,
+    /// The number of the newest look for the words of the find line, and what it read (`places`).
+    look: AtomicU64,
+    texts: Mutex<places::Texts>,
     /// Whether a file broke a decoder when search read inside it (`inside::broke`).
     broke: fn(&Path) -> bool,
 }
@@ -530,6 +574,8 @@ impl Default for Previews {
             files: Mutex::default(),
             document: Mutex::default(),
             wanted: Mutex::default(),
+            look: AtomicU64::default(),
+            texts: Mutex::default(),
             broke: crate::inside::broke,
         }
     }
@@ -542,6 +588,7 @@ impl Previews {
         let mut open = self.document.lock().unwrap_or_else(PoisonError::into_inner);
         if open.as_ref().map(|(of, _)| of) != file.as_ref() {
             *open = None;
+            self.forget_texts();
         }
         drop(open);
         *self.newest() = (seq, file.zip(ask.map(|a| a.find.clone())));
@@ -585,8 +632,6 @@ impl Previews {
     /// The preview `ask` wants, read on another thread when it is its turn; nothing when
     /// selection `seq` is no longer the newest by then.
     pub async fn read(self: Arc<Self>, ask: Ask, seq: u64) -> Option<Arc<Preview>> {
-        // One for every window: they share the threads.
-        static TURNS: Turns = Turns::new(AT_ONCE, THREADS, OVERDUE);
         if ask.heavy() {
             tokio::time::sleep(SETTLE).await;
         }
@@ -659,6 +704,7 @@ impl Previews {
         if let Ok(mut open) = self.document.lock() {
             *open = None;
         }
+        self.forget_texts();
         let Ok(mut cache) = self.cache.lock() else {
             return VecDeque::new();
         };
@@ -1128,6 +1174,7 @@ pub(crate) mod tests {
                 width: w,
                 height: h,
                 marks: Arc::default(),
+                text: None,
             };
             let pages = Pages {
                 ends: [1.0].into(),
@@ -1174,6 +1221,7 @@ pub(crate) mod tests {
                 widest: 0,
                 capped: false,
                 grey: false,
+                hex: false,
             })),
             Body::Doc(vec![Block {
                 kind: BlockKind::Paragraph,

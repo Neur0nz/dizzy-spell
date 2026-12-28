@@ -202,6 +202,24 @@ impl Index {
         find: &crate::found::Find,
         stopped: impl Fn() -> bool,
     ) -> std::io::Result<Option<usize>> {
+        let mut found = None;
+        self.blocks(path, stopped, |line, text| {
+            let at = find.first(text);
+            let before = |at: usize| memchr::memchr_iter(b'\n', &text.as_bytes()[..at]).count();
+            found = at.map(|at| line + before(at));
+            found.is_none()
+        })?;
+        Ok(found)
+    }
+
+    /// Give the text to `take` in blocks of whole lines, each with the number of its first,
+    /// until that wants no more or it is `stopped`.
+    fn blocks(
+        &self,
+        path: &Path,
+        stopped: impl Fn() -> bool,
+        mut take: impl FnMut(usize, &str) -> bool,
+    ) -> std::io::Result<()> {
         const BLOCK: u64 = 1 << 20;
         let mut f = std::fs::File::open(path)?;
         let mut bytes = Vec::new();
@@ -217,13 +235,44 @@ impl Index {
             bytes.clear();
             (&mut f).take(len).read_to_end(&mut bytes)?;
             let (text, _) = self.encoding.decode_without_bom_handling(&bytes);
-            if let Some(at) = find.first(&text) {
-                let before = memchr::memchr_iter(b'\n', &text.as_bytes()[..at]).count();
-                return Ok(Some(mark * STEP + before));
+            if !take(mark * STEP, &text) {
+                break;
             }
             mark = next;
         }
-        Ok(None)
+        Ok(())
+    }
+
+    /// Every match in the lines as they are shown, in order: its line, and how many others start
+    /// before it there.
+    /// No more than `most` and a few; what there is so far once it is `stopped`.
+    pub fn all(
+        &self,
+        path: &Path,
+        find: &crate::found::Find,
+        most: usize,
+        stopped: impl Fn() -> bool,
+    ) -> std::io::Result<Vec<(usize, usize)>> {
+        let mut found: Vec<(usize, usize)> = Vec::new();
+        self.blocks(path, stopped, |line, text| {
+            // Most blocks of a long file have none, which is told much the faster.
+            if find.first(text).is_none() {
+                return found.len() < most;
+            }
+            let text = &*as_shown(text);
+            let (mut row, mut from) = (line, 0);
+            for (at, _) in find.all(text) {
+                row += memchr::memchr_iter(b'\n', &text.as_bytes()[from..at]).count();
+                from = at;
+                let nth = match found.last() {
+                    Some(&(last, nth)) if last == row => nth + 1,
+                    _ => 0,
+                };
+                found.push((row, nth));
+            }
+            found.len() < most
+        })?;
+        Ok(found)
     }
 
     /// Lines `from..from + n` (fewer at the end), without their line ends; what the encoding
@@ -254,6 +303,85 @@ impl Index {
         }
         Ok(out)
     }
+
+    /// The text from one place, a line and the byte of it as it is shown, to another, as the file
+    /// has it: with its tabs, its line ends and all of a long line. None if it is over `most` bytes.
+    pub fn between(
+        &self,
+        path: &Path,
+        (first, from): (usize, usize),
+        (last, to): (usize, usize),
+        most: usize,
+    ) -> std::io::Result<Option<String>> {
+        let last = last.min(self.lines.saturating_sub(1));
+        let mark = self.marks[(first / STEP).min(self.marks.len() - 1)];
+        let mut f = std::fs::File::open(path)?;
+        f.seek(SeekFrom::Start(mark))?;
+        let mut r = BufReader::with_capacity(64 << 10, f.take(self.end - mark));
+        let units = Units::of(self.encoding);
+        let mut line = Vec::new();
+        for _ in first / STEP * STEP..first {
+            units.read_line(&mut r, 0, &mut line)?;
+        }
+        let mut all = String::new();
+        for row in first..=last {
+            units.read_line(&mut r, most + 4, &mut line)?;
+            let (text, _) = self.encoding.decode_without_bom_handling(&line);
+            let body = text.strip_suffix('\n').unwrap_or(&text);
+            let body = body.strip_suffix('\r').unwrap_or(body);
+            let from = if row == first { unshown(body, from) } else { 0 };
+            let to = if row == last {
+                unshown(body, to)
+            } else {
+                text.len()
+            };
+            all.push_str(text.get(from..to).unwrap_or_default());
+            if line.len() > most || all.len() > most {
+                return Ok(None);
+            }
+        }
+        Ok(Some(all))
+    }
+}
+
+/// Where in `line`, without its line end, the character is that is shown at byte `at` of it, as
+/// `tidy` and then `data::shown` have it. Past where a long line is cut that is its end.
+fn unshown(line: &str, at: usize) -> usize {
+    let mut shown = 0;
+    for (i, (from, c)) in line.char_indices().enumerate() {
+        let wide = match c {
+            '\t' => 4,
+            c => crate::data::shown(c.encode_utf8(&mut [0; 4])).len(),
+        };
+        // Of a tab, the nearer end.
+        if at <= shown + if c == '\t' { 1 } else { 0 } {
+            return from;
+        }
+        if i >= LINE_CHARS {
+            break;
+        }
+        shown += wide;
+    }
+    line.len()
+}
+
+/// `text` with its lines cut as `tidy` does.
+fn as_shown(text: &str) -> std::borrow::Cow<'_, str> {
+    let cut = |line: &str| line.char_indices().nth(LINE_CHARS).map(|(at, _)| at);
+    if text.lines().all(|line| line.len() <= LINE_CHARS) {
+        return text.into();
+    }
+    let mut shown = String::new();
+    for line in text.split_inclusive('\n') {
+        match cut(line.trim_end_matches(['\r', '\n'])) {
+            Some(at) => {
+                shown.push_str(&line[..at]);
+                shown.push_str("\u{2026}\n");
+            }
+            None => shown.push_str(line),
+        }
+    }
+    shown.into()
 }
 
 /// A line made ready to draw: tabs as four spaces, cut at `LINE_CHARS`.
@@ -449,6 +577,21 @@ mod tests {
         assert_eq!(ix.read(&p, 9, 5).unwrap(), ["0009"]);
     }
 
+    /// Matches past what is shown of a line are none to go to.
+    #[test]
+    fn every_match_that_shows_is_found() {
+        let dir = testkit::TempDir::new();
+        let f = dir.join("a.txt");
+        let long = "é".repeat(LINE_CHARS - 8);
+        std::fs::write(&f, format!("a b a\n{long}a a a a a a a\r\n\nb a")).unwrap();
+        let ix = Index::build(&f, || false).unwrap().unwrap();
+        let find = crate::found::Find::new(&["a".into()]);
+        let all = ix.all(&f, &find, 100, || false).unwrap();
+        let shown = [(0, 0), (0, 1), (1, 0), (1, 1), (1, 2), (1, 3), (3, 0)];
+        assert_eq!(all, shown);
+        assert!(ix.all(&f, &find, 100, || true).unwrap().is_empty());
+    }
+
     #[test]
     fn utf16_lines_end_only_at_whole_newlines() {
         let dir = testkit::TempDir::new();
@@ -508,6 +651,56 @@ mod tests {
         assert_eq!(shown.chars().count(), LINE_CHARS + 1);
         assert!(shown.ends_with('…'));
         assert_eq!(ix.widest, LINE_CHARS);
+    }
+
+    /// What is copied is what the file has, wherever a selection of the lines as they are shown
+    /// starts and ends.
+    #[test]
+    fn text_is_copied_as_the_file_has_it() {
+        let dir = testkit::TempDir::new();
+        let long = "x".repeat(LINE_CHARS * 10);
+        let own = format!("a\tb\r\n\n\u{5e9}\u{1}c\r\n{long}END\nlast");
+        let p = file(&dir, "own", own.as_bytes());
+        let ix = index(&p, MAX_BYTES);
+        let copy = |from, to| ix.between(&p, from, to, 1 << 20).unwrap().unwrap();
+        let shown: Vec<usize> = ix
+            .read(&p, 0, 9)
+            .unwrap()
+            .iter()
+            .map(|l| crate::data::shown(&tidy(l)).len())
+            .collect();
+        assert_eq!(shown[..3], [6, 0, 6]);
+        assert_eq!(copy((0, 0), (4, 4)), own);
+        assert_eq!(copy((0, 5), (2, 2)), "b\r\n\n\u{5e9}");
+        assert_eq!(copy((2, 2), (2, 5)), "\u{1}");
+        // A tab is four spaces: it is in from its middle on.
+        assert_eq!(
+            (copy((0, 0), (0, 2)), copy((0, 0), (0, 3))),
+            ("a".into(), "a\t".into())
+        );
+        // The end of a line cut short is that of the whole line.
+        assert_eq!(
+            copy((3, LINE_CHARS - 1), (3, shown[3])).len(),
+            long.len() + 4 - LINE_CHARS
+        );
+        assert_eq!(copy((3, 0), (3, LINE_CHARS)), long[..LINE_CHARS]);
+        assert_eq!(ix.between(&p, (0, 0), (4, 4), 1_000).unwrap(), None);
+        assert_eq!(
+            ix.between(&p, (0, 0), (2, 6), 1_000)
+                .unwrap()
+                .map(|s| s.len()),
+            Some(10)
+        );
+
+        // Far down, in another encoding.
+        let wide: String = (0..STEP + 9).map(|i| format!("\u{5d0}{i}\n")).collect();
+        let bytes: Vec<u8> = format!("\u{feff}{wide}")
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let p = file(&dir, "wide", &bytes);
+        let far = index(&p, MAX_BYTES).between(&p, (STEP + 1, 2), (STEP + 2, 3), 100);
+        assert_eq!(far.unwrap().unwrap(), "257\n\u{5d0}2");
     }
 
     /// Colours of a window far down the file match colouring the file from the top, whether

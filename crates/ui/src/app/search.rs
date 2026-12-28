@@ -488,11 +488,17 @@ impl App {
         let engine = self.engine.clone();
         let suggested = blocking(
             move || {
-                engine
-                    .suggestions(HOME_OPENED)
+                appcore::home::used(&engine)
                     .into_iter()
-                    .map(|t| Opened {
-                        at: t.why.last_used.unwrap_or(0),
+                    .map(|(t, latest)| Opened {
+                        // The last opened are in the order of these.
+                        at: if latest {
+                            t.why.opened
+                        } else {
+                            t.why.last_used
+                        }
+                        .unwrap_or(0),
+                        latest,
                         is_dir: t.row.is_dir,
                         path: t.row.path,
                     })
@@ -1488,6 +1494,7 @@ mod tests {
             path: dir.join("report-1.txt"),
             at: 0,
             is_dir: false,
+            latest: false,
         }];
         let task = app.update(Message::QueryChanged(String::new()));
         run(&mut app, task);
@@ -1650,6 +1657,7 @@ mod tests {
             path: dir.join("a"),
             at: 0,
             is_dir: false,
+            latest: false,
         }];
         assert!(app.home());
         let again = |app: &App| {

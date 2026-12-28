@@ -203,6 +203,8 @@ pub enum Press {
     PageUp,
     PageDown,
     Enter,
+    /// Shift+Enter: as Enter, but in the preview's find line, where it goes to the match before.
+    ShiftEnter,
     CtrlEnter,
     /// Ctrl+Shift+Enter: start the selected app as administrator (Windows).
     CtrlShiftEnter,
@@ -223,6 +225,9 @@ pub enum Press {
     CtrlO,
     Tab,
     ShiftTab,
+    /// F3 and Shift+F3: find words in the preview, and go to the next match or the one before.
+    F3,
+    ShiftF3,
     F12,
     /// Ctrl+Home and Ctrl+End: the first and the last result. (Home and End alone move in the
     /// query field.)
