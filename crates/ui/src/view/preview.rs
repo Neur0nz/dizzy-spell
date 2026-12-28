@@ -4,6 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::hash::Hash;
 use std::rc::Rc;
 
+use super::paper::Paper;
 use super::*;
 use crate::found::{At, Find, Goal, Marking, To};
 use crate::preview::Places;
@@ -117,10 +118,12 @@ pub(crate) fn preview_box<'a>(
         Body::Markdown(_) => whole_lists(items),
         _ => Vec::new(),
     };
-    let framed = sunken(
-        t,
-        crate::select::area(scroll, (file, lists), Message::CopyText),
-    );
+    let (file, head) = match &p.body {
+        Body::Sheet(sheet) => (hashed(&(file, sheet.tab)), crate::sheetgrid::HEAD),
+        _ => (file, iced::Size::ZERO),
+    };
+    let area = crate::select::area(scroll, (file, lists), head, Message::CopyText);
+    let framed = sunken(t, area);
     match &p.body {
         Body::Sheet(sheet) => column![framed, sheet_tabs(t, sheet)]
             .spacing(tk::SPACE_SM)
@@ -259,11 +262,14 @@ fn pdf_pages<'a>(
                 .collect(),
             None => p.marks.iter().map(|&spot| (spot, false)).collect(),
         };
-        let marked: El = match boxes.is_empty() {
-            true => image.into(),
-            false => iced::widget::stack![image, El::new(Boxes { t, boxes })].into(),
+        let paper = Paper {
+            t,
+            page: i,
+            marks: boxes,
+            text: p.text.clone(),
         };
-        container(marked).style(styles::page_frame(t)).into()
+        let page = iced::widget::stack![image, El::new(paper)];
+        container(page).style(styles::page_frame(t)).into()
     };
     let total = pages.total();
     let drawn: Vec<usize> = pages.drawn.iter().map(|p| p.index).collect();
@@ -279,56 +285,6 @@ fn pdf_pages<'a>(
         .spacing(tk::SPACE_MD)
         .width(width)
         .into()
-}
-
-/// The matches on a page, over it: boxes in parts of its size, and whether each is of the current
-/// one.
-struct Boxes {
-    t: Tokens,
-    boxes: Vec<(iced::Rectangle, bool)>,
-}
-
-impl iced::advanced::Widget<Message, iced::Theme, iced::Renderer> for Boxes {
-    fn size(&self) -> iced::Size<Length> {
-        iced::Size::new(Length::Fill, Length::Fill)
-    }
-
-    fn layout(
-        &mut self,
-        _: &mut iced::advanced::widget::Tree,
-        _: &iced::Renderer,
-        limits: &iced::advanced::layout::Limits,
-    ) -> iced::advanced::layout::Node {
-        iced::advanced::layout::Node::new(limits.max())
-    }
-
-    fn draw(
-        &self,
-        _: &iced::advanced::widget::Tree,
-        renderer: &mut iced::Renderer,
-        _: &iced::Theme,
-        _: &iced::advanced::renderer::Style,
-        layout: iced::advanced::Layout<'_>,
-        _: iced::mouse::Cursor,
-        _: &iced::Rectangle,
-    ) {
-        use iced::advanced::{renderer::Quad, Renderer as _};
-        let page = layout.bounds();
-        for (m, on) in &self.boxes {
-            let mark = iced::Rectangle {
-                x: page.x + m.x * page.width,
-                y: page.y + m.y * page.height,
-                width: m.width * page.width,
-                height: m.height * page.height,
-            };
-            let mark = Quad {
-                bounds: mark.expand(1.0),
-                border: styles::hit_edge(self.t, *on),
-                ..Quad::default()
-            };
-            renderer.fill_quad(mark, styles::PAGE_MARK);
-        }
-    }
 }
 
 /// A document's text: headings larger and semibold, list items bulleted and indented, table
@@ -1185,6 +1141,7 @@ mod tests {
             width: 0,
             height: 0,
             marks: Default::default(),
+            text: None,
         };
         let asked = |drawn: usize, high: f32| {
             let pages = crate::preview::Pages {

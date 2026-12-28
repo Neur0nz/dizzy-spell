@@ -2,7 +2,8 @@
 //!
 //! The selection (`select`) says from where to where it goes in the text as it is shown. What is
 //! copied is put together from the whole preview, of which the pane has made only what is in view;
-//! of a text file from the file itself, as a long line is shown cut and its tabs as spaces.
+//! of a text file from the file itself, as a long line is shown cut and its tabs as spaces, and of a
+//! PDF from its pages, most of which the pane does not hold.
 
 use crate::preview::Body;
 use crate::select::Selected;
@@ -21,7 +22,7 @@ impl App {
         };
         let rows = selected.from.row..=selected.to.row;
         let text = match &p.body {
-            Body::Lines(_) => {
+            Body::Lines(_) | Body::Pages(_) => {
                 let previews = self.previews.clone();
                 let read = move || previews.copied(&p, selected, MOST);
                 return Task::future(work::worker(read, copied));
@@ -32,6 +33,13 @@ impl App {
                 text.replace(preview::CELLS, "\t")
             }
             Body::Markdown(_) => selected.of(view::texts_in_markdown(&self.markdown, rows)),
+            Body::Sheet(sheet) => {
+                let cells = sheet.drawn.copied(&selected);
+                return self.update(match cells.is_empty() {
+                    true => Message::Key(Press::CtrlC),
+                    false => Message::Acted(Acted::Copy("cells", cells)),
+                });
+            }
             _ => return self.same(),
         };
         self.update(copied(Ok(text)))
@@ -334,11 +342,93 @@ mod tests {
         live.app.shown = Some(std::sync::Arc::new(shown));
         let pos = |row, at| Pos { row, nth: 0, at };
         let (from, to) = (pos(0, 1), pos(1, 99));
-        let copy = Message::CopyText(Selected { from, to });
+        let copy = Message::CopyText(Selected::new(from, to));
         assert_eq!(
             written(&mut live.app, copy).as_deref(),
             Some("1\tb1\na2\tb2")
         );
+    }
+
+    #[test]
+    fn a_pdf_is_selected_from_page_to_page() {
+        let (mut live, _dir) = live(&[("a.pdf", "")]);
+        let page = live.selectable().swap_remove(0).1;
+        // Where its one line starts.
+        let line = page.y + page.height * 0.49;
+        let (left, right) = (page.x + page.width * 0.11, page.x + page.width * 0.9);
+        assert_eq!(live.shape(left + 10.0, line), Interaction::Text);
+        assert_ne!(live.shape(left + 10.0, line + 60.0), Interaction::Text);
+        live.press(left, line);
+        live.release();
+        assert_eq!(copied(&mut live), None);
+        live.press(left, line);
+        live.release();
+        assert_eq!(copied(&mut live).as_deref(), Some("nothing"), "a word");
+        live.press(left - 9.0, line);
+        live.go(right, live.app.height + 100.0);
+        live.frames(60);
+        live.release();
+        let copy = copied(&mut live).unwrap();
+        assert!(copy.lines().count() > 1, "{copy}");
+        assert!(copy.lines().all(|l| l == "nothing"), "{copy}");
+    }
+
+    #[test]
+    fn a_block_of_cells_is_copied_with_tabs() {
+        let csv = "name,sum\n\"a, b\",1\nc,2\nd,3\n";
+        let (mut live, dir) = live(&[("a.csv", csv)]);
+        let grid = live.selectable().swap_remove(0).1;
+        let Body::Sheet(sheet) = &live.app.shown.as_ref().unwrap().body else {
+            unreachable!()
+        };
+        let (xs, ys) = (sheet.drawn.xs.clone(), sheet.drawn.ys.clone());
+        let cell = |row: usize, col: usize| {
+            let corner = grid.position() + (iced::Vector::new(xs[col], ys[row]));
+            let head = crate::sheetgrid::HEAD;
+            (corner.x + head.width + 5.0, corner.y + head.height + 5.0)
+        };
+        let ((x, y), (to_x, to_y)) = (cell(2, 1), cell(1, 0));
+        live.press(x, y);
+        live.release();
+        assert_eq!(
+            copied(&mut live).as_deref(),
+            Some("2"),
+            "a click takes a cell"
+        );
+        live.press(x, y);
+        live.go(to_x, to_y);
+        live.release();
+        assert_eq!(copied(&mut live).as_deref(), Some("a, b\t1\nc\t2"));
+        assert_eq!(live.app.notice.as_deref(), Some("Copied the cells"));
+        // An empty one leaves the key to the file, and the letters over the columns select none.
+        let (x, y) = cell(8, 1);
+        live.press(x, y);
+        live.release();
+        let path = dir.join("a.csv").display().to_string();
+        assert_eq!(copied(&mut live), Some(path));
+        live.press(x, grid.y + 5.0);
+        live.release();
+        assert_eq!(copied(&mut live), None);
+    }
+
+    /// Its first part is beside the letters over the columns, where a press selects nothing.
+    #[test]
+    fn the_scrollbar_of_a_sheet_leaves_what_is_selected() {
+        let (mut live, _dir) = live(&[("a.csv", &"a,b\n".repeat(500))]);
+        let grid = live.selectable().swap_remove(0).1;
+        let head = crate::sheetgrid::HEAD;
+        let kept = |live: &mut Live, x: f32| {
+            live.press(grid.x + head.width + 5.0, grid.y + head.height + 5.0);
+            live.release();
+            live.press(x, grid.y + head.height / 2.0);
+            live.release();
+            copied(live).as_deref() == Some("a")
+        };
+        // The bar is somewhere at the window's right edge, and all the rest there selects nothing.
+        let edge = live.app.width;
+        let bar = (0..40).filter(|x| kept(&mut live, edge - *x as f32));
+        assert!((4..20).contains(&bar.count()));
+        assert!(!kept(&mut live, grid.x + 60.0));
     }
 
     /// What no file holds as text: the lines of one in hex, and those of a table that is none.

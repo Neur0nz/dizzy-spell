@@ -33,12 +33,18 @@ found with `content:` it starts with those words.
 
 Drag over the text of a preview to select it, and Ctrl+C copies it. A double click selects a word, a
 third click the line or paragraph, and Shift with a click goes on to there. Dragging past the edge
-scrolls. It works with a mouse in text, code, Markdown, Word files and slides. With nothing selected
-Ctrl+C copies the file's path.
+scrolls. It works with a mouse in text, code, Markdown, Word files, slides, PDFs and spreadsheets.
+With nothing selected Ctrl+C copies the file's path.
 
-What is copied is what the file holds: tabs, line ends and all of a line that the preview shows cut.
+A text file is copied as it is: with its tabs, its line ends and all of a line that the preview
+shows cut.
 From Markdown and documents it is the words alone, a line for each paragraph, with tabs between the
-cells of a Word file's table.
+cells of a Word file's table. From a PDF each line on the page is one; a scan without a text layer has
+nothing to select.
+
+In a spreadsheet a click selects a cell and a drag a block of them, which pastes into Excel, Google
+Sheets or a text as a table. A number is copied as it shows, a formula as its result, and a
+very long text in a cell only as far as the preview reads it (about 1,000 letters).
 
 ## Scanned pages
 

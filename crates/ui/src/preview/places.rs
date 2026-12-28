@@ -164,7 +164,7 @@ impl Previews {
         index.or_else(|| Index::build(&ask.path, stopped).ok()?)
     }
 
-    /// What is `selected` of the lines of `shown`, as its file has them, or, where that is over
+    /// What is `selected` of the lines or pages of `shown`, as its file has them, or, where that is over
     /// `most` bytes or cannot be read, words that say so. For another thread: it reads the file.
     pub fn copied(
         &self,
@@ -174,10 +174,26 @@ impl Previews {
     ) -> Result<String, &'static str> {
         const UNREAD: &str = "The file could not be read";
         const MUCH: &str = "That is too much text to copy at once";
-        let Body::Lines(lines) = &shown.body else {
-            return Err(UNREAD);
+        let (path, Selected { from, to, .. }) = (&shown.ask.path, selected);
+        let lines = match &shown.body {
+            Body::Lines(lines) => lines,
+            Body::Pages(_) => {
+                let doc = self.document(&shown.ask).map_err(|_| UNREAD)?;
+                let (mut pages, mut bytes) = (Vec::new(), 0);
+                for row in from.row..=to.row.min(doc.pages().saturating_sub(1)) {
+                    let page = self.page_text(&shown.ask, &doc, row);
+                    let page = page.map(|p| p.text[..p.end()].to_string());
+                    let page = page.unwrap_or_default();
+                    bytes += page.len();
+                    if bytes > most {
+                        return Err(MUCH);
+                    }
+                    pages.push((row, 0, page));
+                }
+                return Ok(selected.of(pages.into_iter()));
+            }
+            _ => return Err(UNREAD),
         };
-        let (path, Selected { from, to }) = (&shown.ask.path, selected);
         if lines.hex {
             let rows = to.row - from.row + 1;
             if rows.saturating_mul(HEX_WIDE) > most {
@@ -221,7 +237,7 @@ impl Previews {
         }
     }
 
-    fn page_text(
+    pub(super) fn page_text(
         &self,
         ask: &Ask,
         doc: &dizzy_preview::pdf::Document,

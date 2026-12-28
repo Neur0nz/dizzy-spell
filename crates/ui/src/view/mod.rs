@@ -11,6 +11,7 @@ mod menu;
 #[cfg(test)]
 mod numbers;
 mod pane;
+mod paper;
 mod plain;
 mod preview;
 mod query;

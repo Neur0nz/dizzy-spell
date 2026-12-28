@@ -31,6 +31,7 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use dizzy_preview::pdf::PageText;
 use iced::widget::markdown;
 use iced::Color;
 
@@ -45,6 +46,7 @@ pub(crate) mod turns;
 pub(crate) use colour::syntax_for;
 #[cfg(test)]
 pub(crate) use colour::theme;
+pub use load::on_paper;
 pub(crate) use load::read_text;
 pub use places::{Found, Places};
 use turns::Turns;
@@ -420,11 +422,14 @@ pub struct Page {
     pub height: u32,
     /// Where the words found are, in parts of the page's width and height.
     pub marks: Arc<[iced::Rectangle]>,
+    /// Its text, to select. None on a touch screen, where a finger only scrolls.
+    pub text: Option<Arc<PageText>>,
 }
 
 impl Page {
     fn weight(&self) -> usize {
-        self.width as usize * self.height as usize * 4 + size_of_val(&*self.marks)
+        let text = self.text.as_ref().map_or(0, |text| text.weight());
+        self.width as usize * self.height as usize * 4 + size_of_val(&*self.marks) + text
     }
 }
 
@@ -1169,6 +1174,7 @@ pub(crate) mod tests {
                 width: w,
                 height: h,
                 marks: Arc::default(),
+                text: None,
             };
             let pages = Pages {
                 ends: [1.0].into(),

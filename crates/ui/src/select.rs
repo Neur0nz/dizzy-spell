@@ -10,8 +10,9 @@
 //!   words, after a third by whole lines.
 //! - [`text`] is one paragraph whose letters can be told by their place. It lays its text out a
 //!   second time, as the one iced's own widget has is private to that, but only once it is asked.
-//! - [`area`] stands around the scrollable with the paragraphs. It asks them with widget
-//!   operations: which letter is at the pointer, and to show what of them is selected.
+//! - [`area`] stands around the scrollable with the paragraphs, a PDF's pages (`view::paper`) or a
+//!   sheet (`sheetgrid`). It asks them with widget operations ([`Told`]): what is at the pointer, and
+//!   to show what of them is selected.
 //!
 //! The view of long text files (`lines`) draws its lines itself, and so does all of this itself
 //! with the same pieces.
@@ -48,9 +49,21 @@ pub struct Pos {
 pub struct Selected {
     pub from: Pos,
     pub to: Pos,
+    /// The least and the greatest `nth` of its ends: in a sheet, the columns between which it is.
+    pub nths: (usize, usize),
 }
 
 impl Selected {
+    #[cfg(test)]
+    pub fn new(from: Pos, to: Pos) -> Selected {
+        Selecting {
+            ends: Some([(from, from), (to, to)]),
+            ..Selecting::default()
+        }
+        .selected()
+        .unwrap()
+    }
+
     /// Whether it goes over text `nth` of row `row`, or into it.
     pub fn touches(&self, row: usize, nth: usize) -> bool {
         let (from, to) = (self.from, self.to);
@@ -103,9 +116,13 @@ impl Unit {
         match self {
             Unit::Letter => (at, at),
             Unit::Word => {
-                let mut words = text.split_word_bound_indices();
-                let word = words.find(|(from, word)| at < from + word.len());
-                let word = word.or_else(|| text.split_word_bound_indices().next_back());
+                // Between a word and what is none, such as a space or a comma, it is the word's.
+                let letters = |(_, word): &&(usize, &str)| word.contains(char::is_alphanumeric);
+                let words = text.split_word_bound_indices();
+                let words = words.take_while(|(from, _)| *from <= at);
+                let near = |(from, word): &(usize, &str)| at <= from + word.len();
+                let near: Vec<_> = words.filter(near).collect();
+                let word = near.iter().rfind(letters).or(near.last()).copied();
                 word.map_or((at, at), |(from, word)| (from, from + word.len()))
             }
             Unit::Line => (0, text.len()),
@@ -137,7 +154,9 @@ impl Selecting {
     pub fn selected(&self) -> Option<Selected> {
         let [a, b] = self.ends?;
         let (from, to) = (a.0.min(b.0), a.1.max(b.1));
-        (from < to).then_some(Selected { from, to })
+        let nths = [a.0.nth, a.1.nth, b.0.nth, b.1.nth];
+        let nths = (nths.iter().min().copied()?, nths.iter().max().copied()?);
+        (from < to).then_some(Selected { from, to, nths })
     }
 
     /// The last row it took anything of.
@@ -340,18 +359,52 @@ struct Text<'a, Message, L: Clone> {
     t: Tokens,
 }
 
-/// What an operation finds of a paragraph.
+/// What a widget with text to select, in its state, and the operations of the area around it tell
+/// each other.
+#[derive(Default)]
+pub struct Told {
+    /// Which text it is: its row, and which of that.
+    pub id: (usize, usize),
+    /// What is taken where, right of and under its top left, is asked for; then the answer.
+    at: Option<(Point, Unit)>,
+    found: Option<(Pos, Pos)>,
+    /// What is selected of the preview, where this is in view.
+    pub selected: Option<Selected>,
+    #[cfg(test)]
+    pub text: String,
+}
+
+impl Told {
+    /// Let `operation` at a widget at `bounds`: `hit` says what a unit takes at a place in it.
+    pub fn operate(
+        &mut self,
+        operation: &mut dyn Operation,
+        bounds: Rectangle,
+        hit: impl FnOnce(Point, Unit) -> Option<(Pos, Pos)>,
+    ) {
+        operation.custom(None, bounds, self);
+        if let Some((p, unit)) = self.at.take() {
+            self.found = hit(p, unit);
+            operation.custom(None, bounds, self);
+        }
+    }
+
+    /// The part of its text, `len` bytes long, that is selected, if any is.
+    pub fn part(&self, len: usize) -> Option<(usize, usize)> {
+        let (row, nth) = self.id;
+        let part = self.selected?.within(row, nth, len)?;
+        Some(part).filter(|(from, to)| from < to)
+    }
+}
+
 #[derive(Default)]
 struct Shown {
-    row: usize,
-    nth: usize,
+    told: Told,
     /// How long its text is, and how wide it may be.
     len: usize,
     room: f32,
-    /// Its own layout, once an operation asked for that.
+    /// Its own layout, once that was needed.
     laid: Option<Laid>,
-    asked: bool,
-    selected: Option<(usize, usize)>,
 }
 
 struct Laid {
@@ -419,12 +472,14 @@ impl<Message, L: Clone + 'static> Widget<Message, iced::Theme, iced::Renderer>
         let s = tree.state.downcast_mut::<Shown>();
         s.room = limits.max().width;
         s.len = self.spans.iter().map(|s| s.text.len()).sum();
-        if (s.row, s.nth) != (self.row, self.nth) {
-            (s.row, s.nth, s.selected) = (self.row, self.nth, None);
+        s.told.id = (self.row, self.nth);
+        #[cfg(test)]
+        {
+            s.told.text = self.spans.iter().map(|s| &*s.text).collect();
         }
-        let kept = s.laid.take().filter(|_| s.selected.is_some());
-        let kept = kept.filter(|laid| self.is(laid, s.room));
-        s.laid = kept.or_else(|| Some(self.lay(s.selected.map(|_| s.room)?, renderer)));
+        let kept = s.laid.take().filter(|laid| self.is(laid, s.room));
+        let part = s.told.part(s.len);
+        s.laid = part.map(|_| kept.unwrap_or_else(|| self.lay(s.room, renderer)));
         let inner = &mut tree.children[0];
         self.content.as_widget_mut().layout(inner, renderer, limits)
     }
@@ -440,10 +495,18 @@ impl<Message, L: Clone + 'static> Widget<Message, iced::Theme, iced::Renderer>
         let content = self.content.as_widget_mut();
         content.operate(inner, layout, renderer, operation);
         let s = tree.state.downcast_mut::<Shown>();
-        operation.custom(None, layout.bounds(), s);
-        if std::mem::take(&mut s.asked) {
-            s.laid = Some(self.lay(s.room, renderer));
-            operation.custom(None, layout.bounds(), s);
+        let Shown {
+            told,
+            len,
+            room,
+            laid,
+        } = s;
+        told.operate(operation, layout.bounds(), |p, unit| {
+            let Laid { para, text, .. } = laid.get_or_insert_with(|| self.lay(*room, renderer));
+            Some(unit.at(self.row, self.nth, text, hit(para, p)))
+        });
+        if told.part(*len).is_some() {
+            laid.get_or_insert_with(|| self.lay(*room, renderer));
         }
     }
 
@@ -492,25 +555,27 @@ impl<Message, L: Clone + 'static> Widget<Message, iced::Theme, iced::Renderer>
         content.draw(inner, renderer, theme, style, layout, cursor, viewport);
         // Boxes go under the text of their layer whatever comes first.
         let s = tree.state.downcast_ref::<Shown>();
-        if let (Some(selected), Some(laid)) = (s.selected, &s.laid) {
+        if let (Some(selected), Some(laid)) = (s.told.part(s.len), &s.laid) {
             let boxes = boxes(&laid.para, selected);
             show(renderer, self.t, layout.position(), &boxes);
         }
     }
 }
 
-/// `content`, a scrollable with [`text`]s in it, whose text can be selected; `copy` says to copy
-/// what is. Another `file` has nothing selected, and nor has one whose text up to there is told
+/// `content`, a scrollable with text to select under `head`, what of its left and its top it covers
+/// itself; `copy` says to copy what is selected. Another `file` has nothing selected, and nor has one whose text up to there is told
 /// apart in other rows since: `lists` are the rows that are a list whole.
 pub fn area<'a, Message: 'a>(
     content: impl Into<Element<'a, Message>>,
     (file, lists): (u64, Vec<usize>),
+    head: Size,
     copy: fn(Selected) -> Message,
 ) -> Element<'a, Message> {
     Element::new(Area {
         content: content.into(),
         file,
         lists,
+        head,
         copy,
     })
 }
@@ -519,6 +584,7 @@ struct Area<'a, Message> {
     content: Element<'a, Message>,
     file: u64,
     lists: Vec<usize>,
+    head: Size,
     copy: fn(Selected) -> Message,
 }
 
@@ -528,7 +594,7 @@ struct Held {
     lists: Vec<usize>,
     selecting: Selecting,
     shift: bool,
-    /// The paragraphs show something as selected.
+    /// The texts show something as selected.
     shown: bool,
 }
 
@@ -548,14 +614,15 @@ impl Scrolled {
     }
 }
 
-/// Finds the paragraph nearest to a point and, asked again, what of it is there: only that one is
-/// laid out for it.
+/// Finds the text nearest to a point and, asked again, what of it is there: only that one is laid
+/// out for it.
 struct Probe {
     p: Point,
     unit: Unit,
     scrolled: Scrolled,
     nearest: Option<((f32, f32), (usize, usize))>,
     again: bool,
+    asked: bool,
     found: Option<(Pos, Pos)>,
 }
 
@@ -578,7 +645,7 @@ impl Operation for Probe {
     }
 
     fn custom(&mut self, _: Option<&Id>, b: Rectangle, state: &mut dyn std::any::Any) {
-        let Some(s) = state.downcast_mut::<Shown>() else {
+        let Some(s) = state.downcast_mut::<Told>() else {
             return;
         };
         let p = self.p + self.scrolled.by;
@@ -586,21 +653,18 @@ impl Operation for Probe {
             let off = |v: f32, from: f32, len: f32| (from - v).max(v - from - len).max(0.0);
             let far = (off(p.y, b.y, b.height), off(p.x, b.x, b.width));
             if self.nearest.is_none_or(|(least, _)| far < least) {
-                self.nearest = Some((far, (s.row, s.nth)));
+                self.nearest = Some((far, s.id));
             }
-        } else if self.nearest.is_some_and(|(_, at)| at == (s.row, s.nth)) {
-            match &s.laid {
-                Some(Laid { para, text, .. }) => {
-                    let at = hit(para, Point::ORIGIN + (p - b.position()));
-                    self.found = Some(self.unit.at(s.row, s.nth, text, at));
-                }
-                None => s.asked = true,
+        } else if self.nearest.is_some_and(|(_, id)| id == s.id) {
+            match std::mem::replace(&mut self.asked, true) {
+                false => s.at = Some((Point::ORIGIN + (p - b.position()), self.unit)),
+                true => self.found = s.found.take(),
             }
         }
     }
 }
 
-/// Has the paragraphs in view, or nearly so, show what is selected. The others are not laid out for
+/// Has the texts in view, or nearly so, show what is selected. The others are not laid out for
 /// it: all lines of a block of code are made at once.
 struct Paint {
     selected: Option<Selected>,
@@ -628,16 +692,13 @@ impl Operation for Paint {
     }
 
     fn custom(&mut self, _: Option<&Id>, b: Rectangle, state: &mut dyn std::any::Any) {
-        let Some(s) = state.downcast_mut::<Shown>() else {
+        let Some(s) = state.downcast_mut::<Told>() else {
             return;
         };
         const NEAR: f32 = 240.0;
         let top = b.y - self.scrolled.by.y;
         let seen = top < self.view.1 + NEAR && top + b.height > self.view.0 - NEAR;
-        let selected = self.selected.filter(|_| seen);
-        let part = selected.and_then(|all| all.within(s.row, s.nth, s.len));
-        s.selected = part.filter(|(from, to)| from < to);
-        s.asked = s.selected.is_some() && s.laid.is_none();
+        s.selected = self.selected.filter(|_| seen);
     }
 }
 
@@ -708,7 +769,10 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Area<'_, Message>
         viewport: &Rectangle,
     ) {
         forward!(self, tree, event, layout, cursor, renderer, clipboard, shell, viewport);
-        let b = layout.bounds();
+        let Size { width, height } = self.head;
+        let b = layout
+            .bounds()
+            .shrink(iced::Padding::ZERO.left(width).top(height));
         let held = tree.state.downcast_mut::<Held>();
         let inner = &mut tree.children[0];
         let content = self.content.as_widget_mut();
@@ -720,6 +784,7 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Area<'_, Message>
                 scrolled: Scrolled::default(),
                 nearest: None,
                 again: false,
+                asked: false,
                 found: None,
             };
             content.operate(inner, layout, renderer, &mut probe);
@@ -730,13 +795,14 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Area<'_, Message>
         match event {
             Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => held.shift = m.shift(),
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                // A press that is the scrollbar's, or a link's, leaves what is selected.
+                if shell.is_event_captured() && cursor.is_over(layout.bounds()) {
+                    return;
+                }
                 let over = cursor.position_over(b);
-                // A press of the scrollbar's, or a link's, leaves what is selected.
-                let ours = over.filter(|_| !shell.is_event_captured());
-                let what = ours.and_then(|p| at(p, selecting.press(p)));
+                let what = over.and_then(|p| at(p, selecting.press(p)));
                 match what {
                     Some(what) => selecting.take(what, held.shift),
-                    None if over.is_some() && ours.is_none() => return,
                     None if !selecting.clear() => return,
                     None => {}
                 }
@@ -797,12 +863,8 @@ impl Operation for Texts {
     }
 
     fn custom(&mut self, _: Option<&Id>, b: Rectangle, state: &mut dyn std::any::Any) {
-        let Some(s) = state.downcast_mut::<Shown>() else {
-            return;
-        };
-        match &s.laid {
-            Some(Laid { text, .. }) => self.0.push((text.clone(), b)),
-            None => s.asked = true,
+        if let Some(s) = state.downcast_mut::<Told>() {
+            self.0.push((s.text.clone(), b));
         }
     }
 }
@@ -819,37 +881,44 @@ mod tests {
     fn a_word_or_a_line_is_taken_whole_however_far_the_pointer_goes() {
         let text = "caf\u{e9} \u{5e9}\u{5dc}\u{5d5}\u{5dd}!";
         let word = |at| Unit::Word.around(text, at);
-        assert_eq!((word(0), word(4), word(5)), ((0, 5), (0, 5), (5, 6)));
-        assert_eq!((word(6), word(14), word(15)), ((6, 14), (14, 15), (14, 15)));
+        assert_eq!((word(0), word(4), word(5)), ((0, 5), (0, 5), (0, 5)));
+        assert_eq!((word(6), word(14), word(15)), ((6, 14), (6, 14), (14, 15)));
         assert_eq!(Unit::Word.around("", 0), (0, 0));
 
         let mut s = Selecting::default();
         s.take(Unit::Word.at(1, 0, "one two three", 5), false);
         assert_eq!(
             s.selected(),
-            Some(Selected {
-                from: pos(1, 0, 4),
-                to: pos(1, 0, 7)
-            })
+            Some(Selected::new(pos(1, 0, 4), pos(1, 0, 7)))
         );
         // Back over it, the word stays.
         s.to(Some(Unit::Word.at(1, 0, "one two three", 1)));
         assert_eq!(
             s.selected(),
-            Some(Selected {
-                from: pos(1, 0, 0),
-                to: pos(1, 0, 7)
-            })
+            Some(Selected::new(pos(1, 0, 0), pos(1, 0, 7)))
         );
         s.to(Some(Unit::Word.at(0, 2, "above", 2)));
         assert_eq!(
             s.selected(),
-            Some(Selected {
-                from: pos(0, 2, 0),
-                to: pos(1, 0, 7)
-            })
+            Some(Selected::new(pos(0, 2, 0), pos(1, 0, 7)))
         );
         assert!(s.clear() && !s.clear());
+    }
+
+    /// The far corner of a merged cell is in a later row, and maybe in an earlier column than the
+    /// other end.
+    #[test]
+    fn a_block_from_a_merged_cell_has_the_columns_of_both_ends() {
+        let pos = |row, nth, at| Pos { row, nth, at };
+        let tall = (pos(0, 0, 0), pos(1, 0, 1));
+        let one = (pos(0, 2, 0), pos(0, 2, 1));
+        for ends in [[tall, one], [one, tall]] {
+            let selecting = Selecting {
+                ends: Some(ends),
+                ..Selecting::default()
+            };
+            assert_eq!(selecting.selected().unwrap().nths, (0, 2));
+        }
     }
 
     #[test]
@@ -862,7 +931,7 @@ mod tests {
         ];
         let of = |from, to| {
             let texts = texts.iter().map(|&(row, nth, s)| (row, nth, s.to_string()));
-            Selected { from, to }.of(texts)
+            Selected::new(from, to).of(texts)
         };
         assert_eq!(of(pos(0, 0, 1), pos(1, 0, 2)), "ne\ntw");
         assert_eq!(of(pos(1, 0, 0), pos(3, 0, 2)), "two\n\n\u{5d0}");
