@@ -21,7 +21,7 @@ pub(crate) type Item = notify::Result<Event>;
 /// How many events wait before the first look for repeated ones.
 const TIDY_AT: usize = 4096;
 
-/// How many different events may wait: some 60 MB.
+/// How many different events may wait: some 60 MB, and up to as much again for repeats.
 const MOST: usize = 1 << 18;
 
 struct State {
@@ -35,6 +35,9 @@ struct State {
     roots: Vec<PathBuf>,
     /// The receiver is there.
     open: bool,
+    /// How many times repeats were looked for.
+    #[cfg(test)]
+    looks: usize,
 }
 
 struct Shared {
@@ -67,6 +70,8 @@ fn with_most(most: usize) -> (Outbox, Inbox) {
             most,
             roots: Vec::new(),
             open: true,
+            #[cfg(test)]
+            looks: 0,
         }),
         more: Condvar::new(),
     });
@@ -205,9 +210,13 @@ impl State {
             self.queue.push_back(Ok(lost));
         }
         self.queue.shrink_to(2 * self.queue.len());
-        self.tidy_at = (2 * self.queue.len())
-            .max(TIDY_AT)
-            .min(self.most.max(self.queue.len() + 1));
+        // Past `most` too: a look at every few events when nearly that many different ones wait
+        // would cost more than the room for the repeats.
+        self.tidy_at = (2 * self.queue.len()).max(TIDY_AT.min(self.most));
+        #[cfg(test)]
+        {
+            self.looks += 1;
+        }
     }
 }
 
@@ -265,7 +274,7 @@ mod tests {
         tx.send(Err(notify::Error::generic("x").add_path("/b".into())));
         for i in 0..1000 {
             tx.send(event(MADE, &format!("/{i}")));
-            assert!(waiting(&rx) <= 100);
+            assert!(waiting(&rx) <= 200);
         }
         assert_eq!(
             rx.try_recv().unwrap().unwrap().paths,
@@ -273,6 +282,22 @@ mod tests {
         );
         assert!(rx.try_recv().unwrap().is_err());
         assert!(rx.try_recv().unwrap().unwrap().need_rescan());
+    }
+
+    /// Just under the most that may wait, a repeated event does not have all of them looked
+    /// through every time.
+    #[test]
+    fn repeats_among_nearly_too_many_events_are_cheap() {
+        let (tx, rx) = with_most(100);
+        for i in 0..99 {
+            tx.send(event(MADE, &format!("/{i}")));
+        }
+        for _ in 0..10_000 {
+            tx.send(event(MADE, "/1"));
+        }
+        assert!(rx.0.state().looks <= 110, "{}", rx.0.state().looks);
+        rx.0.state().tidy();
+        assert_eq!(waiting(&rx), 99, "nothing was lost");
     }
 
     #[test]

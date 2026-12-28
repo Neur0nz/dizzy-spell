@@ -24,8 +24,8 @@
 //! chunks of 1,024 IDs; a chunk keeps the low 32 bits of each total, and a short sorted list of
 //! the high 32 bits of the totals that need them (a few folders near the top of a tree). A
 //! copy shares every chunk and a change copies the chunks it touches (the IDs on one path up),
-//! as the folder directory does; a chunk with nothing but 0 in it takes none. Folders are a tenth to a seventh of the entries, so this is
-//! about 0.6 bytes an entry: 5.7 MB at 10M entries (1.4M folders), 1.9% of the index (2.6% in
+//! as the folder directory does; a chunk with nothing but 0 in it takes none. Folders are a
+//! tenth to a seventh of the entries, so this is about 0.6 bytes an entry: 5.7 MB at 10M entries (1.4M folders), 1.9% of the index (2.6% in
 //! the packed profile), 11.4 MB at 20M. That is kept under every RAM limit. The
 //! tiny profile keeps no folder table in RAM and has no writer, so its lists have no folder
 //! sizes: folders show none, sort by their own size (0) and are filtered by it. What asks for

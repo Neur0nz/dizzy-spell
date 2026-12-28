@@ -351,6 +351,15 @@ pub(crate) fn intervals(t: SystemTime) -> u64 {
     }
 }
 
+/// Take `p` and every path beneath it out of `set`.
+pub(crate) fn take_under(set: &mut BTreeSet<PathBuf>, p: &Path) {
+    let from = (Bound::Included(p), Bound::Unbounded);
+    let under = set.range::<Path, _>(from).take_while(|q| q.starts_with(p));
+    for q in under.cloned().collect::<Vec<_>>() {
+        set.remove(&q);
+    }
+}
+
 #[cfg(test)]
 mod time_tests {
     use super::*;
@@ -535,13 +544,5 @@ mod tests {
             roots(std::slice::from_ref(&rel), false).unwrap().unresolved,
             vec![rel.clone()]
         );
-    }
-}
-/// Take `p` and every path beneath it out of `set`.
-pub(crate) fn take_under(set: &mut BTreeSet<PathBuf>, p: &Path) {
-    let from = (Bound::Included(p), Bound::Unbounded);
-    let under = set.range::<Path, _>(from).take_while(|q| q.starts_with(p));
-    for q in under.cloned().collect::<Vec<_>>() {
-        set.remove(&q);
     }
 }

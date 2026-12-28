@@ -344,6 +344,10 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
 #[cfg_attr(not(target_os = "linux"), allow(unused_imports))]
 mod tests {
     use super::*;
+    use crate::watch::testing::*;
+    use crate::watch::{WatchOptions, Watcher};
+    use index_core::{BuildOptions, Snapshot, Writer, WriterOptions};
+    use std::sync::{Arc, Mutex};
 
     /// A round goes on around the tree of a long walk, wherever it stood.
     #[test]
@@ -362,10 +366,6 @@ mod tests {
         assert_eq!(page(Some("/a"), "/elsewhere"), all[1..]);
         assert!(page(None, "/").is_empty());
     }
-    use crate::watch::testing::*;
-    use crate::watch::{WatchOptions, Watcher};
-    use index_core::{BuildOptions, Snapshot, Writer, WriterOptions};
-    use std::sync::{Arc, Mutex};
 
     /// Polling slows down once nobody searches, and is as fast as ever when someone does.
     #[test]

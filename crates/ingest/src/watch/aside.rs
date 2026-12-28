@@ -123,9 +123,12 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
                 let one = std::slice::from_ref(&t);
                 self.w.undefer(one);
                 self.walked_whole(one);
-                // The walk reads what these heard of before it.
-                self.lists.retain(|d| !d.starts_with(&t));
                 let lost = self.lost_roots.remove(&t);
+                // The walk reads what these heard of before it, but after a loss not the share
+                // folders whose own time stands.
+                let net = &self.w.rules.net;
+                self.lists
+                    .retain(|d| !d.starts_with(&t) || (lost && net.is_remote(d)));
                 self.walk_aside(t, Why::Tree { lost }, Gone::default());
             } else {
                 now.push(t);
