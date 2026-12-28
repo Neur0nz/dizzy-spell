@@ -126,8 +126,9 @@ to seek there takes up to about a second.
     so it always lists everything. The status panel says which it was.
   - After a break of up to 5 minutes (`SHORT_BREAK`) the shares are not checked at all: at a
     clean shutdown the engine leaves a note beside the index (`engine/src/left_off.rs`) of the
-    shares that were up to date and the folders with changes it had not saved, and only those are
-    listed. A file changed there by another computer in that gap shows at the next rescan. On
+    shares that were up to date and the folders with changes it had not saved, and only those
+    folders are listed (after a longer break too, since a file written in place does not change
+    its folder's time). A file changed there by another computer in that gap shows at the next rescan. On
     Linux a share is walked in any case, since its folders are watched or polled one by one.
 - **Shares** (`net.rs`, `smb.rs`, `smbwalk`). Many listings in flight, fewer when the server
   pushes back; what an unreachable server held stays in the index. On Windows our own client lists

@@ -419,7 +419,8 @@ pub fn fresh_words(
         _ if catching_up => parts.push("catching up".into()),
         _ => parts.push("watched".into()),
     }
-    if let Some(full) = s.full {
+    // The time is that of a full reading that may not have ended before the share's check has.
+    if let Some(full) = s.full.filter(|_| checked(s)) {
         parts.push(format!("fully listed {}", when_lower(full)));
     }
     if !checked(s) {
@@ -448,7 +449,7 @@ fn check_words(c: StartCheck) -> String {
         CheckHow::Changes => {
             return match c.now {
                 CheckNow::Waiting => "waiting to be checked for changes",
-                CheckNow::Running => "being checked for changes",
+                CheckNow::Running => "being checked for changes, and for folders not read yet",
                 CheckNow::Done => "checked for changes at the start",
             }
             .into()
@@ -798,8 +799,12 @@ pub fn failure_words(f: &engine::FolderFailure, now: Instant) -> String {
     }
 }
 
-/// When the index's shares were last listed in full, in words.
+/// When the index's shares were last listed in full, in words. Nothing while one is still to be
+/// checked after the start, which may be what is left of that listing.
 pub fn full_listing_words(o: &Overview) -> Option<String> {
+    if !o.shares.iter().all(checked) {
+        return None;
+    }
     let f = o.full_listing?;
     let age = Some(oskit::now() - f).filter(|&a| a >= 0)?;
     Some(format!(
@@ -1348,6 +1353,7 @@ mod tests {
             every: Some(Duration::from_secs(3 * 86_400)),
             behind: Duration::from_secs(behind),
             start: Some(StartCheck { how, now: state }),
+            full: Some(1_764_000_000).filter(|_| state != CheckNow::Done),
             ..ShareNow::default()
         };
         let old = CheckHow::Everything(EverythingWhy::Old);

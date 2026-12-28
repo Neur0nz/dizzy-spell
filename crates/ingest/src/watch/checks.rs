@@ -8,9 +8,11 @@
 //! on at the next start, with the folders it did not get to.
 
 use super::aside::Why;
+use super::catch_up::{send_found, Found};
 use super::run::Run;
 use super::Watcher;
 use crate::apply::{send_retry, Closed, Sink};
+use crate::path::components;
 use crate::walk::Baseline;
 use index_core::{FullListing, Target};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
@@ -62,9 +64,13 @@ pub enum CheckNow {
 /// time stays unknown until the share's next rescan.
 pub const SHORT_BREAK: Duration = Duration::from_secs(5 * 60);
 
-/// The most folders of one share to list again after a short break. With more, the share is
-/// checked instead.
-const MOST_AGAIN: usize = 1000;
+/// The most folders of one share to list again after a short break, which the watcher does
+/// before it looks at anything else. With more, the share is checked instead.
+const MOST_AGAIN: usize = 100;
+
+/// The most folders of one share a `LeftOff` names. What changed in others that did not change
+/// the folder's own time (a file written in place) is found by the next full listing.
+const MOST_NAMED: usize = 10_000;
 
 /// The most events taken in as the watcher stops.
 const MOST_LAST_EVENTS: usize = 512;
@@ -87,8 +93,8 @@ pub(super) struct Checks {
     /// not walked since.
     starts: BTreeMap<PathBuf, (StartCheck, Duration)>,
     /// How the last run left the shares, and how long ago (`set_left_off`).
-    left_off: Option<(LeftOff, Duration)>,
-    /// Folders the last run had still to list.
+    pub(super) left_off: Option<(LeftOff, Duration)>,
+    /// Folders the last run had still to list, on shares that are not checked.
     pub(super) again: BTreeSet<PathBuf>,
 }
 
@@ -97,12 +103,30 @@ pub(super) struct Check {
     pub(super) tree: PathBuf,
     /// See `Aside::gone`.
     pub(super) gone: Vec<PathBuf>,
+    /// Events of it were lost, so that a folder's own time does not say whether it changed:
+    /// every folder is listed.
+    pub(super) every: bool,
+}
+
+impl Check {
+    pub(super) fn of(tree: PathBuf) -> Check {
+        Check {
+            tree,
+            gone: Vec::new(),
+            every: false,
+        }
+    }
 }
 
 impl Checks {
     /// Whether a check that waits will read `p`.
     pub(super) fn waits(&self, p: &Path) -> bool {
         self.waiting.iter().any(|c| p.starts_with(&c.tree))
+    }
+
+    /// The check that waits for the share `p` is on.
+    pub(super) fn waiting_for(&mut self, p: &Path) -> Option<&mut Check> {
+        self.waiting.iter_mut().find(|c| p.starts_with(&c.tree))
     }
 
     pub(super) fn wait(&mut self, c: Check, next: bool) {
@@ -139,6 +163,9 @@ impl Checks {
         self.waiting.retain(|c| keep(&c.tree));
         self.owed.retain(|t| keep(t));
         self.starts.retain(|t, _| keep(t));
+        if self.waiting.is_empty() {
+            self.baseline = None;
+        }
     }
 
     /// Whether the share at `p`, back now, was out of reach at the start.
@@ -158,11 +185,12 @@ impl Watcher {
     }
 
     /// Tell the watcher how the last run on the index it sends to left the shares when it
-    /// stopped, `ago`: with `check_shares_later`, after a short break (`SHORT_BREAK`) those are
-    /// not checked. Not used where each folder is watched by itself (Linux), since a walk is
-    /// what sets the watches up there.
+    /// stopped, `ago`. What that run knew to have changed is listed. With `check_shares_later`,
+    /// the shares it left up to date are not checked after a short break (`SHORT_BREAK`); they
+    /// are where each folder is watched by itself (Linux), since a walk is what sets the watches
+    /// up there.
     pub fn set_left_off(&mut self, left: LeftOff, ago: Duration) {
-        let good = ago < SHORT_BREAK && left.settings == self.settings_key && !self.per_folder;
+        let good = left.settings == self.settings_key;
         self.checks.left_off = good.then_some((left, ago));
     }
 
@@ -182,8 +210,13 @@ impl Watcher {
     }
 
     /// Of the shares at or below `roots`, which a catch-up is to walk, leave those to the
-    /// attached watcher that it can check, and return them (`check_shares_later`).
-    pub(super) fn put_off_shares(&mut self, roots: &[PathBuf]) -> Vec<PathBuf> {
+    /// attached watcher that it can check, and return them (`check_shares_later`). `left`: how
+    /// the last run left the shares, and how long ago.
+    pub(super) fn put_off_shares(
+        &mut self,
+        roots: &[PathBuf],
+        left: Option<&(LeftOff, Duration)>,
+    ) -> Vec<PathBuf> {
         if !self.checks.later {
             return Vec::new();
         }
@@ -191,32 +224,50 @@ impl Watcher {
             .iter()
             .cloned()
             .partition(|r| self.rules.unresolved.contains(r));
-        let shares = self.shares_of(&there);
-        let left = self.checks.left_off.take();
-        let left = left.as_ref().map(|(l, ago)| (&l.shares, *ago));
+        let mut shares = self.shares_of(&there);
+        // One that is there and cannot be watched (its server tells of no changes) is not
+        // checked by the watcher, which waits until it can.
+        shares.retain(|t| !self.rewatch.iter().any(|r| t.starts_with(r)));
+        let short = left.filter(|(_, ago)| *ago < SHORT_BREAK && !self.per_folder);
         for t in &shares {
-            let short =
-                left.and_then(|(l, closed)| Some((l.iter().find(|l| l.path == *t)?, closed)));
-            // One that cannot be watched now is looked at once it can.
-            match short.filter(|_| !self.rewatch.contains(t)) {
-                Some((l, closed)) => {
-                    let start = StartCheck {
-                        how: CheckHow::Skipped { closed },
-                        now: CheckNow::Done,
-                    };
-                    let behind = l.walked_ago.saturating_add(closed);
-                    self.checks.starts.insert(t.clone(), (start, behind));
-                    self.checks.again.extend(l.again.iter().cloned());
-                }
-                None => {
-                    let gone = Vec::new();
-                    let tree = t.clone();
-                    self.checks.wait(Check { tree, gone }, false);
-                }
-            }
+            let kept = short.and_then(|(l, closed)| {
+                let l = l.shares.iter().find(|l| l.path == *t)?;
+                Some((l, l.walked_ago?, *closed))
+            });
+            let Some((l, walked_ago, closed)) = kept else {
+                self.checks.wait(Check::of(t.clone()), false);
+                continue;
+            };
+            let start = StartCheck {
+                how: CheckHow::Skipped { closed },
+                now: CheckNow::Done,
+            };
+            let behind = walked_ago.saturating_add(closed);
+            self.checks.starts.insert(t.clone(), (start, behind));
+            self.checks.again.extend(l.again.iter().cloned());
         }
         self.checks.owed = away;
         shares
+    }
+
+    /// Have the index forget when it last listed the folders the last run had still to list: a
+    /// file written in place does not change its folder's time, which would then be skipped, now
+    /// or, if this start is cut short, at the next.
+    pub(super) fn forget_unlisted(
+        &self,
+        left: &LeftOff,
+        index: &(dyn Sink + Sync),
+    ) -> Result<(), Closed> {
+        let again = left.shares.iter().flat_map(|s| &s.again);
+        let mut any = false;
+        for d in again.filter(|d| self.under_roots(d)) {
+            send_found(index, &Found::Unlisted(components(d)))?;
+            any = true;
+        }
+        if any {
+            publish_listed(index)?;
+        }
+        Ok(())
     }
 
     /// Whether shares are still to be checked, once attached.
@@ -289,19 +340,49 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         let Some(next) = waiting.iter().position(|c| !away(c)) else {
             return;
         };
-        let Some(Check { tree, gone }) = waiting.remove(next) else {
+        let Some(Check { tree, gone, every }) = waiting.remove(next) else {
             return;
         };
-        // The walk reads what these heard of before it.
-        self.lists.retain(|d| !d.starts_with(&tree));
-        self.trees.retain(|d| !d.starts_with(&tree));
         self.w.checks.set(&tree, CheckNow::Running);
         self.refresh_shares();
         let at = std::slice::from_ref(&tree);
         self.walked_now(at);
         self.show_shares();
         let began = oskit::now();
-        self.walk_aside(tree, Why::Check { began }, gone);
+        self.walk_aside(tree, Why::Check { began, every }, gone);
+    }
+
+    /// Leave what is to be read on the shares that wait for their check to that: it lists the
+    /// folders it has no time for.
+    pub(super) fn leave_to_checks(&mut self) -> Result<(), Closed> {
+        if !self.w.checks_wait() {
+            return Ok(());
+        }
+        let mut told = false;
+        let waits = |p: &&PathBuf| self.w.checks.waits(p);
+        let read: Vec<PathBuf> = self
+            .trees
+            .iter()
+            .chain(&self.lists)
+            .filter(waits)
+            .cloned()
+            .collect();
+        for p in read {
+            if self.w.checks.skips {
+                send_found(&*self.sink, &Found::Unlisted(components(&p)))?;
+                told = true;
+            }
+            self.lists.remove(&p);
+            if self.trees.remove(&p) {
+                if let Some(c) = self.w.checks.waiting_for(&p).filter(|c| c.tree == p) {
+                    c.every = true;
+                }
+            }
+        }
+        if told {
+            self.keep_listed()?;
+        }
+        Ok(())
     }
 
     /// `p` went, on a share that is being walked or waits to be checked: the walk may find it
@@ -309,24 +390,23 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
     pub(super) fn went(&mut self, p: &Path) {
         if let Some(a) = self.aside.as_mut().filter(|a| p.starts_with(&a.tree)) {
             a.gone.push(p.to_path_buf());
-        } else {
-            let waiting = &mut self.w.checks.waiting;
-            if let Some(c) = waiting.iter_mut().find(|c| p.starts_with(&c.tree)) {
-                c.gone.push(p.to_path_buf());
-            }
+        } else if let Some(c) = self.w.checks.waiting_for(p) {
+            c.gone.push(p.to_path_buf());
         }
     }
 
-    /// How the shares are left as the watcher stops, for the next start (`set_left_off`): those
-    /// it followed until now with nothing owed but a few folders to list. `None` where a start
-    /// checks them anyway.
-    pub(super) fn left_off(&mut self) -> Option<LeftOff> {
-        if self.w.per_folder {
-            return None;
-        }
+    /// How the shares are left as the watcher stops, for the next start (`set_left_off`): which
+    /// were followed until now with nothing owed but a few folders to list, and what was still
+    /// to be listed on the others. `sent`: the writer took everything it was sent. `None` when
+    /// there is nothing to say that a start needs.
+    pub(super) fn left_off(&mut self, sent: bool) -> Option<LeftOff> {
+        let mut followed = sent;
         for n in 0.. {
             match self.w.rx.try_recv() {
-                Ok(_) if n == MOST_LAST_EVENTS => return None,
+                Ok(_) if n == MOST_LAST_EVENTS => {
+                    followed = false;
+                    break;
+                }
                 Ok(ev) => self.note(ev),
                 Err(_) => break,
             }
@@ -335,9 +415,10 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         for p in std::mem::take(&mut *self.w.gone.lock().unwrap()) {
             self.lists.extend(p.parent().map(Path::to_path_buf));
         }
-        if self.rescan || self.catch_up || self.w.places.lock().unwrap().is_some() {
+        if self.w.places.lock().unwrap().is_some() {
             return None;
         }
+        followed &= !self.rescan && !self.catch_up;
         self.lists.extend(self.w.paces.lock().unwrap().waits());
         self.refresh_shares();
         let now = Instant::now();
@@ -349,11 +430,13 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
                 || self.rewatch.keys().any(across)
                 || self.w.checks.waits(t);
             let again = self.lists.iter().filter(|d| d.starts_with(t));
-            let again: Vec<PathBuf> = again.take(MOST_AGAIN + 1).cloned().collect();
-            if !busy && again.len() <= MOST_AGAIN {
+            let again: Vec<PathBuf> = again.take(MOST_NAMED).cloned().collect();
+            let good = followed && !busy && again.len() <= MOST_AGAIN;
+            if good || !again.is_empty() {
+                let ago = Duration::from_secs(c.since(now).as_secs());
                 shares.push(LeftShare {
                     path: t.clone(),
-                    walked_ago: Duration::from_secs(c.since(now).as_secs()),
+                    walked_ago: good.then_some(ago),
                     again,
                 });
             }
@@ -376,8 +459,8 @@ pub(super) fn publish_listed(sink: &dyn Sink) -> Result<(), Closed> {
 }
 
 /// How a watcher left the shares when it stopped: what the next start needs to know so as not
-/// to check them after a short break (`Watcher::set_left_off`). For the index as it was then,
-/// with everything the watcher sent.
+/// to check them after a short break, and not to miss what this one had heard of
+/// (`Watcher::set_left_off`). For the index as it was then, with everything the watcher sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LeftOff {
     settings: u64,
@@ -387,20 +470,22 @@ pub struct LeftOff {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct LeftShare {
     path: PathBuf,
-    /// How long ago it was last walked, which its next rescan is due by.
-    walked_ago: Duration,
+    /// How long ago it was last walked, which its next rescan is due by. `None` when it was not
+    /// up to date: it is checked whatever the break.
+    walked_ago: Option<Duration>,
     /// Folders with changes that the index does not have.
     again: Vec<PathBuf>,
 }
 
 impl LeftOff {
-    /// The shares left up to date.
+    /// The shares it says something of.
     pub fn shares(&self) -> impl Iterator<Item = &Path> {
         self.shares.iter().map(|s| s.path.as_path())
     }
 
     /// The index will not have what changed in `folders`, on these shares: they are listed again
-    /// at the next start. `None`: too many to say.
+    /// at the next start. `None`: too many to say. For an index that keeps no time of its
+    /// folders, whose shares are read in full where they are not left alone.
     pub fn lacks(&mut self, folders: Option<Vec<PathBuf>>) {
         let Some(folders) = folders else {
             self.shares.clear();
@@ -425,7 +510,8 @@ impl LeftOff {
         let mut out = self.settings.to_le_bytes().to_vec();
         for s in &self.shares {
             put(&mut out, &s.path);
-            out.extend_from_slice(&s.walked_ago.as_secs().to_le_bytes());
+            let ago = s.walked_ago.map_or(u64::MAX, |d| d.as_secs());
+            out.extend_from_slice(&ago.to_le_bytes());
             out.extend_from_slice(&(s.again.len() as u32).to_le_bytes());
             for f in &s.again {
                 put(&mut out, f);
@@ -457,7 +543,8 @@ impl LeftOff {
         let mut shares = Vec::new();
         while !rest.is_empty() {
             let at = path(rest)?;
-            let walked_ago = Duration::from_secs(long(rest)?);
+            let ago = long(rest)?;
+            let walked_ago = (ago != u64::MAX).then(|| Duration::from_secs(ago));
             let n = number(rest)?;
             let again = (0..n).map(|_| path(rest)).collect::<Option<_>>()?;
             shares.push(LeftShare {
@@ -745,6 +832,93 @@ mod tests {
         p.end();
     }
 
+    /// Write `f` in place, which leaves its folder's time as it is.
+    #[cfg(target_os = "linux")]
+    fn write_in_place(f: &Path) {
+        std::fs::write(f, b"4444").unwrap();
+    }
+
+    /// The check skips folders by their own time, which a file written in place does not change:
+    /// one written while its share waits for the check, or as events were lost, is read still,
+    /// also when the app is closed before the check.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_file_written_in_place_on_a_share_that_waits_is_read() {
+        let p = Place::new(&["a/x", "b/y"]);
+        let ix = p.first();
+        let size = |f: &str| ix.find(&p.nas.join(f)).unwrap().size;
+        let (mut run, _) = p.start(&ix, None);
+        write_in_place(&p.nas.join("a/x"));
+        run.touched(&p.nas.join("a/x"), false, false);
+        run.flush().unwrap();
+        drop(run);
+        let (mut run, _) = p.start(&ix, None);
+        check_all(&mut run);
+        assert_eq!((size("a/x"), size("b/y"), skipped(&run)), (4, 1, 1));
+
+        let (mut run, _) = p.start(&ix, None);
+        write_in_place(&p.nas.join("b/y"));
+        run.trees.insert(p.nas.clone());
+        run.flush().unwrap();
+        assert!(run.trees.is_empty() && run.aside.is_none(), "one reading");
+        check_all(&mut run);
+        assert_eq!((size("b/y"), skipped(&run)), (4, 0));
+        p.end();
+    }
+
+    /// What the last run had heard of and not listed is read at the next start, whatever the
+    /// break, and where each folder is watched by itself.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_was_still_to_list_at_the_end_is_read_after_any_break() {
+        for (per_folder, ago) in [(true, 40), (false, 40), (false, 9999)] {
+            let p = Place::new(&["a/x", "b/y"]);
+            let ix = p.first();
+            let (mut run, _) = p.start(&ix, None);
+            check_all(&mut run);
+            write_in_place(&p.nas.join("a/x"));
+            run.touched(&p.nas.join("a/x"), false, false);
+            let left = run.left_off(true).unwrap();
+            drop(run);
+            let mut w = p.watcher();
+            w.per_folder = per_folder;
+            w.check_shares_later();
+            w.set_full_listing(ix.0.lock().unwrap().full_listing());
+            w.set_left_off(left, Duration::from_secs(ago));
+            let c = w.catch_up_skipping(None, Some(&ix));
+            // Kept should this start end here.
+            assert_eq!(ix.kept(&p.nas.join("a")), None);
+            let (w, sent) = w.send_catch_up(c, &ix);
+            sent.unwrap();
+            let mut run = Run::new(w, Live(ix.0.clone()));
+            assert_eq!(run.w.checks_wait(), per_folder || ago == 9999);
+            check_all(&mut run);
+            run.stop.store(true, Relaxed);
+            run.run().unwrap();
+            let size = ix.find(&p.nas.join("a/x")).unwrap().size;
+            assert_eq!(size, 4, "{per_folder} {ago}");
+            p.end();
+        }
+    }
+
+    /// A share that is there but tells of no changes is walked with the rest, since the watcher
+    /// waits with one until it can be watched.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_share_that_cannot_be_watched_is_not_put_off() {
+        let p = Place::new(&["a/x"]);
+        let ix = p.first();
+        std::fs::write(p.nas.join("a/new"), b"22").unwrap();
+        let mut w = p.watcher();
+        w.rewatch.push(p.nas.clone());
+        w.check_shares_later();
+        let c = w.catch_up_skipping(None, Some(&ix));
+        assert!(c.put_off.is_empty());
+        w.send_catch_up(c, &ix).1.unwrap();
+        assert!(ix.find(&p.nas.join("a/new")).is_some());
+        p.end();
+    }
+
     /// A network mount inside a local root is left out of the root's walk, keeps its entries
     /// meanwhile, and is checked after it.
     #[cfg(target_os = "linux")]
@@ -786,12 +960,10 @@ mod tests {
         let ix = p.first();
         let (mut run, _) = p.start(&ix, None);
         check_all(&mut run);
-        assert_eq!(run.left_off(), None, "each folder must be watched first");
-        run.w.per_folder = false;
         std::fs::write(p.nas.join("a/told"), b"22").unwrap();
         run.touched(&p.nas.join("a/told"), false, true);
         run.shares.get_mut(&p.nas).unwrap().set_behind(100);
-        let left = run.left_off().unwrap();
+        let left = run.left_off(true).unwrap();
         assert_eq!(left.shares().collect::<Vec<_>>(), [&p.nas]);
         assert_eq!(LeftOff::decode(&left.encode()), Some(left.clone()));
         assert_eq!(LeftOff::decode(&left.encode()[..20]), None);
@@ -810,21 +982,23 @@ mod tests {
         assert!(ix.find(&p.nas.join("a/told")).is_some());
         assert!(ix.find(&p.nas.join("b/untold")).is_none());
         assert_eq!(run.w.stats.tree_walks.load(Relaxed), 0);
-        let again = run.left_off().unwrap();
-        assert!(again.shares[0].walked_ago >= Duration::from_secs(140));
+        let again = run.left_off(true).unwrap();
+        assert!(again.shares[0].walked_ago >= Some(Duration::from_secs(140)));
         // A walk of it starts the count over, and it is no longer one that was skipped.
         run.trees.insert(p.nas.clone());
         run.flush().unwrap();
         run.settle().unwrap();
         assert!(ix.find(&p.nas.join("b/untold")).is_some());
         assert_eq!(started(&run, &p.nas), None);
-        assert!(run.left_off().unwrap().shares[0].walked_ago < Duration::from_secs(60));
+        assert!(run.left_off(true).unwrap().shares[0].walked_ago < Some(Duration::from_secs(60)));
 
         // Not after a longer break, nor for other settings, nor one that says too much changed.
         let mut w = p.watcher();
         w.per_folder = false;
-        w.set_left_off(left.clone(), SHORT_BREAK);
-        assert!(w.checks.left_off.is_none());
+        w.check_shares_later();
+        let long = (left.clone(), SHORT_BREAK);
+        w.put_off_shares(std::slice::from_ref(&p.nas), Some(&long));
+        assert!(w.checks_wait());
         let other = LeftOff {
             settings: left.settings ^ 1,
             ..left.clone()
@@ -847,17 +1021,17 @@ mod tests {
         let p = Place::new(&["a/x"]);
         let ix = p.first();
         let (mut run, _) = p.start(&ix, None);
-        run.w.per_folder = false;
-        assert_eq!(run.left_off(), None, "waits");
+        assert_eq!(run.left_off(true), None, "waits");
         let slow = crate::net::Held::new(&p.nas.join("a"));
         run.check_tick();
-        assert_eq!(run.left_off(), None, "being checked");
+        assert_eq!(run.left_off(true), None, "being checked");
         drop(slow);
         check_all(&mut run);
-        assert!(run.left_off().is_some());
+        assert!(run.left_off(true).is_some());
+        assert_eq!(run.left_off(false), None, "the writer ended first");
         let at = Instant::now() + Duration::from_secs(60);
         run.rewatch.insert(p.nas.clone(), (at, Duration::ZERO));
-        assert_eq!(run.left_off(), None, "out of reach");
+        assert_eq!(run.left_off(true), None, "out of reach");
         p.end();
     }
 

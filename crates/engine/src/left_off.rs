@@ -37,11 +37,12 @@ impl Left {
         }
     }
 
-    /// For the watcher of the next start: with how long ago it was. `None` when the clock was
-    /// set back since.
-    pub(crate) fn take(self) -> Option<(LeftOff, Duration)> {
-        let ago = oskit::now().checked_sub(self.at)?;
-        Some((self.left, Duration::from_secs(u64::try_from(ago).ok()?)))
+    /// For the watcher of the next start: with how long ago it was, taken to be long when the
+    /// clock was set back since.
+    pub(crate) fn take(self) -> (LeftOff, Duration) {
+        let ago = oskit::now().checked_sub(self.at);
+        let ago = ago.and_then(|s| u64::try_from(s).ok());
+        (self.left, ago.map_or(Duration::MAX, Duration::from_secs))
     }
 
     /// The live layer over the tiny file is dropped as the program ends: what it holds of the
@@ -90,8 +91,8 @@ const MOST_CHANGED: usize = 4000;
 
 impl Engine {
     /// Take the note out of `dir`, whose index was opened as `opened`, or is about to be built
-    /// (`None`), for the catch-up that follows. With the folder held: an engine that lets go of
-    /// it writes the note first.
+    /// (`None`), for the catch-up that follows. With the folder held, as whoever leaves a note
+    /// holds it.
     pub(crate) fn take_left_off(&self, dir: &Path, opened: Option<Saved>) {
         let file = dir.join(LEFT_OFF);
         let Ok(bytes) = std::fs::read(&file) else {
@@ -106,7 +107,7 @@ impl Engine {
     }
 
     /// Leave the note for the index as it is saved now. Called as the engine stops, when its
-    /// writers have ended and its folder is still held.
+    /// writers have ended.
     pub(crate) fn leave_off(&self, mut left: Left) {
         let Some(dir) = self.shared.store_dir() else {
             return;
@@ -127,6 +128,12 @@ impl Engine {
                 None => return,
             },
         };
+        // The tiny profile holds its folder still; a store let go of it with its writer. Another
+        // engine that took it since has read no note, and this one would outlive what it changes.
+        let held = matches!(of, Saved::Store(_)).then(|| index_core::lock_folder(&dir));
+        if matches!(held, Some(Err(_))) {
+            return;
+        }
         if left.left.shares().next().is_some() {
             // Without it the shares are checked.
             let _ = oskit::file::replace_unsynced(&dir.join(LEFT_OFF), &left.encode(of));
@@ -230,6 +237,20 @@ mod tests {
         e.shutdown();
     }
 
+    /// An engine that let go of its folder leaves nothing beside the index of the next one.
+    #[test]
+    fn no_note_is_left_in_a_folder_another_engine_holds() {
+        let p = Place::new(Profile::Full);
+        let e = p.run();
+        e.shutdown();
+        let next = p.run();
+        e.leave_off(Left::now(left(&p.root)));
+        assert!(!p.note().exists());
+        next.shutdown();
+        e.leave_off(Left::now(left(&p.root)));
+        assert!(p.note().exists());
+    }
+
     #[test]
     fn a_note_of_another_index_is_dropped() {
         let p = Place::new(Profile::Full);
@@ -283,13 +304,13 @@ mod tests {
     }
 
     #[test]
-    fn a_clock_set_back_leaves_no_break_to_tell() {
+    fn a_clock_set_back_makes_a_long_break() {
         let at = |at| Left {
             left: left(Path::new("/nas")),
             at,
         };
-        assert!(at(oskit::now() + 1000).take().is_none());
-        let (_, ago) = at(oskit::now() - 100).take().unwrap();
+        assert_eq!(at(oskit::now() + 1000).take().1, Duration::MAX);
+        let (_, ago) = at(oskit::now() - 100).take();
         assert!((100..110).contains(&ago.as_secs()), "{ago:?}");
     }
 }

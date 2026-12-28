@@ -25,9 +25,10 @@ use std::sync::Arc;
 /// Folder IDs per chunk.
 const CHUNK: usize = 1024;
 
-/// The last listing that went through every share folder without skipping any, as the client
-/// records it (`Writer::set_full_listing`): when it began, and a key of the settings it listed
-/// under. Saved with the listed times; never read by the index.
+/// The last listing of every share folder, as the client records it: when it began, and a key of
+/// the settings it listed under. Recorded once it is done (`Writer::set_full_listing`), or as it
+/// begins, when every time kept is forgotten (`Writer::restart_full_listing`): either way each
+/// folder that has a time was listed since. Saved with the listed times; never read by the index.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FullListing {
     /// When the listing began, in Unix seconds by the client's clock.

@@ -72,7 +72,12 @@ impl Watcher {
                 found: Vec::new(),
             };
         }
-        let put_off = self.put_off_shares(&plan.walk);
+        let left = self.checks.left_off.take();
+        if let (Some((left, _)), Some(ix)) = (&left, index) {
+            // A writer that ended ends the start as well.
+            let _ = self.forget_unlisted(left, ix);
+        }
+        let put_off = self.put_off_shares(&plan.walk, left.as_ref());
         plan.retain_walk(|r| !put_off.iter().any(|p| p == r));
         let reads_shares =
             self.checks_wait() || plan.walk.iter().any(|r| self.rules.net.any_under(r));

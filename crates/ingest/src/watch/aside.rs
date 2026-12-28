@@ -73,7 +73,10 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         let (skips, baseline) = match why {
             Why::Tree => (false, None),
             Why::Rescan { full, .. } => (!full, None),
-            Why::Check { .. } => (self.w.checks.skips, self.w.checks.baseline.clone()),
+            Why::Check { every, .. } => {
+                let checks = &self.w.checks;
+                (checks.skips && !every, checks.baseline.clone())
+            }
         };
         let part = rules.net.any_under(&tree).then_some(self.part);
         let walked = self.many_on_the_side(move |answer| {
@@ -172,7 +175,8 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             // What was sent since it began is no longer as the baseline holds it.
             self.w.checks.baseline = None;
             let (tree, gone) = (tree.clone(), std::mem::take(&mut gone));
-            self.w.checks.wait(Check { tree, gone }, true);
+            let every = matches!(why, Why::Check { every: true, .. });
+            self.w.checks.wait(Check { tree, gone, every }, true);
         }
         for p in &gone {
             // The walk may have put it back: its folder is listed now, however lately it was.
@@ -186,7 +190,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         match why {
             Why::Tree => {}
             Why::Rescan { full, began } => self.rescanned(&tree, full, began, whole)?,
-            Why::Check { began } if !again => {
+            Why::Check { began, .. } if !again => {
                 self.w.checks.set(&tree, CheckNow::Done);
                 // Where the index keeps when folders were listed, its full listing began before.
                 self.rescanned(&tree, !self.w.checks.skips, began, whole)?;
@@ -243,8 +247,8 @@ pub(super) enum Why {
     /// The rescan of a share, begun at a time (Unix seconds): listing every folder, or only
     /// what changed.
     Rescan { full: bool, began: i64 },
-    /// The check of a share after a start (`checks`).
-    Check { began: i64 },
+    /// The check of a share after a start (`checks`): `Check::every`.
+    Check { began: i64, every: bool },
 }
 
 /// How long a long walk of a share goes on before what it found is sent: the most that is lost

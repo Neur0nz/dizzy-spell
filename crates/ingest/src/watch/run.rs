@@ -126,6 +126,9 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             self.w.send_full_listing(&*self.sink, full)?;
         }
         self.lists.append(&mut self.w.checks.again);
+        // Told also where shares are not rescanned, which is what keeps them up to date.
+        self.refresh_shares();
+        self.show_shares();
         if self.has_work() {
             self.flush()?;
         }
@@ -405,7 +408,9 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
                 }
                 // A root stays itself even when it cannot be read now: its parent is not ours
                 // to walk.
-                let p = if p.is_dir() || self.w.roots.contains(p) {
+                let p = if let Some(c) = self.w.checks.waiting_for(p) {
+                    c.tree.clone()
+                } else if p.is_dir() || self.w.roots.contains(p) {
                     p.clone()
                 } else {
                     p.parent().map_or(p.clone(), Path::to_path_buf)
@@ -415,8 +420,18 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         }
     }
 
-    /// Send what the gathered events ask for.
+    /// Send what the gathered events ask for. When the writer ends first, the folders are still
+    /// in `lists`, for `left_off`.
     pub(super) fn flush(&mut self) -> Result<(), Closed> {
+        let lists = self.lists.clone();
+        let sent = self.flush_now();
+        if sent.is_err() {
+            self.lists.extend(lists);
+        }
+        sent
+    }
+
+    fn flush_now(&mut self) -> Result<(), Closed> {
         if std::mem::take(&mut self.catch_up) && !self.rescan {
             self.catch_up_since_mark();
         }
@@ -426,10 +441,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             let roots = self.w.roots.iter().filter(|r| !waiting.contains(r));
             self.trees.extend(roots.cloned());
         }
-        // The check of a share reads what changed there before it.
-        let checks = &self.w.checks;
-        self.trees.retain(|t| !checks.waits(t));
-        self.lists.retain(|d| !checks.waits(d));
+        self.leave_to_checks()?;
         let mut seen = HashMap::new();
         let trees = self
             .w

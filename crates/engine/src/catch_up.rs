@@ -181,9 +181,9 @@ impl Engine {
         if !self.shared.one_shot.load(Ordering::SeqCst) {
             // What changed on the local drives does not wait for them.
             w.check_shares_later();
-            if let Some((left, ago)) = left_off.and_then(Left::take) {
-                w.set_left_off(left, ago);
-            }
+        }
+        if let Some((left, ago)) = left_off.map(Left::take) {
+            w.set_left_off(left, ago);
         }
         let asking = Asking {
             shared: self.shared.clone(),
@@ -217,8 +217,7 @@ impl Engine {
             return;
         }
         // A root the journal answered for was not walked, so the walk report would miss it.
-        // Nor what the watcher walks later.
-        let full = found.answered_roots.is_empty() && found.put_off.is_empty();
+        let full = found.answered_roots.is_empty() && !found.walked_roots.is_empty();
         let mut report = CatchUpReport::from(&found);
         // Under the tiny profile the changes go to the live layer over its file.
         let live = {

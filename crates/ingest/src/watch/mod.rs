@@ -572,9 +572,9 @@ impl Watcher {
         let thread = std::thread::Builder::new()
             .name("dizzy-watch".into())
             .spawn(move || {
-                // Ended by its writer, it may have lost what it sent last.
-                if run.run().is_ok() && run.stop.load(Relaxed) {
-                    let left = run.left_off();
+                let sent = run.run().is_ok();
+                if run.stop.load(Relaxed) {
+                    let left = run.left_off(sent);
                     *run.left.lock().unwrap() = left;
                 }
             })

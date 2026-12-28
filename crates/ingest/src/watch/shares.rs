@@ -119,7 +119,7 @@ impl ShareClock {
         self.rescanned.checked_add(d.saturating_sub(self.behind))
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(super) fn set_behind(&mut self, secs: u64) {
         self.behind = Duration::from_secs(secs);
     }
