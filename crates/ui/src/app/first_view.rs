@@ -124,11 +124,11 @@ impl App {
     /// The path the history actions are for: the selected entry, or in the first view, the
     /// highlighted suggestion.
     pub(crate) fn usage_target(&self) -> Option<PathBuf> {
-        if self.home() {
+        if self.home() && self.listed.is_none() {
             return self.home_opened().map(|o| o.path.clone());
         }
         // What the menu does with the history is about entries of the index.
-        let item = self.selected_item().filter(|i| !i.page)?;
+        let item = self.subject().filter(|i| !i.page)?;
         Some(item.row.path.clone())
     }
 

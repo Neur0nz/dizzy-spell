@@ -110,6 +110,7 @@ impl App {
     /// The person chose a result: the selection leaves the answer.
     pub(crate) fn note_moved(&mut self) {
         self.moved = true;
+        self.in_listing = false;
         self.lead_left = true;
     }
 

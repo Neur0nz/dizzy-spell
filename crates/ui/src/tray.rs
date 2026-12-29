@@ -1083,7 +1083,7 @@ fn line<'a>(t: Tokens, h: &'a Held, i: usize, selected: bool, room: f32) -> El<'
             t.ink_muted,
             false,
             left - own,
-            Cut::Start,
+            Cut::Path,
             at
         ))
         .width(Length::Fill),

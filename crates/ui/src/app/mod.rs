@@ -175,7 +175,7 @@ impl App {
             standing: pane::Standing::default(),
             pane_width: None,
             pane_drag: None,
-            show_usage: false,
+            show_usage: true,
             merge_copies: false,
             answer_sums: true,
             run_commands: true,
@@ -189,6 +189,7 @@ impl App {
             group: known::Group::default(),
             usage: None,
             sampler: usage::Sampler::default(),
+            usage_left: usage::QUIET,
             notice: None,
             notice_seq: 0,
             motion: motion::Motion::default(),
@@ -220,6 +221,8 @@ impl App {
             sheet_back: None,
             pointer: None,
             menu_waits: None,
+            listed: None,
+            in_listing: false,
             first: FirstView {
                 saved: store::default_saved(),
                 ..FirstView::default()
@@ -351,6 +354,9 @@ impl App {
     /// Takes `message`, and notes in `changed` where what it changed shows.
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let shows = message.shows();
+        if !matches!(message, Message::SampleUsage | Message::IndexDisk(..)) {
+            self.usage_left = usage::QUIET;
+        }
         let old = self.is_old_news(&message);
         // One message may have others handled in turn, each of which speaks for itself.
         let around = std::mem::take(&mut self.same);
@@ -500,6 +506,8 @@ impl App {
             Message::Click(i) => return self.click(i),
             Message::TopClick(k) => return self.click_top(k),
             Message::TopMenu(k) => return self.menu_for_top(k),
+            Message::ListedClick(path, dir) => return self.click_listed(&path, dir),
+            Message::ListedMenu(path, dir) => return self.menu_for_listed(&path, dir),
             Message::ToggleCopies(i) => return self.toggle_copies(i),
             Message::Copies {
                 seq,
@@ -551,6 +559,15 @@ impl App {
                 return Task::done(Message::Shell(set));
             }
             Message::Key(key) => return self.press(key),
+            Message::Open
+            | Message::Reveal
+            | Message::CopyPath
+            | Message::CopyName
+            | Message::Act(_)
+                if self.listed.is_some() =>
+            {
+                return self.act_on_subject(message)
+            }
             Message::Open if self.home() => return self.activate_home(),
             Message::Open if self.on_lead() => return self.use_lead(),
             Message::CopyPath if self.on_lead() => return self.copy_lead(),
@@ -574,9 +591,9 @@ impl App {
             | Message::Reveal
             | Message::CopyPath
             | Message::CopyName
-            | Message::Act(_) => return self.act_on_selected(message),
+            | Message::Act(_) => return self.act_on_subject(message),
             Message::ToBin | Message::AskDelete => {
-                if let Some(row) = self.selected_item().map(|i| i.row.clone()) {
+                if let Some(row) = self.subject().map(|i| i.row.clone()) {
                     return match message {
                         Message::ToBin => self.take_away(row, false),
                         _ => self.ask_delete(row, None),
@@ -784,10 +801,20 @@ impl App {
             Message::StatusRefresh => return self.refresh_status(),
             Message::PlaceCounts(c) => self.counted.came(c, Instant::now()),
             Message::SampleUsage => {
-                if self.show_usage {
-                    return self.sample_usage();
+                if !usage::shows(self) {
+                    return self.same();
                 }
-                return self.same();
+                self.usage_left = self.usage_left.saturating_sub(1);
+                let before = self.usage;
+                let task = self.sample_usage();
+                // The first reading after a pause has no share yet: the last one stays till then.
+                if let (Some(now), Some(before)) = (&mut self.usage, before) {
+                    now.cpu = now.cpu.or(before.cpu);
+                }
+                if self.usage.as_ref().map(usage::words) == before.as_ref().map(usage::words) {
+                    let _ = self.same();
+                }
+                return task;
             }
             Message::Kept { seq } => {
                 if seq == self.seq {

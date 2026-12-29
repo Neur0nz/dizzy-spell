@@ -2083,16 +2083,7 @@ fn path_line<'a>(t: Tokens, path: String, ink: Color, after: String, after_ink: 
     };
     iced::widget::responsive(move |room| {
         let room = room.width - after_w;
-        let path = cut_label(
-            t,
-            &path,
-            body(),
-            ink,
-            false,
-            room,
-            Cut::Start,
-            Position::Top,
-        );
+        let path = cut_label(t, &path, body(), ink, false, room, Cut::Path, Position::Top);
         let after = (!after.is_empty()).then(|| label(after.clone(), caption(), after_ink).into());
         row![path]
             .extend(after)

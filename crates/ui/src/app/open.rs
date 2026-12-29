@@ -136,9 +136,9 @@ impl App {
         self.open_path(path, typed)
     }
 
-    /// Do what `message` says to the selected entry.
-    pub(crate) fn act_on_selected(&mut self, message: Message) -> Task<Message> {
-        let Some(item) = self.selected_item() else {
+    /// Do what `message` says to the entry it is about (`subject`).
+    pub(crate) fn act_on_subject(&mut self, message: Message) -> Task<Message> {
+        let Some(item) = self.subject() else {
             return Task::none();
         };
         let action = match message {
@@ -154,7 +154,11 @@ impl App {
             return self.update(Message::Acted(Acted::Notice(Some(words))));
         }
         let row = item.row.clone();
-        let typed = self.typed_for_history(self.readings.list_typed(&self.line.text));
+        // The words typed found the folder previewed, not what is in it.
+        let typed = match self.listed {
+            Some(_) => String::new(),
+            None => self.typed_for_history(self.readings.list_typed(&self.line.text)),
+        };
         if let Some(id) = self.pick.as_ref().map(|p| p.id) {
             if action == Action::Open && row.is_dir {
                 return self.update(Message::SearchIn(row.path));

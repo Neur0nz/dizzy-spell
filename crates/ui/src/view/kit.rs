@@ -185,8 +185,8 @@ pub(crate) fn wrap_text(s: &str, room: f32, size: f32) -> Vec<String> {
 pub(crate) enum Cut {
     /// A name: its middle goes, its start and extension stay.
     Middle,
-    /// A path: its start goes, the nearest folders stay.
-    Start,
+    /// A path: folders between the top ones and the last go (see `fit::folder_in`).
+    Path,
     /// A sentence or a list: its end goes.
     End,
 }
@@ -201,7 +201,7 @@ pub(crate) fn cut_text(s: &str, room: f32, cut: Cut, width: impl Fn(&str) -> f32
             .into_iter()
             .map(|p| p.text)
             .collect(),
-        Cut::Start => fit::folder_in(s, room, width),
+        Cut::Path => fit::folder_in(s, room, width),
         Cut::End => {
             let mut left = room - width("…");
             let mut end = 0;
@@ -241,7 +241,7 @@ pub(crate) fn cut_label<'a>(
     let is_cut = drawn != whole;
     // A path reads left to right, folder by folder (see `data::ltr_path`).
     let order = |s: String| match cut {
-        Cut::Start => data::ltr_path(&s).into_owned(),
+        Cut::Path => data::ltr_path(&s).into_owned(),
         _ => s,
     };
     let line = label(order(drawn), size, ink).font(if mono { MONO } else { sans() });
@@ -271,11 +271,11 @@ pub(crate) fn cut_to_fit<'a>(
         .into()
 }
 
-/// A folder for a clipped slot `room` pixels wide, at the caption size: cut at the start to
-/// fit by `sans_width`, and drawn from the slot's end. Where the estimate is short (a script
-/// it guesses at), the clip then takes the start, beside the ellipsis, and the nearest
-/// folders stay. A folder that fits starts at the slot's start, as any label does. One that is
-/// cut is whole in its tooltip.
+/// A folder for a clipped slot `room` pixels wide, at the caption size: cut to fit by
+/// `sans_width` (see `fit::folder_in`), and drawn from the slot's end. Where the estimate is
+/// short (a script it guesses at), the clip then takes the start, and the last folder stays. A
+/// folder that fits starts at the slot's start, as any label does. One that is cut is whole in
+/// its tooltip.
 pub(crate) fn folder_label<'a>(
     t: Tokens,
     folder: impl Into<Cow<'a, str>>,
@@ -635,12 +635,8 @@ mod tests {
     fn cut_words_fit_and_words_that_fit_are_whole() {
         let w = |s: &str| sans_width(s, 13.0);
         let path = "/data/Kunden/Projektunterlagen/2026/Photos";
-        assert_eq!(cut_text(path, 1000.0, Cut::Start, w), path);
-        for (cut, ends) in [
-            (Cut::Start, "Photos"),
-            (Cut::Middle, "tos"),
-            (Cut::End, "…"),
-        ] {
+        assert_eq!(cut_text(path, 1000.0, Cut::Path, w), path);
+        for (cut, ends) in [(Cut::Path, "Photos"), (Cut::Middle, "tos"), (Cut::End, "…")] {
             let c = cut_text(path, 150.0, cut, w);
             assert!(
                 w(&c) <= 150.0 && c.contains('…') && c.ends_with(ends),

@@ -683,8 +683,8 @@ pub(crate) fn natural_width(item: &Item, chip: bool, c: &Cell, layout: &Layout) 
     }
 }
 
-/// Where `item` is, cut to fit `room`: a folder keeps its end, and what a page of the system's
-/// settings says there, a sentence, its start.
+/// Where `item` is, cut to fit `room`: a folder keeps its top folders and its last, and what a
+/// page of the system's settings says there, a sentence, its start.
 fn place_label<'a>(t: Tokens, item: &'a Item, room: f32, ink: Color) -> El<'a> {
     if !item.page {
         return folder_label(t, &item.folder, room, ink);
@@ -1069,7 +1069,7 @@ mod tests {
 
     /// A row on its own in the table of `app`, whose list is as wide as the window.
     fn table_row_of(app: &App, it: &Item, selected: bool) -> (Node, Layout) {
-        let (_, inner) = row_width(app.width, app.content_max());
+        let (_, inner) = row_width(app.width);
         let look = Look::of(app, inner);
         let height = look.height(it, selected);
         let row = result_row_with(app.tokens, it, 0, selected, inner, &look, height, false);
@@ -1140,7 +1140,7 @@ mod tests {
                 ..Table::default()
             };
             let app = table_window(table, 1900.0);
-            let look = Look::of(&app, row_width(1900.0, app.content_max()).1);
+            let look = Look::of(&app, row_width(1900.0).1);
             let list::Slot::Item(it) = app.list.slot(1) else {
                 panic!("a row")
             };
@@ -1192,7 +1192,7 @@ mod tests {
             };
             let mut app = touch_window(table, Size::new(390.0, 800.0), 1.0);
             app.order = crate::Order::by(sorted);
-            let look = Look::of(&app, row_width(390.0, app.content_max()).1);
+            let look = Look::of(&app, row_width(390.0).1);
             let mut it = full_item("notes-1.txt", "/home", "notes");
             it.row.flags = Some(engine::Flags::READONLY);
             spoken(&it, &look, app.list.row_height(1))
@@ -1457,11 +1457,7 @@ mod tests {
                 let in_view = (600.0 / tk::ROW).ceil() as usize;
                 assert_eq!(rows.len(), n.min(in_view), "{width}, {n} rows");
                 for r in rows {
-                    assert_eq!(
-                        r.size().width,
-                        row_width(width, app.content_max()).0,
-                        "{width}, {n} rows"
-                    );
+                    assert_eq!(r.size().width, row_width(width).0, "{width}, {n} rows");
                     assert_eq!(r.bounds().x, tk::LIST_PAD);
                 }
             }
@@ -1480,7 +1476,7 @@ mod tests {
                 let (start, end) = *table_cells(&node).last().unwrap();
                 let made = format!("{width}, {name}: {start} to {end}, {words:?}");
                 assert!(end - start >= words.size().width, "{made}");
-                let (_, inner) = row_width(width, app.content_max());
+                let (_, inner) = row_width(width);
                 assert!(end <= inner - tk::ICON - COL_GAP + 0.05, "{made}");
             }
         }
@@ -1501,7 +1497,7 @@ mod tests {
         // (Texts with a match in them do not say where they are: the name is at the row's start and
         // the quote under it.)
         let texts = live.texts();
-        let mut folders = texts.iter().filter(|(s, _)| s.starts_with("…/"));
+        let mut folders = texts.iter().filter(|(s, _)| s.contains("/…/"));
         let [first, second] = [(); 2].map(|()| folders.next().unwrap().1);
         let (_, size) = texts.iter().find(|(s, _)| s.ends_with("KB")).unwrap();
         let under = second.y + second.height + 10.0;
@@ -1535,7 +1531,7 @@ mod tests {
         let mut live = Live::new(app);
         live.settle();
         let texts = live.texts();
-        let (_, at) = texts.iter().find(|(s, _)| s.starts_with("…/")).unwrap();
+        let (_, at) = texts.iter().find(|(s, _)| s.contains("/…/")).unwrap();
         let (x, y) = (at.x + 10.0, at.center_y());
         let key = iced::keyboard::Event::KeyPressed {
             key: iced::keyboard::Key::Character("a".into()),
@@ -1767,7 +1763,7 @@ mod tests {
                 1.0,
                 [
                     (near, 64.0, 40.3),
-                    ("…/Quarterly/Reports/Published/Final", 64.0, 104.3),
+                    ("/home/ada/Documents/Finance/…/Final", 64.0, 104.3),
                 ],
                 [(245.6, 18.8), (245.6, 82.8)],
             ),
@@ -1784,7 +1780,7 @@ mod tests {
                 1.0,
                 [
                     ("…/ada/Documents", 64.0, 40.3),
-                    ("…/Published/Final", 64.0, 104.3),
+                    ("/home/ada/…/Final", 64.0, 104.3),
                 ],
                 [(205.6, 40.3), (205.6, 104.3)],
             ),
@@ -1793,8 +1789,8 @@ mod tests {
                 900.0,
                 1.3,
                 [
-                    ("…/ada/Documents", 64.0, 46.7),
-                    ("…/Published/Final", 64.0, 122.7),
+                    ("/home/…/Documents", 64.0, 46.7),
+                    ("/home/ada/…/Final", 64.0, 122.7),
                 ],
                 [(268.9, 46.7), (268.9, 122.7)],
             ),
@@ -1812,7 +1808,7 @@ mod tests {
                 1.0,
                 [
                     (near, 130.2, 16.9),
-                    ("…/Quarterly/Reports/Published/Final", 420.8, 56.9),
+                    ("/home/ada/Documents/…/Final", 420.8, 56.9),
                 ],
                 [(725.6, 16.9), (725.6, 56.9)],
             ),
@@ -1955,7 +1951,7 @@ mod tests {
                 rows[1].row.owner = Some("someone-with-a-very-long-name@example.org".into());
                 app.list.put(0, rows.to_vec(), 3);
                 let made = format!("{width}, {text}, by {sorted:?}, {:?}", table.columns);
-                let edge = tk::LIST_PAD + row_width(width, app.content_max()).0 - tk::ROW_PAD;
+                let edge = tk::LIST_PAD + row_width(width).0 - tk::ROW_PAD;
                 for (i, it) in rows.iter().enumerate() {
                     let top = app.list.top(i) as f32;
                     let row = top..top + app.list.row_height(i);
@@ -2007,7 +2003,7 @@ mod tests {
                 let app = touch_window(table, Size::new(390.0, 800.0), text);
                 let high = normal + if large { tk::TOUCH_ROW_MORE } else { 0.0 };
                 assert_eq!(app.list.row_height(0), high);
-                let look = Look::of(&app, row_width(390.0, app.content_max()).1);
+                let look = Look::of(&app, row_width(390.0).1);
                 let lead = tk::TOUCH_LEAD + if large { tk::TOUCH_ROW_MORE } else { 0.0 };
                 for name in ["a.txt", "a.jpg"] {
                     let it = item(name, "/home", "");

@@ -589,6 +589,16 @@ pub fn row_on_disk(path: &Path) -> Option<Row> {
     };
     let is_dir = meta.is_dir();
     Some(Row {
+        size: if is_dir { 0 } else { meta.len() },
+        modified: secs(meta.modified()).unwrap_or(0),
+        created: secs(meta.created()),
+        ..row_of(path, is_dir)
+    })
+}
+
+/// A row of what is at `path`, with only what the path says of it: enough to act on.
+pub fn row_of(path: &Path, is_dir: bool) -> Row {
+    Row {
         name: path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -596,9 +606,9 @@ pub fn row_on_disk(path: &Path) -> Option<Row> {
         folder: path.parent().map(Path::to_path_buf).unwrap_or_default(),
         path: path.to_path_buf(),
         is_dir,
-        size: if is_dir { 0 } else { meta.len() },
+        size: 0,
         folder_total: false,
-        modified: secs(meta.modified()).unwrap_or(0),
+        modified: 0,
         ext: if is_dir {
             String::new()
         } else {
@@ -606,11 +616,11 @@ pub fn row_on_disk(path: &Path) -> Option<Row> {
                 .map(|e| e.to_string_lossy().to_ascii_lowercase())
                 .unwrap_or_default()
         },
-        created: secs(meta.created()),
+        created: None,
         accessed: None,
         owner: None,
         flags: None,
-    })
+    }
 }
 
 #[cfg(test)]

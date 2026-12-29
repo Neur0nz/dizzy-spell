@@ -221,6 +221,8 @@ enum Clicked {
     Home(usize),
     /// The line after a column of the results' table (`Grip::Divider`).
     Divider(usize),
+    /// An entry of the folder previewed, by a hash of its path.
+    Listed(u64),
 }
 
 /// What belongs to one run of a search: each run starts with a new one (`App::run_as`), so that
@@ -346,7 +348,7 @@ pub struct App {
     pub pane_width: Option<f32>,
     /// While the pane's edge is dragged: how wide the pane was at the press, and `pane_width` then.
     pub pane_drag: Option<(f32, Option<f32>)>,
-    /// Whether the bottom bar shows the app's own RAM, disk and CPU use (a setting, off by
+    /// Whether the bottom bar shows the app's own RAM, disk and CPU use (a setting, on by
     /// default).
     pub show_usage: bool,
     /// Whether the list merges copies: files with the same name, case aside, and the same
@@ -379,6 +381,8 @@ pub struct App {
     /// The last reading of that use; `None` until the first.
     pub usage: Option<usage::Usage>,
     pub sampler: usage::Sampler,
+    /// How many more readings of it to take while nothing happens (`usage::reads`).
+    pub usage_left: u8,
     /// A short fact about the last action, shown in the status line.
     pub notice: Option<String>,
     /// The animations under way.
@@ -454,6 +458,12 @@ pub struct App {
     /// (`HomeItem`), so that its own actions do not arrive later and push the others away
     /// from under the pointer; at most `MENU_WAIT`.
     menu_waits: Option<usize>,
+    /// The entry of the folder previewed that the open menu is about, or that what is being done
+    /// is done to, in place of the selected one (`App::subject`).
+    pub(crate) listed: Option<Item>,
+    /// The person's last click was on such an entry, and they chose no result since: the Delete
+    /// key must not take the folder for it.
+    in_listing: bool,
     /// The first view: saved filters, opened and suggested entries, the highlighted line.
     pub first: FirstView,
     /// The top hits above the results, for the words typed.

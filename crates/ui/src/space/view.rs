@@ -311,7 +311,7 @@ fn caption<'a>(t: Tokens, w: &Window, page: &Page, room: f32) -> El<'a> {
             let path = data::place_path(&item.row.path);
             let at = tooltip::Position::Top;
             row![
-                cut_label(t, &path, size, t.ink, false, left, Cut::Start, at),
+                cut_label(t, &path, size, t.ink, false, left, Cut::Path, at),
                 label(what, size, t.ink_muted)
             ]
             .spacing(tk::SPACE_LG)
@@ -552,7 +552,7 @@ fn entry_row<'a>(
                 let other = data::place_path(&c.other);
                 (format!("{}, same as {other}", item.folder), Cut::Middle)
             }
-            None => (item.folder.clone(), Cut::Start),
+            None => (item.folder.clone(), Cut::Path),
         };
         name = name.push(cut_label(
             t, &place, s.caption, folder, false, rest, cut, at,

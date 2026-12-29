@@ -36,6 +36,10 @@ open it, show it in its folder, copy its path, move it to the Recycle Bin. On Wi
 Actions button, shows what the window can do whatever is selected: filters, the order, the columns,
 disk space, what is running, settings.
 
+In the preview of a folder, a double-click on a file or folder opens it (on a touch screen a tap), and
+a right-click has the same menu. What the preview of an archive lists has neither: it is not on the
+disk.
+
 ## Deleting
 
 Among the results, Delete moves the file or folder you clicked or moved to into the Recycle Bin
@@ -48,7 +52,9 @@ deleted for good from here.
 
 The **status** at the left of the bottom bar opens a panel that says what the index is doing: how far
 a walk is, the entries in each place and how fresh they are, what the index takes, and every folder
-that could not be read, with the reason. Page Up and Page Down scroll it.
+that could not be read, with the reason. Page Up and Page Down scroll it. At the right of a wide
+window's bottom bar is what the app itself uses: its memory, the index on disk and its share of the
+processor. "Show use in the bottom bar" in Settings hides it.
 
 ## The results table
 
@@ -58,8 +64,10 @@ between two titles to resize, a title to move its column, and a row's bottom edg
 to change the height of them all. A double-click on the line fits the column to its contents. The
 menus do the same without a mouse: a right-click on a title, or Ctrl+K > "Columns…".
 
-A name, folder or other value that is too long for its place is cut with a "…". Rest the mouse on it to
-see all of it.
+A name, folder or other value that is too long for its place is cut with a "…". A folder keeps the ones
+from the top down that fit, and the last: `C:\Users\ada\…\Reports`. Rest the mouse on it to see all of
+it.
 
-The dates a file was created and last opened, its owner and its marks can be columns too, once the
-index keeps them. The button's menu can turn that on, as Settings > Extra details does.
+The date a file was created can be a column too. So can the date it was last opened, its owner and
+its marks, once the index keeps them. The button's menu can turn that on, as Settings > Extra details
+does. There the created date, which a new install keeps, can be turned off to make the index smaller.

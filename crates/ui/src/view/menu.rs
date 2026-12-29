@@ -534,9 +534,10 @@ pub(crate) fn sheet_title(app: &App, menu: &Menu) -> String {
     if of_table(menu.kind) {
         return menu_heading(menu).unwrap_or(app.columns_title()).into();
     }
-    let item = app.selected_item().filter(|_| menu.kind == MenuKind::Item);
+    let item = (menu.kind == MenuKind::Item).then(|| app.menu_is_of());
     let room = menu_width(app, menu) - 2.0 * (MENU_FRAME + tk::SPACE_MD);
-    item.map(|i| fit_text(&data::shown(&i.name), room, tk::sizes().body))
+    item.flatten()
+        .map(|name| fit_text(&data::shown(&name), room, tk::sizes().body))
         .unwrap_or_default()
 }
 

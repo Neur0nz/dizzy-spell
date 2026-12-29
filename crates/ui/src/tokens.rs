@@ -30,8 +30,8 @@ pub fn table_unit() -> f32 {
     sizes().caption / MEASURED_AT
 }
 
-/// The widest a row's content gets in the first view, and in results with the columns the table
-/// starts with: `CONTENT_MAX` in the table's pixels.
+/// The widest a line's content gets in the first view, and what the columns the results table
+/// starts with have plenty with: `CONTENT_MAX` in the table's pixels.
 pub fn content_max() -> f32 {
     (CONTENT_MAX * table_unit()).round()
 }

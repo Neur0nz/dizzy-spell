@@ -228,7 +228,10 @@ mod tests {
     /// finds them all.
     fn window(dir: &Path, folders: &[&str], n: usize) -> App {
         let store = dir.join("store");
-        let mut rules = IndexSettings::default();
+        let mut rules = IndexSettings {
+            attributes: engine::Attributes::NONE,
+            ..IndexSettings::default()
+        };
         for folder in folders {
             let folder = dir.join(folder);
             std::fs::create_dir_all(&folder).unwrap();

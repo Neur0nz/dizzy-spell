@@ -75,7 +75,7 @@ pub(crate) use preview::{all_in_markdown, texts_in_markdown};
 use query::query_height;
 pub(crate) use query::{query_line, results_top, under_query, SUMMON_EDGE};
 pub(crate) use results::{
-    above_list, heading_height, lead_height, list_max, over_empty, row_width, top_hit_place,
+    above_list, heading_height, lead_height, list_plenty, over_empty, row_width, top_hit_place,
 };
 use results::{or_empty, results, results_word};
 #[cfg(test)]

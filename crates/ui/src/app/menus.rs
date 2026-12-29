@@ -32,6 +32,12 @@ impl App {
         if self.settings_open {
             return Vec::new();
         }
+        if let Some(item) = &self.listed {
+            let mut v = self.item_entries(item);
+            v.extend(self.history_entries());
+            v.sort_by_key(|e| e.group == Group::More);
+            return v;
+        }
         let (mut v, question) = self.programs_entries();
         if question {
             return v;
@@ -375,10 +381,11 @@ impl App {
         }
         // A group of copies, or one of its copies shown under it.
         let at = self.list.selected;
-        let shown = self.top_at.is_none()
+        let in_list = self.top_at.is_none() && self.listed.is_none();
+        let shown = in_list
             && self.list.open_at() == Some(self.list.exact_index(at))
             && (self.list.is_copy(at) || item.copies > 1);
-        if self.top_at.is_none() && (item.copies > 1 || shown) {
+        if in_list && (item.copies > 1 || shown) {
             let name = if shown {
                 "Hide copies".to_string()
             } else {
@@ -450,7 +457,10 @@ impl App {
                     format!("Move to the {}", system::TRASH),
                     Message::ToBin,
                 )
-                .keys(if self.home() { "" } else { "Del" })
+                .keys(match self.home() && self.listed.is_none() {
+                    true => "",
+                    false => "Del",
+                })
                 .with(Glyph::Trash),
             );
         }
@@ -478,7 +488,9 @@ impl App {
             return Vec::new();
         }
         let key = engine::key_of_text(&self.readings.list_typed(&self.line.text).join(" "));
-        let words = (!self.home() && !key.is_empty()).then_some(key.as_str());
+        // (They did not find an entry of the folder previewed.)
+        let found = !self.home() && self.listed.is_none();
+        let words = (found && !key.is_empty()).then_some(key.as_str());
         let history = menu::history_entries(self.menu_usage.as_ref(), words);
         let all = history.into_iter();
         all.map(|e| e.map(Message::Remember)).collect()
@@ -868,9 +880,15 @@ impl App {
         // history file. Until it comes the history's entries read as for an entry with no
         // history (each still does what it says), and Forget is not offered.
         self.deleting = None;
+        if kind != MenuKind::Item {
+            self.listed = None;
+        } else {
+            // A menu shows what it is about: its keys may delete that.
+            self.in_listing = self.listed.is_some();
+        }
         self.programs_menu();
         if kind == MenuKind::Item && self.procs.is_none() {
-            let of = self.selected_item().map(|i| i.row.path.clone());
+            let of = self.subject().map(|i| i.row.path.clone());
             system::ready_more_options(of.filter(|p| !engine::apps::is_launcher(p)));
         }
         let usage = if kind == MenuKind::Item {
@@ -996,6 +1014,7 @@ impl App {
             title: view::sheet_title(self, &menu),
             menu,
         });
+        self.listed = None;
     }
 
     /// What the history holds about the entry the menu is for.
@@ -1132,8 +1151,10 @@ impl App {
         if let Message::OpenMenu(kind @ MenuKind::Columns) = entry.msg {
             return self.open_menu(kind);
         }
+        let listed = self.listed.clone();
         let close = self.close_menu();
-        Task::batch([close, self.update(entry.msg)])
+        let run = self.done_to(listed, |app| app.update(entry.msg));
+        Task::batch([close, run])
     }
 }
 
