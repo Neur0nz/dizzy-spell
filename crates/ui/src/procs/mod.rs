@@ -752,7 +752,7 @@ impl App {
         }
         match &self.procs {
             Some(w) => (w.about.as_ref()).map(|a| data::shown(&a.line.name).into_owned()),
-            None => self.selected_item().map(|i| i.name.to_string()),
+            None => self.subject().map(|i| i.name.to_string()),
         }
     }
 

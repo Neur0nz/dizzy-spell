@@ -2,6 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::hash::Hash;
+use std::path::Path;
 use std::rc::Rc;
 
 use super::paper::Paper;
@@ -27,6 +28,8 @@ pub(crate) struct Marks<'a> {
     pub step: u64,
     /// On a PDF's pages the find line's matches, in place of those the pages came with.
     pub places: Option<&'a Places>,
+    /// The entry of a folder whose menu is open.
+    pub lit: Option<&'a Path>,
 }
 
 /// The file's content in a sunken box that scrolls; reaching its end reads further. What `marks`
@@ -59,7 +62,11 @@ pub(crate) fn preview_box<'a>(
         Body::Picture(pic) => picture(t, pic, width, f32::INFINITY),
         Body::Pages(pages) => pdf_pages(t, pages, width, what, p.ask.px, marks),
         Body::Doc(blocks) => doc_blocks(t, blocks, width, what, marking),
-        Body::Listing { entries, total } => listing(t, entries, *total, width, what),
+        Body::Listing { entries, total } => {
+            // Its lines light up a little beyond their text.
+            pad = pad.horizontal(crate::lines::PAD_X - tk::ROW_PAD);
+            listing(t, entries, *total, width, what, marks.lit)
+        }
     };
     // Another file starts at its top.
     let file = hashed(&p.ask.path);
@@ -373,34 +380,41 @@ fn under<'a>(gap: f32, block: impl Into<El<'a>>) -> El<'a> {
 }
 
 /// What an archive or a folder holds, a line an entry, with the count above. The lines look as the
-/// results do. Only those in view are made: there may be thousands.
+/// results do. Only those in view are made: there may be thousands. The text is `width` wide, and
+/// the lines `tk::ROW_PAD` wider on either side. That of `lit` is lit.
 fn listing<'a>(
     t: Tokens,
     entries: &'a [crate::preview::Entry],
     total: Option<usize>,
     width: f32,
     what: u64,
+    lit: Option<&'a Path>,
 ) -> El<'a> {
     let head = match total {
         Some(1) => "1 item".to_string(),
         Some(n) => format!("{} items", group(n as u64)),
         None => format!("{}+ items", group(entries.len() as u64)),
     };
-    let col = column![label(head, tk::sizes().caption, t.ink_muted)]
+    let head = label(head, tk::sizes().caption, t.ink_muted);
+    let col = column![container(head).padding([0.0, tk::ROW_PAD])]
         .spacing(tk::SPACE_SM)
-        .width(width);
+        .width(width + 2.0 * tk::ROW_PAD);
     if entries.is_empty() {
         return col.into();
     }
-    let (high, dates) = (listed_height(), Dates::that_fit(width));
-    let line = move |i: usize| entry_line(t, &entries[i], width, dates);
+    let files = entries.iter().any(|e| e.file.is_some());
+    let (high, dates) = (listed_height(files), Dates::that_fit(width));
+    let line = move |i: usize| entry_line(t, &entries[i], width, high, dates, lit);
     let lines = crate::tall::rows(what, entries.len(), 0.0, move |_| high, line);
     col.push(lines).into()
 }
 
-/// How high a listed entry is: a result row with a mouse. No finger taps it, so on a touch screen
-/// it has the same air around its text and not a finger's height.
-fn listed_height() -> f32 {
+/// How high a listed entry is: a result row with a mouse. On a touch screen it has a finger's
+/// height where it is one of the `files` a tap opens, else the same air around its text.
+fn listed_height(files: bool) -> f32 {
+    if files && crate::system::touch() {
+        return tk::sizes().row;
+    }
     tk::ROW + tk::line(tk::sizes().body) - tk::line(tk::BODY)
 }
 
@@ -446,8 +460,15 @@ impl Dates {
 }
 
 /// An entry's line: its name, the folder of the archive it sits in, its size, and when it was
-/// modified where `dates` has room for that.
-fn entry_line(t: Tokens, e: &crate::preview::Entry, width: f32, dates: Dates) -> El<'_> {
+/// modified where `dates` has room for that. One on the disk can be opened, and has a menu.
+fn entry_line<'a>(
+    t: Tokens,
+    e: &'a crate::preview::Entry,
+    width: f32,
+    high: f32,
+    dates: Dates,
+    lit: Option<&Path>,
+) -> El<'a> {
     let (folder, name) = e.path.rsplit_once('/').unwrap_or(("", &e.path));
     let ext = ext_of(name.as_ref());
     let mut ends = vec![(e.size.as_str().into(), size_w())];
@@ -467,8 +488,23 @@ fn entry_line(t: Tokens, e: &crate::preview::Entry, width: f32, dates: Dates) ->
         },
         ends,
     };
-    container(plain_row(t, line, width))
-        .center_y(listed_height())
+    let line = plain_row(t, line, width);
+    let Some(file) = &e.file else {
+        return container(line)
+            .padding([0.0, tk::ROW_PAD])
+            .center_y(high)
+            .into();
+    };
+    let on = lit == Some(file.as_path());
+    let line = button(mid(line))
+        .height(high)
+        .width(Length::Fill)
+        .padding([0.0, tk::ROW_PAD])
+        .on_press(Message::ListedClick(file.clone(), e.dir))
+        .flat_row(t, tk::RADIUS_MD, on);
+    let line = crate::a11y::line(line, Role::ListItem, on, "");
+    mouse_area(line)
+        .on_right_press(Message::ListedMenu(file.clone(), e.dir))
         .into()
 }
 
@@ -837,7 +873,7 @@ mod tests {
             file: None,
         };
         let entries = [entry(&long), entry("docs/plan.md")];
-        let el = listing(app_tokens(), &entries, Some(2), 300.0, 0);
+        let el = listing(app_tokens(), &entries, Some(2), 300.0, 0, None);
         let all = placed_in(el, Size::new(300.0, 400.0));
         let name = all.iter().find(|(s, _)| s.contains('\u{2026}')).unwrap();
         assert!(name.0.ends_with(".txt"), "{}", name.0);
@@ -858,28 +894,34 @@ mod tests {
             "a/very-long-name-that-leaves-no-room-for-the-folder-it-sits-in-2026.txt",
             "just/leaves-the-folder-a-little-room.txt",
         ];
-        let entries: Vec<_> = (0..18)
-            .map(|i| crate::preview::Entry {
+        let entries = |files: bool| -> Vec<_> {
+            let entry = |i: usize| crate::preview::Entry {
                 path: paths[i % paths.len()].into(),
                 dir: i % 5 == 3,
                 size: if i % 5 == 3 { "" } else { "12 KB" }.into(),
                 modified: None,
-                file: None,
-            })
-            .collect();
+                file: files.then(|| paths[i % paths.len()].into()),
+            };
+            (0..12).map(entry).collect()
+        };
+        // In an archive, and on the disk, where a finger may tap them.
+        let all_entries = [entries(false), entries(true)];
         let t = app_tokens();
         for (touch, scale) in [(false, 1.0), (true, 1.0), (true, 1.3), (true, 2.0)] {
             crate::system::set_touch_for_test(touch);
             crate::system::set_text_scale_for_test(scale);
-            for width in [220.0, 300.0, 520.0] {
+            let widths = [220.0, 300.0, 520.0].into_iter();
+            for (width, entries) in widths.flat_map(|w| all_entries.each_ref().map(|e| (w, e))) {
                 let dates = Dates::that_fit(width);
-                let lines = entries.iter().map(|e| entry_line(t, e, width, dates));
+                let high = listed_height(entries[0].file.is_some());
+                let lines = entries.iter();
+                let lines = lines.map(|e| entry_line(t, e, width, high, dates, None));
                 let lines = iced::widget::column(lines);
-                let all = column![label("18 items", tk::sizes().caption, t.ink_muted), lines]
+                let all = column![label("12 items", tk::sizes().caption, t.ink_muted), lines]
                     .spacing(tk::SPACE_SM)
-                    .width(width);
-                let size = Size::new(width, 2_000.0);
-                let listed = placed_in(listing(t, &entries, Some(18), width, 0), size);
+                    .width(width + 2.0 * tk::ROW_PAD);
+                let size = Size::new(width + 2.0 * tk::ROW_PAD, 2_000.0);
+                let listed = placed_in(listing(t, entries, Some(12), width, 0, None), size);
                 let all = placed_in(all.into(), size);
                 assert_eq!(listed.len(), all.len());
                 for ((a, at), (b, there)) in listed.iter().zip(&all) {
@@ -908,11 +950,12 @@ mod tests {
             dir: false,
             size: item.size.clone(),
             modified: None,
-            file: None,
+            file: Some("/d/plan.md".into()),
         };
         let row = result_row(t, &item, 0, false, width, false);
         let row = lay(row, width + 2.0 * tk::ROW_PAD);
-        let line = lay(entry_line(t, &entry, width, Dates::No), width);
+        let line = entry_line(t, &entry, width, listed_height(true), Dates::No, None);
+        let line = lay(line, width + 2.0 * tk::ROW_PAD);
         assert_eq!(line.size().height, row.size().height);
 
         let [icon, lines] = cells(&row) else {
@@ -947,6 +990,7 @@ mod tests {
                 Some(1),
                 width,
                 0,
+                None,
             );
             let texts = placed_in(el, Size::new(width, 100.0));
             texts.iter().any(|(s, _)| s.contains("Nov 2023"))
@@ -1023,6 +1067,7 @@ mod tests {
             at: p.at,
             step: 0,
             places: None,
+            lit: None,
         }
     }
 

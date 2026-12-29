@@ -221,6 +221,8 @@ enum Clicked {
     Home(usize),
     /// The line after a column of the results' table (`Grip::Divider`).
     Divider(usize),
+    /// An entry of the folder previewed, by a hash of its path.
+    Listed(u64),
 }
 
 /// What belongs to one run of a search: each run starts with a new one (`App::run_as`), so that
@@ -454,6 +456,12 @@ pub struct App {
     /// (`HomeItem`), so that its own actions do not arrive later and push the others away
     /// from under the pointer; at most `MENU_WAIT`.
     menu_waits: Option<usize>,
+    /// The entry of the folder previewed that the open menu is about, or that what is being done
+    /// is done to, in place of the selected one (`App::subject`).
+    pub(crate) listed: Option<Item>,
+    /// The person's last click was on such an entry, and they chose no result since: the Delete
+    /// key must not take the folder for it.
+    in_listing: bool,
     /// The first view: saved filters, opened and suggested entries, the highlighted line.
     pub first: FirstView,
     /// The top hits above the results, for the words typed.

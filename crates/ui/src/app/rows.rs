@@ -290,6 +290,9 @@ impl App {
             .last_click
             .is_some_and(|(last, at)| last == on && now - at < DOUBLE_CLICK);
         self.last_click = (!again).then_some((on, now));
+        if !matches!(on, Clicked::Divider(_)) {
+            self.in_listing = matches!(on, Clicked::Listed(_));
+        }
         again
     }
 
@@ -375,6 +378,52 @@ impl App {
             self.update(Message::Select(i))
         };
         Task::batch([select, self.open_context_menu()])
+    }
+
+    /// What a menu and the keys pressed in it are about: an entry of the folder previewed where
+    /// the menu is of one, else the selected entry.
+    pub(crate) fn subject(&self) -> Option<&Item> {
+        self.listed.as_ref().or_else(|| self.selected_item())
+    }
+
+    /// Do `what` to `listed`, if it is an entry of the folder previewed, whose menu is closed by
+    /// now, else to the selected entry.
+    pub(crate) fn done_to(
+        &mut self,
+        listed: Option<Item>,
+        what: impl FnOnce(&mut App) -> Task<Message>,
+    ) -> Task<Message> {
+        self.listed = listed;
+        let done = what(self);
+        // A menu that opened, to ask about it, is of it still, and lets go of it as it closes.
+        if self.menu.is_none() {
+            self.listed = None;
+        }
+        done
+    }
+
+    /// A click on an entry of the folder previewed: a second one opens it. So does a tap, as
+    /// nothing marks what one is on.
+    pub(crate) fn click_listed(&mut self, path: &Path, is_dir: bool) -> Task<Message> {
+        self.keyed = false;
+        let mut of = std::hash::DefaultHasher::new();
+        std::hash::Hash::hash(path, &mut of);
+        let on = Clicked::Listed(std::hash::Hasher::finish(&of));
+        if !self.clicked_again(on) && !system::touch() {
+            return Task::none();
+        }
+        let item = Item::new(data::row_of(path, is_dir), &[]);
+        self.done_to(Some(item), |app| app.update(Message::Open))
+    }
+
+    /// A right-click on one.
+    pub(crate) fn menu_for_listed(&mut self, path: &Path, is_dir: bool) -> Task<Message> {
+        self.keyed = false;
+        // One of the first view's lines is not waited for any more.
+        self.menu_waits = None;
+        self.drop_menu();
+        self.listed = Some(Item::new(data::row_of(path, is_dir), &[]));
+        self.open_context_menu()
     }
 
     /// The arrows and the page keys: `d` lines on from the selection.
@@ -1079,5 +1128,177 @@ mod tests {
         let _ = app.update(Message::TableGrab(grip, iced::Point::ORIGIN));
         rerun(&mut app, rows(60), &hits);
         assert!(app.drag.is_some() && app.list.dragged().is_some());
+    }
+
+    /// The results are one folder of the disk, whose preview shows; with what it holds.
+    fn folder_previewed() -> (testkit::TempDir, App) {
+        let dir = testkit::TempDir::new();
+        std::fs::create_dir(dir.join("sub")).unwrap();
+        for f in ["a.txt", "b.txt"] {
+            std::fs::write(dir.join(f), b"x").unwrap();
+        }
+        let mut app = app();
+        (app.width, app.preview) = (1200.0, Some(true));
+        let _ = app.update(Message::QueryChanged("f".into()));
+        let mut folder = row(&dir.path().display().to_string());
+        folder.is_dir = true;
+        let _ = app.update(page(&app, 0, vec![folder], false));
+        let ask = app.asking.clone().expect("its preview is read");
+        app.shown = Some(app.previews.show(ask));
+        app.asking = None;
+        (dir, app)
+    }
+
+    fn listing(app: &App) -> Vec<&str> {
+        match app.shown.as_deref().map(|p| &p.body) {
+            Some(preview::Body::Listing { entries, .. }) => {
+                entries.iter().map(|e| e.path.as_str()).collect()
+            }
+            other => panic!("no listing: {other:?}"),
+        }
+    }
+
+    fn choose(app: &mut App, name: &str) -> Task<Message> {
+        let entries = app.shown_entries();
+        let at = entries.iter().position(|e| e.name == name).expect(name);
+        app.update(Message::MenuRun(at))
+    }
+
+    /// What the actions `task` does copy.
+    fn copied(task: Task<Message>) -> Vec<String> {
+        let all = messages(task).into_iter();
+        all.filter_map(|m| match m {
+            Message::Acted(Acted::Copy(_, text)) => Some(text),
+            _ => None,
+        })
+        .collect()
+    }
+
+    #[test]
+    fn a_second_click_on_an_entry_of_a_previewed_folder_opens_it() {
+        let (dir, mut app) = folder_previewed();
+        let click = |f: &str| Message::ListedClick(dir.join(f), false);
+        let _ = app.update(click("a.txt"));
+        let _ = app.update(click("b.txt"));
+        assert!(!app.opening, "two clicks on two files");
+        // (Not run: it would open on the screen of whoever runs this.)
+        let _ = app.update(click("b.txt"));
+        assert!(app.opening && app.listed.is_none());
+        // One that went since says so, by its own name.
+        let _ = app.update(click("gone.txt"));
+        let open = app.update(click("gone.txt"));
+        run(&mut app, open);
+        let said = app.notice.clone().unwrap();
+        assert!(said.contains("gone.txt"), "{said}");
+        // A tap is enough.
+        system::set_touch_for_test(true);
+        let _ = app.update(click("a.txt"));
+        assert!(app.opening);
+    }
+
+    /// Its menu is a result's, and what is chosen in it or pressed over it is done to the entry,
+    /// not to the folder, which stays selected.
+    #[test]
+    fn the_menu_of_an_entry_of_a_previewed_folder_is_about_that_entry() {
+        let (dir, mut app) = folder_previewed();
+        let folder = app.selected_item().unwrap().clone();
+        let names = |app: &App| -> Vec<String> {
+            let all = app.shown_entries().into_iter();
+            all.map(|e| e.name)
+                .filter(|n| !n.starts_with("Always first"))
+                .collect()
+        };
+        let file = dir.join("a.txt");
+        let menu = Message::ListedMenu(file.clone(), false);
+        let _ = app.update(Message::RightPress(iced::Point::new(900.0, 300.0)));
+        let _ = app.update(menu.clone());
+        assert_eq!(app.menu.as_ref().unwrap().anchor.unwrap().x, 900.0);
+        assert_eq!(app.menu_is_of().as_deref(), Some("a.txt"));
+        assert_eq!(app.usage_target(), Some(file.clone()));
+        let of_entry = names(&app);
+        let _ = app.update(Message::CloseMenu);
+        assert!(app.listed.is_none());
+
+        // The same lines as for the file as a result.
+        let mut other = self::app();
+        let _ = other.update(Message::QueryChanged("f".into()));
+        let _ = other.update(page(
+            &other,
+            0,
+            vec![row(&file.display().to_string())],
+            false,
+        ));
+        let _ = other.update(Message::RowMenu(0));
+        assert_eq!(of_entry, names(&other));
+
+        let _ = app.update(menu.clone());
+        let copy = choose(&mut app, "Copy name");
+        assert!(app.menu.is_none() && app.listed.is_none());
+        assert_eq!(copied(copy), ["a.txt"]);
+        let _ = app.update(menu.clone());
+        let copy = app.update(Message::Key(Press::CtrlShiftC));
+        assert_eq!(copied(copy), ["a.txt"]);
+
+        // Deleting, by the menu and by its keys, asks about the file.
+        for ask in [Message::AskDelete, Message::Key(Press::ShiftDelete)] {
+            let _ = app.update(menu.clone());
+            let _ = app.update(ask);
+            assert_eq!(app.deleting.as_ref().unwrap().row.path, file);
+            let _ = app.update(Message::Key(Press::Esc));
+            assert!(app.menu.is_none() && app.deleting.is_none());
+        }
+        let _ = app.update(menu);
+        drop(app.update(Message::Key(Press::Delete)));
+        assert!(!app.is_going(&folder.row.path));
+        assert_eq!(app.is_going(&file), system::deeds().trash);
+
+        // Without a menu the keys are of the selected folder again, but for those that delete:
+        // they wait until a result is chosen.
+        assert_eq!(app.subject(), Some(&folder));
+        let _ = app.update(Message::Select(0));
+        let _ = app.update(Message::ListedClick(dir.join("b.txt"), false));
+        let _ = app.update(Message::Key(Press::ShiftDelete));
+        assert!(app.menu.is_none());
+        let _ = app.update(Message::Click(0));
+        let _ = app.update(Message::Key(Press::ShiftDelete));
+        assert_eq!(app.deleting.as_ref().unwrap().row.path, folder.row.path);
+    }
+
+    /// Also where the question comes by a key or later, as no bin takes the entry.
+    #[test]
+    fn the_question_about_a_listed_entry_keeps_to_it() {
+        let (dir, mut app) = folder_previewed();
+        let _ = app.update(Message::Select(0));
+        let file = dir.join("a.txt");
+        for late in [false, true] {
+            let _ = app.update(Message::ListedMenu(file.clone(), false));
+            if late {
+                drop(choose(&mut app, &format!("Move to the {}", system::TRASH)));
+                let no = appcore::actions::Stays::NoBin("no bin".into());
+                let row = Box::new(row(&file.display().to_string()));
+                let _ = app.update(Message::TakenAway(row, app::removal::Taken::Not(no)));
+            } else {
+                let _ = app.update(Message::Key(Press::ShiftDelete));
+            }
+            assert_eq!(app.deleting.as_ref().unwrap().row.path, file);
+            assert_eq!(app.subject().unwrap().row.path, file);
+            let _ = app.update(Message::Key(Press::Esc));
+            assert!(app.menu.is_none() && app.listed.is_none());
+            // Nor does the key take the folder then.
+            let _ = app.update(Message::Key(Press::Delete));
+            assert!(app.going.is_empty() && app.deleting.is_none());
+        }
+    }
+
+    #[test]
+    fn a_previewed_folder_lists_no_more_what_was_deleted_from_it() {
+        let (dir, mut app) = folder_previewed();
+        assert_eq!(listing(&app), ["sub", "a.txt", "b.txt"]);
+        let _ = app.update(Message::ListedMenu(dir.join("a.txt"), false));
+        let _ = app.update(Message::AskDelete);
+        let going = choose(&mut app, "Delete for good");
+        run(&mut app, going);
+        assert!(!dir.join("a.txt").exists() && dir.join("b.txt").exists());
+        assert_eq!(listing(&app), ["sub", "b.txt"]);
     }
 }

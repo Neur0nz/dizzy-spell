@@ -273,6 +273,17 @@ impl App {
         })
     }
 
+    /// Something in `folder` went: where that is the folder previewed, list what it holds again.
+    pub(crate) fn list_again(&mut self, folder: &Path) -> Task<Message> {
+        self.previews.forget(folder);
+        let shown = self.shown.as_ref().filter(|_| !self.standing.held);
+        let Some(p) = shown.filter(|p| p.ask.path == folder) else {
+            return Task::none();
+        };
+        let ask = p.ask.clone();
+        self.read_preview(ask)
+    }
+
     /// Draw the shown picture or PDF pages again when they have too few pixels for the pane:
     /// it was widened, or the window moved to a display with a larger scale. What is shown
     /// stays until then.

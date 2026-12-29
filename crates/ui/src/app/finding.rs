@@ -152,12 +152,14 @@ impl App {
 
     /// What is marked in `p`, which the pane shows, and where it is to scroll.
     pub(crate) fn marks<'a>(&'a self, p: &'a Preview) -> view::Marks<'a> {
+        let lit = self.listed.as_ref().map(|i| i.row.path.as_path());
         let Some(f) = self.find_line() else {
             return view::Marks {
                 marking: Marking::of(&p.ask.find),
                 at: self.preview_at,
                 step: 0,
                 places: None,
+                lit,
             };
         };
         let on = f.current();
@@ -167,6 +169,7 @@ impl App {
             at: on,
             step: f.step,
             places: Some(f.places.as_ref().unwrap_or(&NONE)),
+            lit,
         }
     }
 

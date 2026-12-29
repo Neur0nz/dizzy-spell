@@ -36,6 +36,10 @@ open it, show it in its folder, copy its path, move it to the Recycle Bin. On Wi
 Actions button, shows what the window can do whatever is selected: filters, the order, the columns,
 disk space, what is running, settings.
 
+In the preview of a folder, a double-click on a file or folder opens it (on a touch screen a tap), and
+a right-click has the same menu. What the preview of an archive lists has neither: it is not on the
+disk.
+
 ## Deleting
 
 Among the results, Delete moves the file or folder you clicked or moved to into the Recycle Bin

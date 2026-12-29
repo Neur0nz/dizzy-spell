@@ -78,6 +78,11 @@ pub enum Message {
     TopClick(usize),
     /// A right-click on a top hit: select it and open the actions menu.
     TopMenu(usize),
+    /// A click on an entry of the folder previewed (a folder itself: `true`); a second one soon
+    /// after opens it.
+    ListedClick(PathBuf, bool),
+    /// A right-click on one: open its menu.
+    ListedMenu(PathBuf, bool),
     /// Change what the history keeps about the selected entry.
     Remember(Remember),
     /// A `Remember` was written, with a word for the status line if it needs one.
@@ -381,7 +386,7 @@ impl Message {
             | EngineChanged | NotNow | StopReading | ReadAnyway | SearchInside
             // The results, and what is done with them.
             | Order(_) | SortBy(_) | Select(_) | Click(_) | TopClick(_) | RowMenu(_) | TopMenu(_)
-            | ToggleCopies(_) | ShowKnown | Move(_) | Key(_) | RightPress(_) | MenuWaited(_)
+            | ListedClick(..) | ListedMenu(..) | ToggleCopies(_) | ShowKnown | Move(_) | Key(_) | RightPress(_) | MenuWaited(_)
             | Wheel(_) | ListSize(_) | BarOver(_) | BarPress(_) | BarDrag(_) | BarRelease
             | Table(_) | TableGrab(..) | TableDrag(_) | PaneGrab | PaneDrag(_)
             | Open | OpenPath(_) | OpenOther(_) | Reveal | CopyPath | CopyName | Act(_)

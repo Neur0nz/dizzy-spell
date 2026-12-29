@@ -50,6 +50,7 @@ pub(crate) fn waits(message: &Message) -> bool {
         | Message::OpenMenu(_)
         | Message::HeaderMenu(_)
         | Message::RowMenu(_)
+        | Message::ListedMenu(..)
         | Message::TopMenu(_) => true,
         _ => false,
     }

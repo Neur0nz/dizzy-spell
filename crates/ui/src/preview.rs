@@ -694,6 +694,14 @@ impl Previews {
         drop(gone);
     }
 
+    /// What is at `path` changed, though nothing `Ask` tells it by may have: read it again when
+    /// it is asked for.
+    pub fn forget(&self, path: &Path) {
+        if let Ok(mut cache) = self.cache.lock() {
+            cache.retain(|p| p.ask.path != path);
+        }
+    }
+
     /// Take out of the cache all but `shown`: no pane shows, so nobody goes back to another
     /// file. What came out is the caller's to drop, off the window's thread: it takes a moment.
     pub fn let_go(&self, shown: Option<&Arc<Preview>>) -> VecDeque<Arc<Preview>> {

@@ -39,10 +39,16 @@ impl App {
     /// The keys that delete, in the list of files: `for_good`, or into the bin.
     pub(crate) fn delete_key(&mut self, for_good: bool) -> Task<Message> {
         // The first row is selected as results come, and nobody chose it.
-        if !self.moved || self.home() || self.on_lead() || self.procs.is_some() {
+        // Nor is the folder previewed what was just clicked in its preview.
+        let chosen = self.moved
+            && !self.in_listing
+            && !self.home()
+            && !self.on_lead()
+            && self.procs.is_none();
+        if self.listed.is_none() && !chosen {
             return Task::none();
         }
-        let Some(row) = self.selected_item().map(|i| i.row.clone()) else {
+        let Some(row) = self.subject().map(|i| i.row.clone()) else {
             return Task::none();
         };
         // An app's launcher is not a file to throw away.
@@ -123,7 +129,7 @@ impl App {
             true => self.suggest(),
             false => Task::none(),
         };
-        Task::batch([said, home])
+        Task::batch([said, home, self.list_again(&row.folder)])
     }
 
     /// It is still there. Where no bin takes it, ask whether to delete it for good, unless the
@@ -153,6 +159,11 @@ impl App {
             Some(MenuKind::Item) => Task::none(),
             _ => {
                 self.drop_menu();
+                // The keys pressed over the question are of what it is about, too.
+                let selected = self.selected_item().map(|i| &i.row.path);
+                if selected != Some(&row.path) {
+                    self.listed = Some(Item::new(row.clone(), &[]));
+                }
                 self.open_menu(MenuKind::Item)
             }
         };
