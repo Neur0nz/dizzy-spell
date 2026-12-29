@@ -11,6 +11,32 @@ download: its release was locked before the files were attached. 0.5.1 is the sa
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-30
+
+A folder's preview opens files and has the right-click menu, the results use the whole width of the
+window, and long paths keep the folders that tell you where you are.
+
+### Added
+- **Open files from a folder's preview.** A double click opens a file or folder listed there, and a
+  right click has the menu that a result has. On a touch screen a tap opens it and a long press has the
+  menu. What an archive's preview lists stays as it was, since it is not on the disk (#66).
+
+### Changed
+- **The results fill the window.** On a wide window the names and folders get the room that used to
+  stay blank beside them, and columns can be dragged wider into it (#65).
+- **Long paths are cut in the middle.** They keep the folders from the top that fit, and the last one:
+  `C:\Users\ada\…\Published` instead of `…\Board meetings\Published`. The disk space window, Settings
+  and the terminal do the same (#64).
+- **The bottom bar shows what the app uses:** its memory, its index on disk and its share of the
+  processor, where the window is wide enough. If you had turned this off it stays off, and "Show use in
+  the bottom bar" in Settings hides it (#67).
+- **New installs keep the date each file was created,** so `dc:7d` and sorting by it work at once. It
+  adds about 8 MB per million files. An index you already have stays as it is: turn the created date
+  on in Settings > Extra details (#67).
+
+### Fixed
+- Cells that start in Hebrew or Arabic were blank in the preview of a spreadsheet (#63).
+
 ## [0.10.0] - 2026-12-29
 
 Reopening Dizzy Spell no longer reads whole network shares again, names that are cut off show whole
@@ -365,7 +391,8 @@ voidtools Everything, with no admin rights, no installer and no service.
 - **Indexing settings:** folders to skip by name or path, and how unreadable folders are
   reported, saved and applied without a restart.
 
-[Unreleased]: https://github.com/Neur0nz/dizzy-spell/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/Neur0nz/dizzy-spell/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/Neur0nz/dizzy-spell/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/Neur0nz/dizzy-spell/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/Neur0nz/dizzy-spell/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/Neur0nz/dizzy-spell/compare/v0.7.0...v0.8.0
