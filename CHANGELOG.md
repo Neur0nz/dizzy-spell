@@ -37,6 +37,10 @@ window, and long paths keep the folders that tell you where you are.
 ### Fixed
 - Cells that start in Hebrew or Arabic were blank in the preview of a spreadsheet (#63).
 
+### Security
+- On Linux, another program on the same desktop could make Dizzy Spell use up memory or stop, with a
+  message made for it (RUSTSEC-2026-0741, in the zvariant library) (#69).
+
 ## [0.10.0] - 2026-12-29
 
 Reopening Dizzy Spell no longer reads whole network shares again, names that are cut off show whole
