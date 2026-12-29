@@ -48,7 +48,9 @@ deleted for good from here.
 
 The **status** at the left of the bottom bar opens a panel that says what the index is doing: how far
 a walk is, the entries in each place and how fresh they are, what the index takes, and every folder
-that could not be read, with the reason. Page Up and Page Down scroll it.
+that could not be read, with the reason. Page Up and Page Down scroll it. At the right of a wide
+window's bottom bar is what the app itself uses: its memory, the index on disk and its share of the
+processor. "Show use in the bottom bar" in Settings hides it.
 
 ## The results table
 
@@ -61,5 +63,6 @@ menus do the same without a mouse: a right-click on a title, or Ctrl+K > "Column
 A name, folder or other value that is too long for its place is cut with a "…". Rest the mouse on it to
 see all of it.
 
-The dates a file was created and last opened, its owner and its marks can be columns too, once the
-index keeps them. The button's menu can turn that on, as Settings > Extra details does.
+The date a file was created can be a column too. So can the date it was last opened, its owner and
+its marks, once the index keeps them. The button's menu can turn that on, as Settings > Extra details
+does. There the created date, which a new install keeps, can be turned off to make the index smaller.

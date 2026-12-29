@@ -116,13 +116,16 @@ pub fn words(u: &Usage) -> String {
     parts.join("  \u{b7}  ")
 }
 
+/// Whether the readout has a place in the window: not switched off, nor in the summon window or
+/// a narrow one (a phone's too), whose bar has no room for it.
+pub fn shows(app: &crate::App) -> bool {
+    app.show_usage && !app.summon && !app.narrow()
+}
+
 /// The readout as the full window's bottom bars show it (the list's and the settings
-/// screen's), quiet, with what it counts in a tooltip; `None` while it is hidden: switched off,
-/// in the summon window, or in a narrow window, where the bar has no room for it.
+/// screen's), quiet, with what it counts in a tooltip; `None` while it is hidden (`shows`).
 pub(crate) fn readout(app: &crate::App) -> Option<iced::Element<'_, crate::Message>> {
-    let u = app
-        .usage
-        .filter(|_| app.show_usage && !app.summon && !app.narrow())?;
+    let u = app.usage.filter(|_| shows(app))?;
     let words = words(&u);
     if words.is_empty() {
         return None;
@@ -196,6 +199,17 @@ mod tests {
         // Counters that run ahead of the clock never read above the whole machine.
         assert_eq!(s(9000, 3000, 2), Some(100.0));
         assert_eq!(s(10, 0, 4), None);
+    }
+
+    #[test]
+    fn nothing_is_read_where_no_readout_shows() {
+        let mut app = crate::App::blank(engine::Engine::new(Vec::new()));
+        app.width = crate::tokens::NARROW - 1.0;
+        let _ = app.update(crate::Message::SampleUsage);
+        assert_eq!(app.usage, None);
+        app.width = crate::tokens::NARROW;
+        let _ = app.update(crate::Message::SampleUsage);
+        assert!(app.usage.is_some());
     }
 
     #[test]

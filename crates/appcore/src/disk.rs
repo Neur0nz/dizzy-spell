@@ -848,7 +848,7 @@ mod tests {
         for (bad, why) in [
             ("size:banana", "size:banana"),
             ("content:x", "inside files"),
-            ("dc:2020", "not indexed"),
+            ("da:2020", "not indexed"),
         ] {
             ask.lens = bad.into();
             let no = load(

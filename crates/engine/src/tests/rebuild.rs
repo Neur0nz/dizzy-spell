@@ -315,6 +315,7 @@ fn new_attributes_rebuild_the_save_and_reopen_without_a_walk() {
     };
 
     let app = Engine::saved(roots.clone(), store.clone());
+    turn_attributes_off(&app);
     app.index_now();
     ready_with(&app, "attr-2-2", 1);
     assert!(opens(AttrSet::EMPTY));
@@ -388,6 +389,7 @@ fn every_speed_indexes_the_same_and_a_rebuild_expects_the_old_count() {
     for speed in [Speed::Background, Speed::Auto, Speed::Fast] {
         let store = base.join(format!("store-{speed:?}"));
         let app = Engine::saved(roots.clone(), store);
+        turn_attributes_off(&app);
         app.set_speed(speed);
         assert_eq!(app.speed(), speed);
         app.index_now();
@@ -454,6 +456,7 @@ fn a_rebuild_that_cannot_walk_keeps_the_old_index_following_changes() {
     fill(&a, 1, 1, "fa");
     fill(&b, 1, 1, "fb");
     let e = Engine::new(vec![a.clone(), b.clone()]);
+    turn_attributes_off(&e);
     e.index_now();
     ready_with(&e, "fb-0-0", 1);
     let watching = e.watch_stats().unwrap();
@@ -507,6 +510,7 @@ fn a_start_for_other_attributes_keeps_the_save_until_it_can_walk() {
     let opens =
         |attrs: AttrSet| Store::open_read(&store, &identity(&roots, attrs.union(always()))).is_ok();
     let first = Engine::saved(roots.clone(), store.clone());
+    turn_attributes_off(&first);
     first.index_now();
     ready_with(&first, "fb-0-0", 1);
     first.shutdown();
@@ -562,6 +566,7 @@ fn a_start_whose_rebuild_is_not_whole_follows_changes_and_tries_again() {
     let opens =
         |attrs: AttrSet| Store::open_read(&store, &identity(&roots, attrs.union(always()))).is_ok();
     let first = Engine::saved(roots.clone(), store.clone());
+    turn_attributes_off(&first);
     first.index_now();
     ready_with(&first, "fa-0-0", 1);
     first.shutdown();
@@ -656,10 +661,14 @@ impl Lagging {
             _base: base,
             root,
             store,
-            settings: IndexSettings::default(),
+            settings: IndexSettings {
+                attributes: Attributes::NONE,
+                ..IndexSettings::default()
+            },
             memory,
             room: Some(16 << 30),
         };
+        l.settings.save(&settings_path(&l.store)).unwrap();
         let first = l.start(false);
         assert_eq!(l.kept(&first), always());
         first.shutdown();
@@ -897,6 +906,7 @@ fn a_rebuild_keeps_its_own_failure_log_until_its_index_is_installed() {
     let (a, store) = (base.join("a"), base.join("store"));
     fill(&a, 1, 1, "fa");
     let e = Engine::saved(vec![a.clone()], store.clone());
+    turn_attributes_off(&e);
     e.index_now();
     ready_with(&e, "fa-0-0", 1);
     let old = e.shared.failures.lock().unwrap().clone();

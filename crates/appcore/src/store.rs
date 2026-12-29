@@ -96,8 +96,8 @@ pub const PREF_FIND_PAGES: &str = "find_settings";
 pub const PREF_TWO_LAYOUTS: &str = "two_layouts";
 /// The two keyboard layouts searched in, by the system's ids, joined by a comma.
 pub const PREF_LAYOUTS: &str = "layouts";
-/// Whether the bottom bar shows the app's own RAM, disk and CPU use: `on` or `off` (the
-/// default: the same figures are one click away in the status panel).
+/// Whether the bottom bar shows the app's own RAM, disk and CPU use: `on` (the default) or
+/// `off`.
 pub const PREF_SHOW_USAGE: &str = "show_usage";
 /// The colour theme: `dark`, `light`, or `system` (the default), which follows the system's.
 pub const PREF_THEME: &str = "theme";
@@ -165,7 +165,7 @@ impl Prefs {
             run_commands: !is(PREF_RUN_COMMANDS, "off"),
             find_pages: !is(PREF_FIND_PAGES, "off"),
             two_layouts: is(PREF_TWO_LAYOUTS, "on"),
-            show_usage: is(PREF_SHOW_USAGE, "on"),
+            show_usage: !is(PREF_SHOW_USAGE, "off"),
             animations: !is(PREF_ANIMATIONS, "off"),
             welcomed: said.contains_key(PREF_WELCOMED),
             pane_width: said.get(PREF_PANE_WIDTH).and_then(|v| v.parse().ok()),
@@ -513,7 +513,7 @@ mod tests {
         let none = Prefs::load(Some(&d));
         assert_eq!(none, Prefs::load(None));
         assert!(
-            none.animations && !none.show_usage && !none.accents && !none.welcomed && !none.win_key
+            none.animations && none.show_usage && !none.accents && !none.welcomed && !none.win_key
         );
         assert_eq!(none.table, Table::default());
         let odd = "pane_width\twide\nshow_usage\tperhaps\nfrom_later\t1\ntable_row\ttall\n\
@@ -535,7 +535,7 @@ mod tests {
             (PREF_RUN_COMMANDS, "off"),
             (PREF_FIND_PAGES, "off"),
             (PREF_TWO_LAYOUTS, "on"),
-            (PREF_SHOW_USAGE, "on"),
+            (PREF_SHOW_USAGE, "off"),
         ] {
             keep_pref(&d, key, value).unwrap();
         }
@@ -552,7 +552,7 @@ mod tests {
             find_pages: false,
             two_layouts: true,
             layouts: vec!["us".into(), "il".into()],
-            show_usage: true,
+            show_usage: false,
             theme: Some("dark".into()),
             look: Look::default(),
             animations: false,

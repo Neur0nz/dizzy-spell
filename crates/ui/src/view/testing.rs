@@ -94,7 +94,12 @@ pub(crate) fn full_item(name: &str, folder: &str, query: &str) -> Item {
 
 /// A window `width` wide on five results in `table`, whose index keeps every attribute.
 pub(crate) fn table_window(table: Table, width: f32) -> App {
-    let mut app = App::blank(engine::Engine::new(Vec::new()));
+    let engine = engine::Engine::new(Vec::new());
+    // No attribute is on its way by the settings: a test says what the index keeps.
+    let mut rules = engine.settings();
+    rules.attributes = engine::Attributes::NONE;
+    engine.set_settings(rules).unwrap();
+    let mut app = App::blank(engine);
     (app.width, app.height) = (width, 600.0);
     app.preview = Some(false);
     app.line.text = "notes".into();

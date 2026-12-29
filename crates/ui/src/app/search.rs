@@ -995,13 +995,13 @@ mod tests {
 
     #[test]
     fn a_filter_on_an_attribute_not_indexed_says_so() {
-        // An index without the created time: the default settings.
+        // An index without the last opened time: the default settings.
         let dir = testkit::TempDir::new();
         std::fs::write(dir.join("report.txt"), "x").unwrap();
         let engine = Engine::new(vec![dir.to_path_buf()]);
         engine.index_once();
         let mut app = App::blank(engine);
-        let _ = app.update(Message::QueryChanged("report dc:2024".into()));
+        let _ = app.update(Message::QueryChanged("report da:2024".into()));
         assert!(
             app.run
                 .refused

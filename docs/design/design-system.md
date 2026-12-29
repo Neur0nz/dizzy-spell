@@ -312,8 +312,8 @@ What can be changed is in menus too, so all of it has a key:
   Normal 28, Roomy 36, Tall 44, Large 56), the header, for this window alone, and the table as it
   was at first. Under 420 px high with every column there is.
 - **Columns that need indexing.** Created, Last opened, Owner and Marks, while the index does not
-  keep them, are a line after the other columns, "4 more need indexing", which opens a page. Each
-  says its cost there, and unfolds, one at a time, to what Settings says of it and "Index it and
+  keep them (by default it keeps Created), are a line after the other columns, "3 more need
+  indexing", which opens a page. Each says its cost there, and unfolds, one at a time, to what Settings says of it and "Index it and
   show". That turns it on as Settings would and ticks the column, which shows, in every window, once
   the index has it: the tick is the wish, so it is kept for the next start, and a pass that fails
   leaves it. Meanwhile its line is greyed and says how far the pass is, "Indexing, 45%", or "After

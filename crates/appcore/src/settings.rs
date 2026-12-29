@@ -890,10 +890,12 @@ mod tests {
     use super::*;
     use engine::Progress;
 
-    /// The defaults, with the one folder marked Index that settings always have.
+    /// The defaults with no attribute on, and with the one folder marked Index that settings
+    /// always have.
     fn rules() -> Rules {
         Rules {
             places: vec![engine::Place::index("/h")],
+            attributes: Attrs::NONE,
             ..Rules::default()
         }
     }
@@ -969,7 +971,11 @@ mod tests {
     fn an_attribute_refused_says_why_and_can_be_asked_for_again() {
         let mut s = Settings::default();
         let refused = |s: &Settings, a| s.refused_for(a).map(String::from);
-        assert_eq!(s.index(Attr::Created, Rules::default(), None, 0), None);
+        let nowhere = Rules {
+            places: Vec::new(),
+            ..rules()
+        };
+        assert_eq!(s.index(Attr::Created, nowhere, None, 0), None);
         assert_eq!(refused(&s, Attr::Created).as_deref(), Some(LAST_PLACE));
         assert_eq!(refused(&s, Attr::Owner), None);
 
@@ -1027,7 +1033,7 @@ mod tests {
             .ends_with(" About 1 MB per million entries, and one new pass over your folders."));
         // Each column that needs an attribute has one here, the same.
         for c in Column::ALL {
-            let mut kept = Attrs::default();
+            let mut kept = Attrs::NONE;
             if let Some(a) = Attr::of(c) {
                 AttrsExt::set(&mut kept, a, true);
             }

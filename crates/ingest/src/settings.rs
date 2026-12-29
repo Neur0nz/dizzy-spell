@@ -104,7 +104,8 @@ impl Default for Background {
     }
 }
 
-/// Attributes beyond name, size and modified time, each off by default. One that is off costs
+/// Attributes beyond name, size and modified time: `created` is on by default, the others off.
+/// A saved file says each one, so a new default only reaches a new install. One that is off costs
 /// nothing; one that is on is read with the metadata the walk reads anyway, so it costs no
 /// extra call per entry.
 ///
@@ -121,7 +122,7 @@ impl Default for Background {
 ///   the choice in the settings (they stay the same on every platform) and applies the rest:
 ///   `set` leaves owner out, so the index and its save are as without it, and `not_indexed`
 ///   says why, which the engine reports through `Engine::settings_error`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Attributes {
     pub created: bool,
     pub accessed: bool,
@@ -130,7 +131,24 @@ pub struct Attributes {
     pub owner: bool,
 }
 
+impl Default for Attributes {
+    fn default() -> Attributes {
+        Attributes {
+            created: true,
+            ..Attributes::NONE
+        }
+    }
+}
+
 impl Attributes {
+    /// None of them.
+    pub const NONE: Attributes = Attributes {
+        created: false,
+        accessed: false,
+        flags: false,
+        owner: false,
+    };
+
     /// Whether `owner` is indexed on this platform. Where it is not, turning it on is kept in
     /// the settings, changes nothing, and `not_indexed` says so.
     pub const OWNER_INDEXED: bool = !cfg!(windows);
@@ -633,7 +651,8 @@ mod tests {
         s.places.push(Place::leave_out("/a b/c"));
         s.places.push(Place::index("/a b/c/d"));
         s.skip_hidden = true;
-        s.attributes.created = true;
+        s.attributes.created = false;
+        s.attributes.flags = true;
         s.share_rescan_hours = 0;
         assert_eq!(IndexSettings::from_text(&s.to_text().unwrap()).unwrap(), s);
         assert!(IndexSettings::from_text("share_rescan_hours = daily").is_err());
@@ -711,7 +730,8 @@ mod tests {
 
     #[test]
     fn attributes_map_to_the_set_the_index_keeps() {
-        let off = Attributes::default();
+        assert!(Attributes::default().set().contains(AttrSet::CREATED));
+        let off = Attributes::NONE;
         let always = off.set();
         assert_eq!(always.is_empty(), !cfg!(windows));
         assert!(!always.has_columns());

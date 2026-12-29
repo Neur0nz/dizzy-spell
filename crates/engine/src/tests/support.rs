@@ -110,7 +110,19 @@ pub(crate) fn base_with(es: &[E], extra: &[Attrs], attrs: AttrSet) -> Base {
 
 /// What an index keeps with no attribute turned on in the settings.
 pub(crate) fn always() -> AttrSet {
+    ingest::Attributes::NONE.set()
+}
+
+/// What an index keeps with the default settings.
+pub(crate) fn by_default() -> AttrSet {
     ingest::Attributes::default().set()
+}
+
+/// Turn every attribute off in the settings of `e`, which has not indexed yet.
+pub(crate) fn turn_attributes_off(e: &Engine) {
+    let mut s = e.settings();
+    s.attributes = ingest::Attributes::NONE;
+    e.set_settings(s).unwrap();
 }
 
 /// Every optional attribute.

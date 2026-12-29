@@ -175,7 +175,7 @@ impl App {
             standing: pane::Standing::default(),
             pane_width: None,
             pane_drag: None,
-            show_usage: false,
+            show_usage: true,
             merge_copies: false,
             answer_sums: true,
             run_commands: true,
@@ -784,10 +784,15 @@ impl App {
             Message::StatusRefresh => return self.refresh_status(),
             Message::PlaceCounts(c) => self.counted.came(c, Instant::now()),
             Message::SampleUsage => {
-                if self.show_usage {
-                    return self.sample_usage();
+                if !usage::shows(self) {
+                    return self.same();
                 }
-                return self.same();
+                let before = self.usage.as_ref().map(usage::words);
+                let task = self.sample_usage();
+                if self.usage.as_ref().map(usage::words) == before {
+                    let _ = self.same();
+                }
+                return task;
             }
             Message::Kept { seq } => {
                 if seq == self.seq {

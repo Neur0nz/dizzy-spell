@@ -1643,7 +1643,11 @@ impl Shell {
         }
         // Only while the full window shows its use in the bottom bar: a reading every few
         // seconds (usage.rs).
-        if self.full.as_ref().is_some_and(|(_, a)| a.show_usage) {
+        if self
+            .full
+            .as_ref()
+            .is_some_and(|(_, a)| crate::usage::shows(a))
+        {
             all.push(iced::time::every(crate::usage::EVERY).map(|_| Msg::Usage));
         }
         // Only while a window's status panel is open.
@@ -2063,6 +2067,9 @@ mod tests {
         let still = Message::Wheel(iced::mouse::ScrollDelta::Lines { x: 1.0, y: 0.0 });
         let hidden = window::Id::unique();
         sh.spare = Some((hidden, App::blank(sh.engine.clone())));
+        // The first reading of the app's own use shows; switched off, none is taken.
+        assert_eq!(drawn_for(&mut sh, Msg::Usage), [full]);
+        sh.full.as_mut().unwrap().1.show_usage = false;
         for msg in [
             Msg::Focused(full),
             Msg::Focused(summon),

@@ -73,7 +73,7 @@ fn saved_index_survives_a_restart() {
     app.shutdown();
     drop(app);
     let saved =
-        index_core::Store::open_read(&store, &identity(std::slice::from_ref(&root), always()))
+        index_core::Store::open_read(&store, &identity(std::slice::from_ref(&root), by_default()))
             .unwrap();
     assert_eq!(
         saved.rows() as usize,
@@ -253,7 +253,11 @@ fn a_first_index_saved_as_it_is_built_finds_what_a_built_one_finds() {
 /// Whether nothing holds the store folder: a writer that still runs holds its lock.
 fn store_is_free(store: &Path, roots: &[PathBuf]) -> bool {
     !matches!(
-        Store::open(store, &identity(roots, always()), StoreOptions::default()),
+        Store::open(
+            store,
+            &identity(roots, by_default()),
+            StoreOptions::default()
+        ),
         Err(OpenError::Locked)
     )
 }
@@ -354,7 +358,7 @@ fn a_first_index_cut_short_is_not_saved() {
         app.shutdown();
         indexing.join().unwrap();
         drop(app);
-        let id = identity(std::slice::from_ref(&root), always());
+        let id = identity(std::slice::from_ref(&root), by_default());
         if let Ok(s) = Store::open_read(&store, &id) {
             let rows = s.rows();
             assert!(rows >= 3060, "{rows} saved, stopped after {wait} ms");
@@ -426,7 +430,7 @@ fn a_folder_owned_for_other_roots_still_gives_a_live_index() {
         matches!(
             Store::open(
                 &store,
-                &identity(std::slice::from_ref(&mine), always()),
+                &identity(std::slice::from_ref(&mine), by_default()),
                 StoreOptions::default()
             ),
             Err(OpenError::Locked)
@@ -434,7 +438,7 @@ fn a_folder_owned_for_other_roots_still_gives_a_live_index() {
         "the folder is owned"
     );
     assert!(
-        Store::open_read(&store, &identity(std::slice::from_ref(&mine), always())).is_err(),
+        Store::open_read(&store, &identity(std::slice::from_ref(&mine), by_default())).is_err(),
         "and holds nothing for these roots"
     );
 
