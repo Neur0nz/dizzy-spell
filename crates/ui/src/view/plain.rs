@@ -20,7 +20,7 @@ pub(crate) struct Plain<'a, 's> {
 /// What stands after a name.
 pub(crate) enum Place<'a> {
     Nothing,
-    /// A folder, which keeps its end.
+    /// A folder, which keeps its top folders and its last.
     Folder(&'a str),
     /// Words, which keep their start.
     Words(&'a str),

@@ -1,8 +1,8 @@
 //! Fitting long names and folders into the room a row has (design audit v2, part 1).
 //!
 //! A name is cut in the middle, so its start, the first match and the extension stay
-//! readable. A folder is cut at the start, so the nearest folders stay, and a network path
-//! keeps its server. Both cut only between grapheme clusters (what a reader takes for one
+//! readable. A path is cut between its folders, as Windows does it: the folders from the top
+//! down stay, as many as fit, and the last one. Both cut only between grapheme clusters (what a reader takes for one
 //! character: an emoji sequence, a letter and its accents), and measure with a width the
 //! caller gives: `name_in` and `folder_in` take any width, such as an estimate of pixels;
 //! `name` and `folder`, which the tests use, count clusters.
@@ -266,73 +266,68 @@ pub fn line_in(
     out
 }
 
-/// `folder` in at most `max` grapheme clusters, cut at the start at a separator where it can
-/// be.
+/// `folder` in at most `max` grapheme clusters.
 #[cfg(test)]
 pub fn folder(folder: &str, max: usize) -> String {
     folder_in(folder, max as f32, |_| 1.0)
 }
 
 /// `folder` cut to fit `room` as measured by `width` (of one grapheme cluster, and of the
-/// ellipsis), at the start, at a separator where it can be.
+/// ellipsis): its last folder, and before the ellipsis the folders from the top down, as many
+/// as fit whole. Room that the next one down is too long for goes to those above the last.
+/// A last folder that does not fit by itself keeps its end, one cluster at least.
 pub fn folder_in(folder: &str, room: f32, width: impl Fn(&str) -> f32) -> String {
-    if folder.graphemes(true).map(&width).sum::<f32>() <= room {
+    let wide = |s: &str| s.graphemes(true).map(&width).sum::<f32>();
+    if wide(folder) <= room {
         return folder.to_string();
     }
-    let units: Vec<&str> = folder.graphemes(true).collect();
-    let n = units.len();
-    let w: Vec<f32> = units.iter().map(|u| width(u)).collect();
     // A folder shown from home ("Pictures/2026") has no root to tell its kind by.
-    let sep = if folder.starts_with("\\\\") || (folder.contains('\\') && !folder.contains('/')) {
-        "\\"
+    let network = folder.starts_with("\\\\");
+    let sep = if network || (folder.contains('\\') && !folder.contains('/')) {
+        '\\'
     } else {
-        "/"
+        '/'
     };
-    // A network path keeps its server: \\vault\…\archive\2019.
-    let head_end = if folder.starts_with("\\\\") {
-        units[2..]
-            .iter()
-            .position(|&u| u == "\\")
-            .map_or(n, |i| i + 2)
-    } else {
-        0
-    };
-    let head = units[..head_end].concat();
+    // The separators between two folders: not those of a root ("/", "\\\\"), nor one at the end.
+    let root = if network { 2 } else { 1 };
+    let seps: Vec<usize> = folder
+        .match_indices(sep)
+        .map(|(i, _)| i)
+        .filter(|&i| i >= root && i + 1 < folder.len())
+        .collect();
     let cut = width(CUT);
-    // What goes before the kept end: "…" alone, or the server, a separator and "…".
-    let lead = if head.is_empty() {
-        cut
-    } else {
-        w[..head_end].iter().sum::<f32>() + 2.0 * width(sep) + cut
-    };
-    // The first cluster of the longest end that fits in `budget`.
-    let end_from = |budget: f32| {
-        let (mut used, mut i) = (0.0, n);
-        while i > 0 && used + w[i - 1] <= budget {
-            used += w[i - 1];
-            i -= 1;
-        }
-        i
-    };
-    if room - lead < w[n.saturating_sub(4)..].iter().sum::<f32>() {
-        // Too little room for the server; keep the end, one cluster at least.
-        let from = end_from(room - cut).min(n.saturating_sub(1));
-        return format!("{CUT}{}", units[from..].concat());
-    }
-    let mut from = end_from(room - lead);
-    // Begin at a folder boundary, unless that would leave almost nothing.
-    if let Some(i) = units[from..].iter().position(|&u| u == sep) {
-        if n - (from + i) > 4 {
-            from += i;
+    if let Some((&last, above)) = seps.split_last() {
+        let mut left = room - cut - wide(&folder[last..]);
+        if left >= 0.0 {
+            // `folder[..head]` and `folder[tail..]` stay.
+            let (mut head, mut tail) = (0, last);
+            for &i in above {
+                let more = wide(&folder[head..=i]);
+                if more > left {
+                    break;
+                }
+                left -= more;
+                head = i + 1;
+            }
+            for &i in above.iter().rev().take_while(|&&i| i > head) {
+                let more = wide(&folder[i..tail]);
+                if more > left {
+                    break;
+                }
+                left -= more;
+                tail = i;
+            }
+            return format!("{}{CUT}{}", &folder[..head], &folder[tail..]);
         }
     }
-    let tail = units[from..].concat();
-    if head.is_empty() {
-        format!("{CUT}{tail}")
-    } else {
-        let tail = tail.strip_prefix(sep).unwrap_or(&tail);
-        format!("{head}{sep}{CUT}{sep}{tail}")
+    let units: Vec<&str> = folder.graphemes(true).collect();
+    let (mut left, mut from) = (room - cut, units.len());
+    while from > 0 && width(units[from - 1]) <= left {
+        from -= 1;
+        left -= width(units[from]);
     }
+    let from = from.min(units.len().saturating_sub(1));
+    format!("{CUT}{}", units[from..].concat())
 }
 
 #[cfg(test)]
@@ -436,24 +431,61 @@ mod tests {
     }
 
     #[test]
-    fn folders_keep_the_nearest_folders() {
+    fn folders_keep_the_top_ones_and_the_last() {
         let f = "C:\\Users\\ada\\Documents\\finance\\2026\\Q3\\board-pack";
-        assert_eq!(folder(f, 60), f);
-        let cut = folder(f, 30);
-        assert!(cut.chars().count() <= 30, "{cut}");
-        assert_eq!(cut, "…\\finance\\2026\\Q3\\board-pack");
-        let unix = folder("/home/ada/src/tidepool/out/debug/build", 20);
-        assert!(unix.starts_with("…/") && unix.ends_with("/build"), "{unix}");
-        assert!(unix.chars().count() <= 20);
+        for (room, want) in [
+            (60, f),
+            (43, "C:\\Users\\ada\\Documents\\finance\\…\\board-pack"),
+            (35, "C:\\Users\\ada\\Documents\\…\\board-pack"),
+            (25, "C:\\Users\\ada\\…\\board-pack"),
+            (15, "C:\\…\\board-pack"),
+            (12, "…\\board-pack"),
+            (6, "…-pack"),
+            (0, "…k"),
+        ] {
+            assert_eq!(folder(f, room), want, "in {room}");
+        }
+        let unix = "/home/ada/src/tidepool/out/debug/build";
+        assert_eq!(folder(unix, 24), "/home/ada/src/…/build");
+        assert_eq!(folder(unix, 13), "/home/…/build");
+        assert_eq!(folder(unix, 12), "…/build");
+        assert_eq!(folder("Documents/Reports/2026/May", 18), "Documents/…/May");
+        // One folder has nothing to leave out but its own start.
+        assert_eq!(folder("/photographs", 6), "…raphs");
+    }
+
+    #[test]
+    fn room_a_long_folder_leaves_goes_to_those_above_the_last() {
+        let f = "/srv/quarterly-reports-of-the-whole-company/2026/May/drafts";
+        assert_eq!(folder(f, 30), "/srv/…/2026/May/drafts");
+        assert_eq!(folder(f, 18), "/srv/…/May/drafts");
+        assert_eq!(folder(f, 16), "/srv/…/drafts");
     }
 
     #[test]
     fn network_folders_keep_their_server() {
         let f = "\\\\vault\\projects\\clients\\northwind\\handover\\archive\\2019\\reports";
-        let cut = folder(f, 34);
-        assert!(cut.starts_with("\\\\vault\\…\\"), "{cut}");
-        assert!(cut.ends_with("2019\\reports"), "{cut}");
-        assert!(cut.chars().count() <= 34, "{cut}");
+        assert_eq!(folder(f, 34), "\\\\vault\\projects\\clients\\…\\reports");
+        assert_eq!(folder(f, 17), "\\\\vault\\…\\reports");
+    }
+
+    #[test]
+    fn a_cut_folder_fits_and_leaves_something_out() {
+        for f in [
+            "/a/b/c/d",
+            "a/b/c/d/",
+            "\\\\s\\t\\u\\v",
+            "C:\\long name\\x\\y",
+            "//a//b//c",
+        ] {
+            for room in 2..f.len() {
+                let cut = folder(f, room);
+                assert!(cut.chars().count() <= room, "{cut} in {room}");
+                let (head, tail) = cut.split_once('…').unwrap();
+                assert!(f.starts_with(head) && f.ends_with(tail), "{cut}");
+                assert!(head.len() + tail.len() < f.len(), "{cut}");
+            }
+        }
     }
 
     /// A name that fits is answered without cutting anything, and as the cutting would: at
@@ -604,9 +636,12 @@ mod tests {
         for room in [8.0, 12.0, 20.0, 30.0] {
             let cut = folder_in(f, room, wide);
             assert!(width(&cut) <= room, "{cut} in {room}");
-            assert!(cut.starts_with('…') && cut.ends_with("最終版"), "{cut}");
+            assert!(cut.contains('…') && cut.ends_with("最終版"), "{cut}");
         }
-        assert_eq!(folder_in(f, 20.0, wide), "…/設計資料/顧客向け提案書/最終版");
+        assert_eq!(
+            folder_in(f, 20.0, wide),
+            "/home/tanaka/ドキュメント/…/最終版"
+        );
         // Never half an emoji sequence.
         let f = format!(
             "/home/ada/{}",
