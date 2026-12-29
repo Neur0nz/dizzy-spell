@@ -11,6 +11,41 @@ download: its release was locked before the files were attached. 0.5.1 is the sa
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-29
+
+Reopening Dizzy Spell no longer reads whole network shares again, names that are cut off show whole
+under the mouse, and Settings says which version you have.
+
+### Added
+- **Settings > About** says which version you have and has a button for updates. In an installed copy
+  on Windows, "Check for updates" downloads a newer version and then offers "Restart now". The portable
+  Windows copy and Linux ask GitHub when you press it, and link to the download. On Android the button
+  opens the newest release in the browser (#57).
+- **Cut-off text shows whole in a tooltip.** Rest the mouse on a name, folder or other value that ends
+  in "…". It works in the results, the start page, previewed folders and archives, menus and the
+  bottom bar (#58).
+
+### Changed
+- **Network shares after a restart.** Only folders that changed are read again, also on the first start
+  after an index was built. Your own drives come first, and shares are checked afterwards, one at a
+  time. On Windows, shares are not checked at all if Dizzy Spell was closed for less than 5 minutes: a
+  file that another computer changed in that time shows at the next scheduled reading (#59).
+- The status panel says what was read at the start, and why where that was everything (#59).
+- Following changes takes less processor time while many folders change: in a test on Linux with 4,000
+  of them, about half as much for each change (#60).
+
+### Fixed
+- One folder that cannot be read, or one share that is offline, no longer makes every share be read
+  again at each start. It is tried again by itself (#59).
+- Closing the app during a check of the shares no longer starts that check over the next time (#59).
+- **Memory that grew for as long as the app ran.** Folders made and deleted left a little behind for
+  good, and changes piled up without a limit while the app was busy. In a test on Linux, 250,000 writes
+  to one file during a long reading took 3 MB instead of 137 (#60).
+- On Linux, when the system drops changes on local drives because too many came at once, the network
+  shares are no longer read again for it (#60).
+- Looking for updates on a dead connection now ends after a minute. Before, it could wait without end
+  and stop the daily look (#57).
+
 ## [0.9.0] - 2026-12-28
 
 The preview can be searched and copied from, and the start page shows what you opened last.
@@ -330,7 +365,8 @@ voidtools Everything, with no admin rights, no installer and no service.
 - **Indexing settings:** folders to skip by name or path, and how unreadable folders are
   reported, saved and applied without a restart.
 
-[Unreleased]: https://github.com/Neur0nz/dizzy-spell/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/Neur0nz/dizzy-spell/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/Neur0nz/dizzy-spell/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/Neur0nz/dizzy-spell/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/Neur0nz/dizzy-spell/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/Neur0nz/dizzy-spell/compare/v0.6.0...v0.7.0
