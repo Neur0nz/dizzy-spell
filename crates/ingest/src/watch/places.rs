@@ -1,5 +1,6 @@
 //! Changes of the places that are indexed, while the watcher runs.
 
+use super::aside::Why;
 use super::catch_up::remove_entries;
 use super::handle::{PlacesChanged, PlacesRequest};
 use super::lost::REWATCH_FIRST;
@@ -15,6 +16,7 @@ use crate::table::Tables;
 use index_core::{FullListing, Target};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -23,7 +25,12 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
     /// once the writer has applied it. A long walk under way ends first: it follows the places
     /// as they were.
     pub(super) fn places_tick(&mut self) -> Result<(), Closed> {
-        if self.aside.is_some() {
+        if let Some(a) = &mut self.aside {
+            // The check of a share goes on after it, from where it is.
+            if matches!(a.why, Why::Check { .. }) && self.w.places.lock().unwrap().is_some() {
+                a.cancel.store(true, Relaxed);
+                a.again = true;
+            }
             return Ok(());
         }
         let Some(req) = self.w.places.lock().unwrap().take() else {
@@ -93,6 +100,9 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         }
         // Shares added count as rescanned once walked (`walked_whole`), not at the start.
         self.refresh_shares();
+        let mut checks = std::mem::take(&mut self.w.checks);
+        checks.keep(|t| self.w.under_roots(t) && !self.w.left_out(t, &mut seen));
+        self.w.checks = checks;
         for d in &lists {
             self.relist_found(d)?;
         }
@@ -126,6 +136,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         rules.learnt = w.rules.learnt.clone();
         let old_rules = std::mem::replace(&mut w.rules, rules);
         let old_roots = std::mem::replace(&mut w.roots, roots);
+        w.rx.set_roots(&w.roots);
         w.watches.lock().unwrap().net = w.rules.net.clone();
         w.settings_key = settings_key(&w.opt.walk.settings, &w.opt.walk.skip, &w.rules);
         crate::places::diff(

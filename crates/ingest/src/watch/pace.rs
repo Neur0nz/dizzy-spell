@@ -53,8 +53,14 @@ pub(super) struct Paces {
     listed: HashMap<PathBuf, (Instant, Duration)>,
     /// How many of `listed` there may be before the old ones are dropped.
     room: usize,
+    /// When the old ones were last dropped.
+    trimmed: Option<Instant>,
     /// The folders that wait.
     waiting: BTreeMap<PathBuf, Wait>,
+    /// When their waits are over, and since when they wait: how many each, so that the first is
+    /// known without asking them all, which is done for each event.
+    ends: BTreeMap<Instant, usize>,
+    starts: BTreeMap<Instant, usize>,
     /// The first listing, which the seconds they come due on count from.
     from: Option<Instant>,
 }
@@ -66,15 +72,51 @@ struct Wait {
     since: Instant,
 }
 
+fn count(at: &mut BTreeMap<Instant, usize>, t: Instant) {
+    *at.entry(t).or_default() += 1;
+}
+
+fn uncount(at: &mut BTreeMap<Instant, usize>, t: Instant) {
+    if let Some(n) = at.get_mut(&t) {
+        *n -= 1;
+        if *n == 0 {
+            at.remove(&t);
+        }
+    }
+}
+
 impl Paces {
+    /// `dir` waits no more.
+    fn done(&mut self, dir: &Path) {
+        if let Some(w) = self.waiting.remove(dir) {
+            uncount(&mut self.ends, w.until);
+            uncount(&mut self.starts, w.since);
+        }
+    }
+
+    /// Drop the folders listed too long ago to have a change wait, now and then: not only as
+    /// more are listed, or those of a burst would stay until the next.
+    pub(super) fn trim(&mut self, now: Instant) {
+        let last = *self.trimmed.get_or_insert(now);
+        if now.saturating_duration_since(last) >= IN_PLACE.most {
+            self.drop_old(now);
+        }
+    }
+
+    fn drop_old(&mut self, now: Instant) {
+        self.trimmed = Some(now);
+        self.listed
+            .retain(|_, (at, took)| now < *at + IN_PLACE.wait(*took));
+        self.room = self.listed.len() * 2;
+        self.listed.shrink_to(self.room);
+    }
+
     /// `dir` was listed, which ended at `now` after `took`: what waited for it is done.
     pub(super) fn listed(&mut self, dir: &Path, took: Duration, now: Instant) {
-        self.waiting.remove(dir);
+        self.done(dir);
         self.from.get_or_insert(now);
         if self.listed.len() >= self.room.max(256) {
-            let old = |(at, took): &(Instant, Duration)| now < *at + IN_PLACE.wait(*took);
-            self.listed.retain(|_, l| old(l));
-            self.room = self.listed.len() * 2;
+            self.drop_old(now);
         }
         self.listed.insert(dir.to_path_buf(), (now, took));
     }
@@ -91,10 +133,18 @@ impl Paces {
             return false;
         }
         let until = Self::whole_second(self.from.unwrap_or(now), due);
-        self.waiting
-            .entry(dir.to_path_buf())
-            .and_modify(|w| w.until = w.until.min(until))
-            .or_insert(Wait { until, since });
+        if let Some(w) = self.waiting.get_mut(dir) {
+            if until < w.until {
+                uncount(&mut self.ends, w.until);
+                count(&mut self.ends, until);
+                w.until = until;
+            }
+        } else {
+            count(&mut self.ends, until);
+            count(&mut self.starts, since);
+            let wait = Wait { until, since };
+            self.waiting.insert(dir.to_path_buf(), wait);
+        }
         true
     }
 
@@ -107,31 +157,39 @@ impl Paces {
 
     /// The folders whose wait is over at `now`; they wait no more.
     pub(super) fn due(&mut self, now: Instant) -> Vec<PathBuf> {
-        let mut ready = Vec::new();
-        self.waiting.retain(|d, w| {
-            let due = w.until <= now;
-            if due {
-                ready.push(d.clone());
-            }
-            !due
-        });
+        if self.next().is_none_or(|at| at > now) {
+            return Vec::new();
+        }
+        let due = self.waiting.iter().filter(|(_, w)| w.until <= now);
+        let ready: Vec<PathBuf> = due.map(|(d, _)| d.clone()).collect();
+        for d in &ready {
+            self.done(d);
+        }
         ready
+    }
+
+    /// The folders that wait.
+    pub(super) fn waits(&self) -> impl Iterator<Item = PathBuf> + '_ {
+        self.waiting.keys().cloned()
     }
 
     /// Only the folders that `keep` holds for still wait, and are still known as listed.
     pub(super) fn keep(&mut self, keep: impl Fn(&Path) -> bool) {
-        self.waiting.retain(|d, _| keep(d));
+        let out = self.waiting.keys().filter(|d| !keep(d));
+        for d in out.cloned().collect::<Vec<_>>() {
+            self.done(&d);
+        }
         self.listed.retain(|d, _| keep(d));
     }
 
     /// When the next wait is over.
     pub(super) fn next(&self) -> Option<Instant> {
-        self.waiting.values().map(|w| w.until).min()
+        self.ends.keys().next().copied()
     }
 
     /// Every change that waits came after this; `None` when none does.
     pub(super) fn waits_since(&self) -> Option<Instant> {
-        self.waiting.values().map(|w| w.since).min()
+        self.starts.keys().next().copied()
     }
 }
 
@@ -213,5 +271,11 @@ mod tests {
             p.listed(&PathBuf::from(format!("/{i}")), MS, t + i * 10 * MS);
         }
         assert!(p.listed.len() < 1000, "{}", p.listed.len());
+        // Nor do those of the last burst stay, though nothing is listed after it.
+        for i in 0..10_000u32 {
+            p.listed(&PathBuf::from(format!("/{i}")), MS, t);
+        }
+        p.trim(t + Duration::from_secs(300));
+        assert_eq!((p.listed.len(), p.listed.capacity()), (0, 0));
     }
 }

@@ -20,7 +20,7 @@ use crate::tree::FolderId;
 use crate::view::View;
 use crate::ROOT;
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::ops::ControlFlow;
 use std::path::Path;
@@ -43,7 +43,7 @@ pub(crate) struct LiveSource<'a> {
     imported: &'a HashSet<FolderId>,
     copied: &'a HashMap<FolderId, u32>,
     /// Listed times of the file's folders set since it was written (`TinyLive::freeze`).
-    listed: &'a HashMap<u32, Option<i64>>,
+    listed: &'a BTreeMap<u32, Option<i64>>,
     snap: &'a Snapshot,
     /// Set to give up the write.
     stop: Option<&'a AtomicBool>,
@@ -104,7 +104,7 @@ impl<'a> LiveSource<'a> {
         view: &'a TinyView,
         imported: &'a HashSet<FolderId>,
         copied: &'a HashMap<FolderId, u32>,
-        listed: &'a HashMap<u32, Option<i64>>,
+        listed: &'a BTreeMap<u32, Option<i64>>,
     ) -> io::Result<LiveSource<'a>> {
         let tiny: &Tiny = &view.tiny;
         let snap: &Snapshot = &view.snap;

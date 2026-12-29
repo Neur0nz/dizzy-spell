@@ -207,6 +207,8 @@ pub struct Writer {
     marks_off: bool,
     /// See `folder_epoch`.
     epoch: u64,
+    /// Listed times changed since the last publish (`publish_listed`).
+    listed_moved: bool,
 }
 
 /// Where each writer's `folder_epoch` comes from: never the same number twice in a process.
@@ -258,6 +260,7 @@ impl Writer {
             rewrites_tried: 0,
             marks_off: false,
             epoch: next_epoch(),
+            listed_moved: false,
         }
     }
 
@@ -1142,8 +1145,37 @@ impl Writer {
     /// the changes since the last publish.
     pub fn set_listed(&mut self, folder: FolderId, time: Option<i64>) {
         if self.exists(folder) {
-            self.work.listed.set(folder, time);
+            self.listed_moved |= self.work.listed.set(folder, time);
         }
+    }
+
+    /// Forget the listed times of `top` and of every folder beneath it.
+    pub fn forget_listed_under(&mut self, top: FolderId) {
+        let dir = &self.work.tree.dir;
+        let beneath = |&f: &FolderId| {
+            let up = |&f: &FolderId| dir.get(f).map(|e| e.parent).filter(|&p| p != NONE);
+            std::iter::successors(Some(f), up).any(|f| f == top)
+        };
+        let all: Vec<FolderId> = self.work.listed.folders().filter(beneath).collect();
+        for f in all {
+            self.set_listed(f, None);
+        }
+    }
+
+    /// Publish the listed times set since the last publish, if any changed, though nothing the
+    /// index holds did: what a long check of a share found unchanged is then saved too, and the
+    /// next start does not list it again.
+    pub fn publish_listed(&mut self) {
+        self.changed |= self.listed_moved;
+    }
+
+    /// Forget every listed time and record `full` as the last full listing: from here on a time
+    /// kept is of a listing after `full.began`, so whoever lists the folders without one has
+    /// listed every folder since then, over as many runs as that takes and whichever fail.
+    pub fn restart_full_listing(&mut self, full: crate::FullListing) {
+        self.work.listed = crate::listed::ListedTimes::default();
+        self.set_full_listing(Some(full));
+        self.changed = true;
     }
 
     /// Record the client's last listing of every share folder (`Snapshot::full_listing`).
@@ -1245,6 +1277,7 @@ impl Writer {
         // 5. A new version.
         self.work.version += 1;
         self.changed = false;
+        self.listed_moved = false;
         let snapshot = Arc::new(self.work.clone());
         #[cfg(debug_assertions)]
         if let Err(why) = crate::validate::validate_snapshot(&snapshot) {
@@ -1400,6 +1433,12 @@ impl Writer {
             next.tree
                 .dir
                 .set(self.next_id - 1, crate::tree::DirEntry::FREE);
+        }
+        // Of the folders that went since the last merge nothing is kept but that their IDs were
+        // given (their records: `Directory::drop_free`).
+        next.listed.drop_empty();
+        if let Some(sizes) = &mut next.sizes {
+            sizes.drop_empty();
         }
         self.last = Arc::new(next.clone());
         self.work = next;
@@ -2227,6 +2266,58 @@ pub(crate) mod tests {
         );
     }
 
+    /// Listed times alone are published when asked, and only when one changed; starting a full
+    /// listing over forgets them all and is published too.
+    #[test]
+    fn listed_times_are_published_when_asked_and_a_restart_forgets_them() {
+        let mut w = writer(4, WriterOptions::default());
+        let docs = w.resolve(&[b"docs"]).unwrap();
+        let src = w.resolve(&[b"src"]).unwrap();
+        w.set_listed(docs, None);
+        w.publish_listed();
+        assert!(w.publish().is_none(), "there was none to forget");
+        w.set_listed(docs, Some(10));
+        w.publish_listed();
+        assert_eq!(w.publish().unwrap().listed(docs), Some(10));
+        w.set_listed(docs, Some(10));
+        w.publish_listed();
+        assert!(w.publish().is_none(), "the same time");
+        let full = crate::FullListing {
+            began: 20,
+            settings: 3,
+        };
+        w.restart_full_listing(full);
+        w.set_listed(src, Some(21));
+        let s = w.publish().unwrap();
+        assert_eq!((s.listed(docs), s.listed(src)), (None, Some(21)));
+        assert_eq!(s.full_listing(), Some(full));
+        w.set_listed(src, None);
+        w.publish_listed();
+        assert_eq!(w.publish().unwrap().listed(src), None);
+    }
+
+    #[test]
+    fn the_listed_times_under_a_folder_are_forgotten_and_no_other() {
+        let mut w = writer(4, WriterOptions::default());
+        let docs = w.resolve(&[b"docs"]).unwrap();
+        let sub = w.resolve(&[b"docs", b"sub"]).unwrap();
+        let src = w.resolve(&[b"src"]).unwrap();
+        let set = |w: &mut Writer| {
+            for (f, t) in [(docs, 10), (sub, 11), (src, 12)] {
+                w.set_listed(f, Some(t));
+            }
+        };
+        let now = |w: &Writer| [docs, sub, src].map(|f| w.listed(f));
+        set(&mut w);
+        w.forget_listed_under(docs);
+        assert_eq!(now(&w), [None, None, Some(12)]);
+        set(&mut w);
+        w.forget_listed_under(sub);
+        assert_eq!(now(&w), [Some(10), None, Some(12)]);
+        w.forget_listed_under(crate::ROOT);
+        assert_eq!(now(&w), [None; 3]);
+    }
+
     /// A folder's listed time stays with its ID: through publishes, renames, merges and
     /// dictionary rewrites, and into a writer started from a published snapshot. It goes when
     /// the folder leaves the index (with everything beneath it), when the folder is gone or
@@ -2280,6 +2371,46 @@ pub(crate) mod tests {
         s.set_listed(docs, Some(16));
         assert_eq!((s.listed(again), s.listed(docs)), (Some(16), None));
         assert_eq!(validate_snapshot(&s), Ok(()));
+    }
+
+    /// Folders made and deleted over and over, as a build does all day, take new IDs every
+    /// time. A merge lets go of the records, times and totals of the ones that went, and the
+    /// IDs still go on from the last one given, here and in a writer started from the result.
+    #[test]
+    fn folders_that_went_leave_nothing_behind_but_their_ids() {
+        const MADE: u32 = 2_100;
+        let opt = crate::BuildOptions {
+            dir_chunk: 1024,
+            ..cut(4, 2)
+        };
+        let base = Base::build(&sample(), &opt).unwrap();
+        let mut w = Writer::new(&Snapshot::new(Arc::new(base)), WriterOptions::default());
+        let mut held = Vec::new();
+        for _ in 0..3 {
+            for k in 0..MADE {
+                let name = format!("d{k}");
+                let id = w.put_folder(ROOT, name.as_bytes(), 1).unwrap();
+                w.put_file(id, b"f", 1, 1).unwrap();
+                w.set_listed(id, Some(5));
+            }
+            w.publish().unwrap();
+            for k in 0..MADE {
+                w.remove(ROOT, format!("d{k}").as_bytes());
+            }
+            w.publish().unwrap();
+            let s = w.merge().unwrap();
+            assert_eq!(validate_snapshot(&s), Ok(()));
+            let sizes = s.sizes.as_ref().unwrap().bytes();
+            held.push([s.tree.dir.bytes(), sizes, s.listed.bytes()]);
+        }
+        // Two rounds more are 4,200 folders: 67 KB of records if they were kept, and 17 KB each
+        // of times and totals.
+        let grew = |k: usize| held[2][k].saturating_sub(held[0][k]);
+        assert!((0..3).all(|k| grew(k) < 5_000), "{held:?}");
+        let next = w.put_folder(ROOT, b"after", 1).unwrap();
+        assert!(next >= 3 * MADE, "{next} was given before");
+        let mut again = Writer::new(&w.last, WriterOptions::default());
+        assert_eq!(again.put_folder(ROOT, b"after", 1).unwrap(), next);
     }
 
     mod sync {

@@ -96,6 +96,20 @@ pub(crate) struct Folder {
     pub same: bool,
 }
 
+impl Folder {
+    /// The same folder, its entry at `entry`, as one that was not listed.
+    pub(super) fn bare(&self, entry: u32) -> Folder {
+        Folder {
+            entry,
+            modified: self.modified,
+            children: None,
+            kept: None,
+            unreadable: false,
+            same: false,
+        }
+    }
+}
+
 /// Everything a walk found. Build a base from it, send it to a running writer as changes, or
 /// hand it to the watcher, which watches the folders it lists.
 pub struct Walked {

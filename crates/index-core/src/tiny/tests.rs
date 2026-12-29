@@ -756,6 +756,39 @@ fn listing_an_unchanged_tree_reads_nothing_in() {
     );
 }
 
+/// The folders that changed over the file, under the places asked for, and those on the way to
+/// them: what the file lacks.
+#[test]
+fn the_live_layer_names_the_folders_that_changed() {
+    let path = |p: &str| -> Vec<Vec<u8>> { p.split('/').map(|c| c.as_bytes().to_vec()).collect() };
+    let entries = [
+        (NO_PARENT, b"nas".to_vec(), true, 0, 5),
+        (0, b"a".to_vec(), true, 0, 5),
+        (0, b"b".to_vec(), true, 0, 5),
+        (NO_PARENT, b"local".to_vec(), true, 0, 5),
+    ];
+    let snap = Snapshot::new(Arc::new(base_of(&entries)));
+    let bytes = Tiny::write_to_vec(&snap, 1).unwrap();
+    let tiny = Arc::new(Tiny::from_bytes(bytes, &Pager::new(Budget::new(Some(0)))).unwrap());
+    let mut live = TinyLive::new(tiny);
+    let nas = [path("nas")];
+    assert_eq!(live.changed_under(&nas, 9), Some(vec![]));
+    for (folder, file) in [("nas/a", "new"), ("local", "new")] {
+        let file = (file.as_bytes().to_vec(), false, 1, 1);
+        apply_op(&mut live, &Op::List(path(folder), vec![file]));
+    }
+    assert_eq!(
+        live.changed_under(&nas, 9),
+        Some(vec![path("nas"), path("nas/a")])
+    );
+    assert_eq!(live.changed_under(&nas, 1), None, "too many");
+    let both = [path("nas"), path("local")];
+    assert_eq!(
+        live.changed_under(&both, 9),
+        Some(vec![path("local"), path("nas"), path("nas/a")])
+    );
+}
+
 /// A query the index refuses is refused with its own error, in any folder: one of the file, one
 /// of the changes, one that neither has, or none.
 #[test]

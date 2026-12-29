@@ -1,6 +1,7 @@
 //! Bringing an index up to date with the disk, and following changes from then on.
 
 use crate::identity::{attributes_of, FAILED};
+use crate::left_off::Left;
 use crate::start::{walk_roots, Walking, IDLE_BEFORE_WALK, NO_WALK};
 use crate::{tiny, CatchUpReport, Engine, Feed, Shared, Status};
 use index_core::{Change, FullListing, Item, SendError, Writer};
@@ -67,6 +68,7 @@ impl Engine {
     /// the writer (a second or two is plenty); without it the save keeps the old mark, and
     /// the next start reads the same changes again.
     pub fn catch_up_once(&self, mark_wait: Duration) -> Option<CatchUpReport> {
+        self.shared.one_shot.store(true, Ordering::SeqCst);
         self.index_now();
         // The watcher sends the mark it took at its start before anything else.
         let began = Instant::now();
@@ -175,6 +177,13 @@ impl Engine {
         }
         // A full listing of other settings is none for this watcher (`set_full_listing`).
         w.set_full_listing(listing);
+        if !self.shared.one_shot.load(Ordering::SeqCst) {
+            // What changed on the local drives does not wait for them.
+            w.check_shares_later();
+        }
+        if let Some((left, ago)) = lock(&self.shared.left_off).take().map(Left::take) {
+            w.set_left_off(left, ago);
+        }
         let asking = Asking {
             shared: self.shared.clone(),
             id: n,
@@ -206,8 +215,9 @@ impl Engine {
             );
             return;
         }
-        // A root the journal answered for was not walked, so the walk report would miss it.
-        let full = found.answered_roots.is_empty();
+        // A root the journal answered for was not walked, so the walk report would miss it. It is
+        // of what was walked: not of the shares, which are checked later, nor of what is skipped.
+        let full = found.answered_roots.is_empty() && !found.walked_roots.is_empty();
         let mut report = CatchUpReport::from(&found);
         // Under the tiny profile the changes go to the live layer over its file.
         let live = {

@@ -74,8 +74,9 @@ its last memory lines). Stores for memory work are 2M and 20M entries; a 20M sto
 
 ## The benchmark examples
 
-`crates/engine/examples` and `crates/index-core/examples`. The engine's measure what a person
-waits for; index-core's measure one layer (a build, a merge, the names) and the gates.
+`crates/engine/examples`, `crates/index-core/examples` and `crates/ingest/examples`. The engine's
+measure what a person waits for; index-core's measure one layer (a build, a merge, the names) and
+the gates; ingest's measure reading the disk and following its changes.
 
 | Example | Measures | Page |
 |---|---|---|
@@ -86,6 +87,7 @@ waits for; index-core's measure one layer (a build, a merge, the names) and the 
 | `nas_store` (index-core) | a 20M build under a 1 GiB limit, step by step, with `RSS_TRACE` | [build-memory.md](build-memory.md) |
 | `disk_gate`, `disk_replay` (index-core) | the disk gate; a read trace through any device spec | [device-model.md](device-model.md) |
 | `gate_bench` (index-core) | the instruction-count scenarios | this page |
+| `soak` (ingest) | whether following changes for long holds more and more memory: trees made and deleted all day, a watcher that waits, CPU time for each event | [memory.md](memory.md#following-changes-for-long) |
 
 The benches read memory and the cache through `testkit::bench` (`mem()`, `heap()`,
 `drop_file_cache`, `trim()`), which means the same on Linux and Windows: the table is in

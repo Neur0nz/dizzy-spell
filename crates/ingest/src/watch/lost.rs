@@ -1,6 +1,8 @@
 //! Folders whose listing failed and roots out of reach: when to try them again.
 
 use super::aside::arrived;
+use super::checks::Check;
+use super::gone::Gone;
 use super::run::Run;
 use super::watches::{unwatch_root, watch_root, PER_FOLDER};
 use crate::apply::{Closed, Sink};
@@ -103,6 +105,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             }
             self.rewatch.remove(&p);
             self.w.rules.unresolved.retain(|r| *r != p);
+            let owed = self.w.checks.owes(&p);
             if q != p {
                 // Another root kept under the name it has now is this one.
                 self.rewatch.remove(&q);
@@ -119,8 +122,14 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
                         unwatch_root(&backend, r);
                     }
                 }
+                self.w.rx.set_roots(&self.w.roots);
             }
-            self.trees.insert(q);
+            if owed && self.w.checks.skips && self.w.rules.net.is_remote(&q) {
+                let gone = Gone::default();
+                self.w.checks.wait(Check { tree: q, gone }, false);
+            } else {
+                self.trees.insert(q);
+            }
         }
         if !self.trees.is_empty() {
             self.flush()?;
@@ -174,7 +183,8 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
                 continue;
             };
             // One in a long walk is being tried now.
-            if self.rewatch.contains_key(&root) || self.walked_aside(&p) {
+            let aside = self.walked_aside(&p) || self.w.checks.waits(&p);
+            if self.rewatch.contains_key(&root) || aside {
                 continue;
             }
             let server = self.w.rules.net.server_of(&p);

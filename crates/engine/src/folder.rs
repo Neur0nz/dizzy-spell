@@ -580,8 +580,10 @@ fn sync_folder(dir: &Path) {
 
 /// Remove a folder of the index that holds nothing but its lock.
 fn leave(dir: &Path) {
-    // Of the one file there that is written whole and not the store's or the tiny file's.
-    oskit::file::clear_unfinished(&dir.join(crate::FAILED), std::time::Duration::ZERO);
+    // Of the files there that are written whole and not the store's or the tiny file's.
+    for note in [crate::FAILED, crate::left_off::LEFT_OFF] {
+        oskit::file::clear_unfinished(&dir.join(note), std::time::Duration::ZERO);
+    }
     if files_in(dir).is_ok_and(|f| f.is_empty()) {
         let _ = std::fs::remove_file(dir.join(LOCK));
         let _ = std::fs::remove_dir(dir);

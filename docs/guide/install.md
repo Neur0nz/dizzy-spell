@@ -3,13 +3,18 @@
 Every download is on the [releases page](https://github.com/Neur0nz/dizzy-spell/releases/latest).
 None of them installs a service, and only the `.rpm` needs an administrator.
 
+**Settings > About**, at the bottom, says which version you have. On Windows and Linux, "Check for
+updates" there asks GitHub whether there is a newer one.
+
 ## Windows
 
 Windows 10 or later.
 
 - **`DizzySpell-win-Setup.exe`** installs the window and the `dizzy` command line for you alone. It
   puts `dizzy` on your PATH, starts Dizzy Spell with Windows, and looks for a new version on GitHub
-  once a day. Take it out again in Windows' own list of installed apps.
+  once a day: it is downloaded in the background and goes in when Dizzy Spell next quits or starts,
+  or at once with "Restart now" in Settings > About. Take it out again in Windows' own list of
+  installed apps.
 - **`dizzy-spell-windows.exe`** is the window alone, in one file: put it anywhere and run it. It
   does not update itself. `dizzy-windows.exe` is the command line in the same way.
 
@@ -55,7 +60,9 @@ Android 8 or later, on a 64-bit ARM phone or tablet, which is nearly all of them
 
 Open **`dizzy-spell-android-arm64.apk`** on the phone. Android asks once whether your browser or file
 manager may install apps. The app then asks for access to all files, since it can only find what it
-may see. To update, open a newer download: your index and settings stay.
+may see. To update, open a newer download: your index and settings stay. The app has no internet
+permission, so nothing it reads can leave the phone; Settings > About opens the newest release in your
+browser.
 
 If you built the app yourself before, uninstall that one first: Android takes an update only with
 the same signature. [Its readme](../../crates/android/README.md) says how to build it.

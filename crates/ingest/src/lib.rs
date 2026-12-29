@@ -80,8 +80,9 @@ pub use walk::{
     WalkOptions, Walked, BUILD_BYTES_PER_ENTRY,
 };
 pub use watch::{
-    remove_entries, CatchUp, PlacesChanged, Searched, ShareNow, WatchHandle, WatchOptions,
-    WatchRoom, WatchStats, Watcher, Watching,
+    remove_entries, CatchUp, CheckHow, CheckNow, EverythingWhy, LeftOff, PlacesChanged, Searched,
+    ShareNow, StartCheck, WatchHandle, WatchOptions, WatchRoom, WatchStats, Watcher, Watching,
+    SHORT_BREAK,
 };
 
 use index_core::{Base, BuildError, BuildOptions};

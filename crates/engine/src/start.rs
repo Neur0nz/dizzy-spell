@@ -5,6 +5,7 @@ use crate::catch_up::Guarded;
 use crate::identity::{
     identity, identity_attrs, open_other_attributes, outside_roots, saved_before, FAILED,
 };
+use crate::left_off::{Saved, LEFT_OFF};
 use crate::limit::BuildLimit;
 use crate::rows::with_folder_sizes;
 use crate::trim::warm;
@@ -323,6 +324,7 @@ impl Engine {
             Ok((store, snap)) => {
                 // The store holds the folder and is the index from now on.
                 tiny::retire_tiny(dir);
+                self.take_left_off(dir, Some(Saved::Store(snap.version())));
                 *lock(&self.shared.pager) = Some(store.pager().clone());
                 // The identity names the set, so the save keeps exactly `attrs`.
                 debug_assert_eq!(snap.attrs(), attrs);
@@ -397,6 +399,7 @@ impl Engine {
                     open_other_attributes(dir, &self.shared.roots(), wanted, places, opt)
                 {
                     tiny::retire_tiny(dir);
+                    self.take_left_off(dir, None);
                     *lock(&self.shared.pager) = Some(store.pager().clone());
                     let catching_up = Status::CatchingUp(Progress::Starting);
                     if let Some(n) = self.install_owned(snap, Some(store), catching_up, None) {
@@ -464,6 +467,7 @@ impl Engine {
     /// Build the index from a walk, save it in `dir` in place of what is there, and follow
     /// changes.
     fn first_index(&self, dir: &Path, cause: Cause) {
+        self.take_left_off(dir, None);
         let Some((found, Some(watcher))) = self.walk(true, Some(dir), cause) else {
             return;
         };
@@ -869,16 +873,18 @@ impl Engine {
     }
 
     /// Remove what a crash left of writes to the settings files, `older` than that, which walks
-    /// would find, as they know only the files' own names (`own_files`); and to the list of
-    /// failed folders.
+    /// would find, as they know only the files' own names (`own_files`); and to the notes beside
+    /// the index.
     pub(crate) fn clear_unfinished(&self, older: Duration) {
         let settings = [&self.shared.settings_file, &self.shared.memory_file];
-        let failed = self.shared.store_dir().map(|d| d.join(FAILED));
+        let dir = self.shared.store_dir();
+        let notes = dir.iter().flat_map(|d| [d.join(FAILED), d.join(LEFT_OFF)]);
+        let notes: Vec<PathBuf> = notes.collect();
         for p in settings
             .into_iter()
             .flatten()
             .map(|f| &f.path)
-            .chain(&failed)
+            .chain(&notes)
         {
             oskit::file::clear_unfinished(p, older);
         }

@@ -34,7 +34,7 @@ use crate::writer::{ChangeError, Outcome, Writer, WriterOptions};
 use crate::ROOT;
 use std::cell::RefCell;
 use std::cmp::Ordering;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
@@ -53,6 +53,12 @@ pub struct TinyLive {
 
 /// A child in the file: name, record, folder number for a folder.
 type Kid = (Vec<u8>, Rec, Option<u32>);
+
+/// The place of the child called `name` among a folder's children, which are in name order.
+fn place_in(kids: &[Kid], name: &[u8]) -> Option<usize> {
+    let at = kids.binary_search_by(|k| cmp_folded(&k.0, name)).ok()?;
+    (kids[at].0 == name).then_some(at)
+}
 
 /// The bit that marks a folder ID as a folder of the file (its number below it).
 pub(crate) const VIRT: FolderId = 1 << 31;
@@ -74,15 +80,18 @@ struct State {
     imported: HashSet<FolderId>,
     /// Shadow folders put as copies of a folder of the file, by its number there.
     copied: HashMap<FolderId, u32>,
-    /// The shadow's copy of each folder of the file it has one of (`copied` reversed).
-    shadow_of: HashMap<u32, FolderId>,
+    /// The shadow's copy of each folder of the file it has one of (`copied` reversed). In the
+    /// order of the file, where what is beneath a folder follows it (`settle`).
+    shadow_of: BTreeMap<u32, FolderId>,
     /// Listed times set for folders of the file the shadow has no copy of.
-    listed: HashMap<u32, Option<i64>>,
+    listed: BTreeMap<u32, Option<i64>>,
     /// Folders of the file the shadow removed or replaced.
     gone: BTreeSet<u32>,
     last: Arc<Snapshot>,
     /// The changes since `start_log`, by paths.
     log: Option<Vec<Logged>>,
+    /// The bytes that `log` holds, about.
+    log_bytes: usize,
 }
 
 /// A change kept by paths, to apply again over a new file (`TinyLive::start_log`).
@@ -107,6 +116,28 @@ enum Logged {
         time: Option<i64>,
     },
     Mark(Vec<u8>),
+}
+
+impl Logged {
+    /// The bytes it holds, about.
+    fn bytes(&self) -> usize {
+        match self {
+            Logged::Sync { at, listing } => {
+                64 + at.iter().map(Vec::len).sum::<usize>()
+                    + listing.iter().map(|x| 64 + x.0.len()).sum::<usize>()
+            }
+            _ => 96,
+        }
+    }
+}
+
+impl State {
+    fn keep(&mut self, c: Logged) {
+        if let Some(log) = &mut self.log {
+            self.log_bytes += c.bytes();
+            log.push(c);
+        }
+    }
 }
 
 /// The changes made to a live layer since `TinyLive::start_log`.
@@ -135,7 +166,7 @@ impl TinyLive {
         let w = Writer::new(&snap, WriterOptions::default());
         let mut copied = HashMap::new();
         copied.insert(ROOT, 0u32);
-        let mut shadow_of = HashMap::new();
+        let mut shadow_of = BTreeMap::new();
         shadow_of.insert(0u32, ROOT);
         let mut w = w;
         w.set_listed(ROOT, tiny.listed(0));
@@ -147,10 +178,11 @@ impl TinyLive {
                 imported: HashSet::new(),
                 copied,
                 shadow_of,
-                listed: HashMap::new(),
+                listed: BTreeMap::new(),
                 gone: BTreeSet::new(),
                 last: snap,
                 log: None,
+                log_bytes: 0,
             }),
             epoch: LAYERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) << 40,
             virt,
@@ -210,14 +242,39 @@ impl TinyLive {
         }
     }
 
+    /// The folders at or below any of `tops` that hold a change over the file, and those on the way
+    /// to them, each as the names that lead to it, parents first: all that the file lacks there,
+    /// for whoever drops the layer to list again. `None` when there are more than `most`.
+    pub fn changed_under(&self, tops: &[Vec<Vec<u8>>], most: usize) -> Option<Vec<Vec<Vec<u8>>>> {
+        let st = self.state.borrow();
+        let mut out = Vec::new();
+        for &f in &st.imported {
+            let Some(path) = st.w.folder_path(f) else {
+                continue;
+            };
+            if tops.iter().any(|t| path.starts_with(t)) {
+                if out.len() == most {
+                    return None;
+                }
+                out.push(path);
+            }
+        }
+        out.sort();
+        Some(out)
+    }
+
     /// Keep every change from now on by paths, to apply again over the file `freeze` writes.
     pub fn start_log(&self) {
-        self.state.borrow_mut().log = Some(Vec::new());
+        let mut st = self.state.borrow_mut();
+        st.log = Some(Vec::new());
+        st.log_bytes = 0;
     }
 
     /// The changes kept since `start_log`; keeping stops.
     pub fn take_log(&self) -> ChangeLog {
-        ChangeLog(self.state.borrow_mut().log.take().unwrap_or_default())
+        let mut st = self.state.borrow_mut();
+        st.log_bytes = 0;
+        ChangeLog(st.log.take().unwrap_or_default())
     }
 
     /// Apply changes kept on another live layer, in order, by their paths.
@@ -282,32 +339,20 @@ impl TinyLive {
         let Some(at) = self.path_of(&st, f) else {
             return;
         };
-        let c = make(at);
-        st.log.as_mut().expect("keeping").push(c);
+        st.keep(make(at));
     }
 
     /// Bytes the shadow holds, about.
     pub fn held_bytes(&self) -> usize {
         let st = self.state.borrow();
         let b = st.last.bytes();
-        let log: usize = st.log.as_ref().map_or(0, |l| {
-            l.iter()
-                .map(|c| match c {
-                    Logged::Sync { at, listing } => {
-                        64 + at.iter().map(Vec::len).sum::<usize>()
-                            + listing.iter().map(|x| 64 + x.0.len()).sum::<usize>()
-                    }
-                    _ => 96,
-                })
-                .sum()
-        });
         b.base.total()
             + b.changes()
             + b.listed
             + st.imported.len() * 16
             + st.copied.len() * 48
             + st.listed.len() * 32
-            + log
+            + st.log_bytes
     }
 
     /// Read in folder `f`'s children from the file, once.
@@ -369,10 +414,16 @@ impl TinyLive {
                 st.gone.insert(t);
                 // Copies beneath it went with it.
                 let (_, _, _, _, size) = self.tiny.folder(t);
-                let beneath = |k: &u32| *k >= t && *k < t + size;
-                st.copied.retain(|_, k| !beneath(k));
-                st.shadow_of.retain(|k, _| !beneath(k));
-                st.listed.retain(|k, _| !beneath(k));
+                let beneath = t..t + size;
+                let copies = st.shadow_of.range(beneath.clone());
+                for (k, id) in copies.map(|(&k, &id)| (k, id)).collect::<Vec<_>>() {
+                    st.shadow_of.remove(&k);
+                    st.copied.remove(&id);
+                }
+                let times = st.listed.range(beneath).map(|(&k, _)| k);
+                for k in times.collect::<Vec<_>>() {
+                    st.listed.remove(&k);
+                }
             }
         }
     }
@@ -531,7 +582,7 @@ impl Target for TinyLive {
             }
             At::File(t) => {
                 let kids = self.kids_of(t);
-                let (_, rec, folder) = kids.iter().find(|k| k.0 == name)?;
+                let (_, rec, folder) = &kids[place_in(&kids, name)?];
                 Some(Found {
                     is_dir: rec.is_dir,
                     size: rec.size,
@@ -594,7 +645,7 @@ impl Target for TinyLive {
             match self.at(&st, parent) {
                 None => return Outcome::Unchanged,
                 Some(At::File(t)) => {
-                    if !self.kids_of(t).iter().any(|k| k.0 == name) {
+                    if place_in(&self.kids_of(t), name).is_none() {
                         return Outcome::Unchanged;
                     }
                 }
@@ -653,6 +704,12 @@ impl Target for TinyLive {
     fn full_listing(&self) -> Option<crate::FullListing> {
         None
     }
+    fn restart_full_listing(&mut self, _full: crate::FullListing) -> bool {
+        false
+    }
+    fn forget_listed_under(&mut self, _top: FolderId) {}
+    /// What the layer holds is not saved until a new file is written, which keeps the times.
+    fn publish_listed(&mut self) {}
     fn folder_epoch(&self) -> u64 {
         self.epoch + self.state.borrow().w.folder_epoch()
     }
@@ -684,10 +741,9 @@ impl Target for TinyLive {
         }
     }
     fn set_mark(&mut self, mark: &[u8]) -> Outcome {
-        if let Some(l) = &mut self.state.borrow_mut().log {
-            l.push(Logged::Mark(mark.to_vec()));
-        }
-        self.state.borrow_mut().w.set_mark(mark)
+        let mut st = self.state.borrow_mut();
+        st.keep(Logged::Mark(mark.to_vec()));
+        st.w.set_mark(mark)
     }
 }
 
@@ -696,7 +752,7 @@ pub struct Frozen {
     pub(super) view: Arc<TinyView>,
     pub(super) imported: HashSet<FolderId>,
     pub(super) copied: HashMap<FolderId, u32>,
-    pub(super) listed: HashMap<u32, Option<i64>>,
+    pub(super) listed: BTreeMap<u32, Option<i64>>,
     /// The identity the new file is written with; the file's own when `None`.
     pub(super) identity: Option<Vec<u8>>,
 }

@@ -26,6 +26,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use crate::advanced::{self, Renderer};
+use crate::updates::VERSION;
 
 /// Present after a crash in the graphics stack, or a start it was late for: `software` (or
 /// `late`, once late), the version and drivers ([`setup`]), and why.
@@ -39,8 +40,6 @@ const GRAPHICS_WAIT: Duration = Duration::from_secs(3);
 /// waits. Not without end: until then the program answers nothing, the shortcut and a second
 /// start included.
 const BACKGROUND_WAIT: Duration = Duration::from_secs(20);
-
-const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// What a graphics card's failure is remembered for: this version of the program and the
 /// graphics drivers installed when it started. A new version tries the card again, and so does

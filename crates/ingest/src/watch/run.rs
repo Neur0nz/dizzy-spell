@@ -1,24 +1,26 @@
 //! The watcher's thread: takes events in, batches them, and applies them when they settle.
 
-use super::aside::{Aside, Probed};
+use super::aside::{Aside, Probed, PART};
 use super::catch_up::{remove_entries, send_found, Found};
+use super::checks::LeftOff;
 use super::handle::{is_wake, wake_event, ShareNow};
 use super::idle::IDLE_CHECK;
+use super::inbox::{moves, only_read};
 use super::lost::RETRY_CHECK;
 use super::marks::Marks;
 use super::poll::Poll;
 use super::shares::{ShareClock, SHARE_CHECK};
-use super::watches::PER_FOLDER;
+use super::watches::{recheck, PER_FOLDER};
 use super::Watcher;
 use crate::apply::{Closed, Sink};
 use crate::changes;
-use notify::event::{AccessKind, ModifyKind, RenameMode};
-use notify::{Event, EventKind};
+use index_core::FullListing;
+use notify::Event;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -35,10 +37,17 @@ pub(super) struct Run<S: Sink> {
     pub(super) lists: BTreeSet<PathBuf>,
     /// Folders to walk whole.
     pub(super) trees: BTreeSet<PathBuf>,
+    /// Of both, those that wait for the long walk under way, none without one.
+    pub(super) held: Held,
     /// Walk every root again.
     pub(super) rescan: bool,
+    /// Events were lost, maybe those of watched folders' ends (Linux): ask after each watch.
+    recheck: bool,
+    /// Roots to walk again only because events were lost. Where folders are watched one at a
+    /// time none were a share's, whose folders are polled: what is unchanged there is skipped.
+    pub(super) lost_roots: BTreeSet<PathBuf>,
     /// Events were lost: catch up from the last mark (`catch_up_since_mark`) at the flush.
-    catch_up: bool,
+    pub(super) catch_up: bool,
     /// When no event was last left to read: every one that came before was noted.
     pub(super) heard: Instant,
     /// Set when the system says its record of changes moved on (`Changes::observe`): polled
@@ -62,6 +71,20 @@ pub(super) struct Run<S: Sink> {
     pub(super) shown: Arc<Mutex<Vec<ShareNow>>>,
     /// What `WatchHandle::journals_now` reads.
     pub(super) journals: Arc<Mutex<Vec<crate::JournalNow>>>,
+    /// Shares whose events were lost (`missed_events`).
+    pub(super) missed: BTreeSet<PathBuf>,
+    /// What `WatchHandle::stop` returns.
+    pub(super) left: Arc<Mutex<Option<LeftOff>>>,
+    /// How long a part of a share's walk takes (`PART`).
+    pub(super) part: Duration,
+}
+
+/// Folders that wait for the long walk under way (`Run::held`): apart from what is to be done
+/// now, so that nothing goes through all of them each time something else changes.
+#[derive(Default)]
+pub(super) struct Held {
+    pub(super) lists: BTreeSet<PathBuf>,
+    pub(super) trees: BTreeSet<PathBuf>,
 }
 
 /// How often polled folders are looked at.
@@ -85,7 +108,10 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             stop: Arc::new(AtomicBool::new(false)),
             lists: BTreeSet::new(),
             trees: BTreeSet::new(),
+            held: Held::default(),
             rescan: false,
+            recheck: false,
+            lost_roots: BTreeSet::new(),
             catch_up: false,
             heard: Instant::now(),
             woke: None,
@@ -98,6 +124,9 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             marks: Marks::default(),
             shown: Arc::default(),
             journals: Arc::default(),
+            missed: BTreeSet::new(),
+            left: Arc::default(),
+            part: PART,
         }
     }
 
@@ -107,14 +136,31 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         if let Some(m) = self.w.start_mark.take() {
             self.send_mark(m)?;
         }
+        // A first index holds what this watcher walked: every share folder was listed since it
+        // was made, so the next start reads only what changed.
+        let shares = self.w.roots.iter().any(|r| self.w.rules.net.any_under(r));
+        if shares && !self.w.caught_up && self.w.full_listing.is_none() {
+            let full = FullListing {
+                began: self.w.created,
+                settings: self.w.settings_key,
+            };
+            self.w.send_full_listing(&*self.sink, full)?;
+        }
+        self.lists.append(&mut self.w.checks.again);
+        // Told also where shares are not rescanned, which is what keeps them up to date.
+        self.refresh_shares();
+        self.show_shares();
+        if self.has_work() {
+            self.flush()?;
+        }
         if PER_FOLDER {
             if let Some(j) = &self.w.journal {
                 let flag = Arc::new(AtomicBool::new(false));
                 let f = flag.clone();
-                let tx = Mutex::new(self.w.wake.clone());
+                let tx = self.w.wake.clone();
                 let wake: changes::Wake = Arc::new(move || {
                     f.store(true, Relaxed);
-                    let _ = tx.lock().unwrap().send(wake_event());
+                    tx.send(wake_event());
                 });
                 // Kept while this runs: the system's side may hold only a weak reference.
                 if j.observe(wake.clone()) {
@@ -134,6 +180,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             if !self.rewatch.is_empty() || self.probe.is_some() {
                 self.rewatch_tick()?;
             }
+            self.check_tick();
             if self
                 .share_checked
                 .is_none_or(|t| t.elapsed() >= SHARE_CHECK)
@@ -148,10 +195,10 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
                 self.retry_tick(Instant::now())?;
             }
             let now = Instant::now();
+            self.w.paces.lock().unwrap().trim(now);
             let next = match self.w.rx.try_recv() {
-                Ok(ev) => Ok(ev),
-                Err(TryRecvError::Disconnected) => break,
-                Err(TryRecvError::Empty) => {
+                Some(ev) => Some(ev),
+                None => {
                     self.heard = now;
                     // Before each wait, not when one runs out: events can come all the time, if
                     // only from folders that are left out, and then none does.
@@ -160,10 +207,9 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
                 }
             };
             let first = match next {
-                Ok(ev) if is_wake(&ev) => continue,
-                Ok(ev) => ev,
-                Err(RecvTimeoutError::Timeout) => continue,
-                Err(RecvTimeoutError::Disconnected) => break,
+                Some(ev) if is_wake(&ev) => continue,
+                Some(ev) => ev,
+                None => continue,
             };
             self.note(first);
             // Events of folders that wait anyway need no gathering: with a file written all
@@ -174,8 +220,8 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             let began = Instant::now();
             while began.elapsed() < self.w.opt.max_delay {
                 match self.w.rx.recv_timeout(self.w.opt.quiet) {
-                    Ok(ev) => self.note(ev),
-                    Err(_) => break,
+                    Some(ev) => self.note(ev),
+                    None => break,
                 }
             }
             self.flush()?;
@@ -237,6 +283,14 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         if self.lists.contains(dir) {
             return;
         }
+        if self.walked_aside(dir) {
+            // Listed once the walk is done, whatever its pace.
+            if !self.held.lists.contains(dir) {
+                self.held.lists.insert(dir.to_path_buf());
+                self.marks.dirty.get_or_insert_with(Instant::now);
+            }
+            return;
+        }
         let mut paces = self.w.paces.lock().unwrap();
         if paces.hold(dir, names, self.heard, Instant::now()) {
             // To be covered by a mark, as what a flush sends is.
@@ -257,9 +311,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
                 continue;
             }
             self.w.forget(p);
-            if let Some(a) = self.aside.as_mut().filter(|a| p.starts_with(&a.tree)) {
-                a.gone.push(p.clone());
-            }
+            self.went(p);
             remove_entries(&*self.sink, p)?;
         }
         Ok(())
@@ -284,28 +336,26 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         let ev = match ev {
             Ok(ev) => ev,
             Err(e) => {
+                // One of a share's own folder tells that the share went, not that events did.
+                let own = e.paths.iter().all(|p| self.shares.contains_key(p));
+                if e.paths.is_empty() || !own {
+                    self.missed_events(&e.paths);
+                }
                 self.lost(&e.paths);
                 self.watch_lost(&e.paths);
                 return;
             }
         };
         if ev.need_rescan() {
+            self.missed_events(&ev.paths);
             self.lost(&ev.paths);
             return;
         }
-        if matches!(ev.kind, EventKind::Access(a) if !matches!(a, AccessKind::Close(_))) {
+        if only_read(&ev) {
             return;
         }
         for (i, p) in ev.paths.iter().enumerate() {
-            let (from, to) = match ev.kind {
-                EventKind::Modify(ModifyKind::Name(RenameMode::From)) => (true, false),
-                EventKind::Modify(ModifyKind::Name(RenameMode::To)) => (false, true),
-                EventKind::Modify(ModifyKind::Name(RenameMode::Both)) => (i == 0, i == 1),
-                EventKind::Modify(ModifyKind::Name(_)) => (true, true),
-                EventKind::Remove(_) => (true, false),
-                EventKind::Create(_) | EventKind::Any | EventKind::Other => (false, true),
-                _ => (false, false),
-            };
+            let (from, to) = moves(&ev.kind, i);
             self.touched(p, from, to);
         }
     }
@@ -337,9 +387,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         }
         if gone {
             self.w.forget(p);
-            if let Some(a) = self.aside.as_mut().filter(|a| p.starts_with(&a.tree)) {
-                a.gone.push(p.to_path_buf());
-            }
+            self.went(p);
         }
         // A folder that could not be listed may have become readable (its permissions
         // changed), and one left out by its attributes may no longer be: walk it. `flush`
@@ -351,8 +399,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         // later batch than the parent's report of the new folder, which may already be walked
         // and watched). Forgetting dropped the new folder's watches too: walk it again.
         if (new || retry || gone)
-            && !self.w.rules.no_descend.contains(p)
-            && !(cfg!(target_os = "android") && crate::list::walled_off(p))
+            && self.w.may_walk(p)
             && std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir())
         {
             self.trees.insert(p.to_path_buf());
@@ -368,6 +415,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         // Marks taken before now may claim events that were dropped: none of them is sent.
         self.marks.samples.clear();
         if mine.is_empty() {
+            self.recheck = PER_FOLDER;
             // An overflow (inotify's queue filled, as while the system froze the app): what
             // changed since the last mark is in the system's record, where there is one.
             if self.w.journal.is_some() && self.marks.last_sent.is_some() {
@@ -396,8 +444,47 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         }
     }
 
-    /// Send what the gathered events ask for.
+    /// Send what the gathered events ask for. When the writer ends first, the folders are still
+    /// in `lists` and `trees`, for `left_off`.
     pub(super) fn flush(&mut self) -> Result<(), Closed> {
+        let (lists, trees) = (self.lists.clone(), self.trees.clone());
+        let sent = self.flush_now();
+        if sent.is_err() {
+            self.lists.extend(lists);
+            self.trees.extend(trees);
+        }
+        sent
+    }
+
+    /// The long walk is over: what waited for it is to be done.
+    pub(super) fn let_go(&mut self) {
+        let Held {
+            mut lists,
+            mut trees,
+        } = std::mem::take(&mut self.held);
+        self.lists.append(&mut lists);
+        self.trees.append(&mut trees);
+    }
+
+    /// After a loss, stop watching the folders that went unheard, which would count against the
+    /// watches there may be for good, and watch those that took their place. Not beside a long
+    /// walk, which watches folders itself: what a loss has walked again waits for it too.
+    fn recheck_watches(&mut self) {
+        if !self.recheck || self.aside.is_some() {
+            return;
+        }
+        self.recheck = false;
+        let backend = Arc::clone(&self.w.watches.lock().unwrap().backend);
+        for p in recheck(&backend) {
+            self.w.forget(&p);
+            if std::fs::symlink_metadata(&p).is_ok_and(|m| m.is_dir()) {
+                self.trees.insert(p);
+            }
+        }
+    }
+
+    fn flush_now(&mut self) -> Result<(), Closed> {
+        self.recheck_watches();
         if std::mem::take(&mut self.catch_up) && !self.rescan {
             self.catch_up_since_mark();
         }
@@ -405,8 +492,18 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             // Roots still waiting for the PC to be idle are walked whole then anyway.
             let waiting = self.w.deferred.as_ref().map_or(&[][..], |d| &d.roots[..]);
             let roots = self.w.roots.iter().filter(|r| !waiting.contains(r));
-            self.trees.extend(roots.cloned());
+            // Folders on a share are polled where each is watched by itself: no event of theirs
+            // was lost.
+            let own = self.w.per_folder;
+            let heard = |r: &&PathBuf| !own || !self.w.rules.net.is_remote(r);
+            let lost: Vec<PathBuf> = roots.filter(heard).cloned().collect();
+            if own {
+                self.lost_roots.extend(lost.iter().cloned());
+            }
+            self.trees.extend(lost);
         }
+        self.forget_missed()?;
+        self.leave_to_checks()?;
         let mut seen = HashMap::new();
         let trees = self
             .w
@@ -415,10 +512,13 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             self.marks.dirty.get_or_insert_with(Instant::now);
         }
         let trees = self.set_aside(trees);
-        let (held, now) = std::mem::take(&mut self.lists)
-            .into_iter()
-            .partition(|d| self.walked_aside(d));
-        self.lists = now;
+        if self.aside.is_some() {
+            let (mut held, now) = std::mem::take(&mut self.lists)
+                .into_iter()
+                .partition(|d| self.walked_aside(d));
+            self.lists = now;
+            self.held.lists.append(&mut held);
+        }
         let (sink, stop) = (&self.sink, &self.stop);
         let mut walked = Vec::new();
         let r = self.w.gather(&trees, &mut self.lists, &mut seen, &mut |f| {
@@ -431,7 +531,6 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             }
             send_found(sink, &f)
         });
-        self.lists.extend::<BTreeSet<PathBuf>>(held);
         self.w.undefer(&walked);
         self.walked_whole(&walked);
         r?;
@@ -448,7 +547,8 @@ mod tests {
     use crate::watch::watches::PER_FOLDER;
     use crate::watch::{WatchOptions, Watcher};
     use index_core::{BuildOptions, Snapshot, Writer, WriterOptions};
-    use notify::event::Flag;
+    use notify::event::{Flag, ModifyKind};
+    use notify::EventKind;
     use std::sync::mpsc::channel;
 
     /// A change of permissions or attributes lists its folder again, which reads the new
@@ -511,6 +611,92 @@ mod tests {
         }
         assert_eq!(find(&w, &root.join("a/c/later")).map(|f| f.size), Some(3));
         assert_eq!(run.w.stats.tree_walks.load(Relaxed), 2);
+    }
+
+    /// Folders that went while the system's queue was full keep no watch, which would count
+    /// against the watches there may be for good, and one that a new folder took the place of
+    /// is followed.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn after_a_loss_only_the_folders_there_are_stay_watched() {
+        let d = testkit::TempDir::new();
+        let root = crate::path::normalise(d.path()).unwrap();
+        for n in ["stays", "gone/in", "replaced/old", "moved"] {
+            std::fs::create_dir_all(root.join(n)).unwrap();
+        }
+        let watcher = Watcher::new(std::slice::from_ref(&root), &WatchOptions::default()).unwrap();
+        let ix = live(&watcher.walk());
+        let mut run = Run::new(watcher, Live(ix.0.clone()));
+        std::fs::remove_dir_all(root.join("gone")).unwrap();
+        std::fs::remove_dir_all(root.join("replaced")).unwrap();
+        std::fs::create_dir(root.join("replaced")).unwrap();
+        std::fs::rename(root.join("moved"), root.join("stays/here")).unwrap();
+        // What the system told of it is lost.
+        std::thread::sleep(Duration::from_millis(100));
+        while run.w.rx.recv_timeout(Duration::from_millis(50)).is_some() {}
+        assert_eq!(run.w.watches.lock().unwrap().watched(), 7);
+        run.note(Ok(Event::new(EventKind::Other).set_flag(Flag::Rescan)));
+        run.flush().unwrap();
+        run.settle().unwrap();
+        let backend = run.w.watches.lock().unwrap().backend.clone();
+        let mut watched = backend.watched_paths();
+        watched.sort();
+        let there = ["", "replaced", "stays", "stays/here"].map(|n| root.join(n));
+        assert_eq!(watched, there.map(|p| p.components().collect::<PathBuf>()));
+        assert_eq!(run.w.stats.watches.load(Relaxed), 4);
+        while run.w.rx.try_recv().is_some() {}
+        std::fs::write(root.join("replaced/new"), b"1").unwrap();
+        let heard = run.w.rx.recv_timeout(Duration::from_secs(5));
+        let heard = heard.expect("its changes are told").unwrap();
+        assert_eq!(heard.paths, [root.join("replaced/new")]);
+    }
+
+    /// Where a share's folders are polled, events lost elsewhere say nothing of it: it is not
+    /// read whole for them.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_loss_of_local_events_reads_no_share_again() {
+        let d = testkit::TempDir::new();
+        let base = crate::path::normalise(d.path()).unwrap();
+        let roots = [base.join("here"), base.join("nas")];
+        for r in &roots {
+            std::fs::create_dir_all(r.join("a")).unwrap();
+        }
+        let mut watcher = Watcher::new(&roots, &WatchOptions::default()).unwrap();
+        mount_nas(&mut watcher, &roots[1]);
+        let ix = live(&watcher.walk());
+        let mut run = Run::new(watcher, Live(ix.0.clone()));
+        run.refresh_shares();
+        assert_eq!(run.shares.len(), 1);
+        let slow = crate::net::Held::new(&roots[0].join("a"));
+        run.note(Ok(Event::new(EventKind::Other).set_flag(Flag::Rescan)));
+        run.flush().unwrap();
+        assert_eq!(run.aside.as_ref().unwrap().tree, roots[0]);
+        assert!(run.held.trees.is_empty() && run.missed.is_empty());
+        drop(slow);
+        run.settle().unwrap();
+        assert_eq!(run.w.stats.tree_walks.load(Relaxed), 1);
+        crate::net::MOUNTED
+            .lock()
+            .unwrap()
+            .retain(|p| p != &roots[1]);
+    }
+
+    /// Folders that could not be read are not remembered once they are gone.
+    #[test]
+    fn an_unreadable_folder_that_went_is_forgotten() {
+        let d = testkit::TempDir::new();
+        let root = crate::path::normalise(d.path()).unwrap();
+        let watcher = Watcher::new(std::slice::from_ref(&root), &WatchOptions::default()).unwrap();
+        let mut run = run_for(watcher, &Arc::new(Mutex::new(Vec::new())));
+        let (tmp, stays) = (root.join("private-1"), root.join("private-10"));
+        run.w.rules.note_unreadable(&tmp.join("in"));
+        run.w.rules.note_unreadable(&stays);
+        run.w.rules.learnt.skipped_dirs.insert(tmp.clone());
+        run.touched(&tmp, true, false);
+        assert!(!run.w.rules.was_unreadable(&tmp.join("in")));
+        assert!(!run.w.rules.was_skipped_dir(&tmp));
+        assert!(run.w.rules.was_unreadable(&stays));
     }
 
     /// A loss signalled inside a skipped folder walks nothing there: the skipped folder and
@@ -690,7 +876,7 @@ mod tests {
         let written = EventKind::Modify(ModifyKind::Data(notify::event::DataChange::Any));
         run.note(Ok(Event::new(written).add_path(root.join("a/x"))));
         run.flush().unwrap();
-        assert!(run.lists.contains(&root.join("a")));
+        assert!(run.held.lists.contains(&root.join("a")) && !run.has_work());
         drop(slow);
         run.settle().unwrap();
         assert!(run.lists.is_empty());

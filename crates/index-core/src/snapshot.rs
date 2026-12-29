@@ -308,8 +308,8 @@ impl Snapshot {
         }
     }
 
-    /// The client's last listing of every share folder, as last given to
-    /// `Writer::set_full_listing`: saved with the listed times.
+    /// The client's last listing of every share folder (`FullListing`): saved with the listed
+    /// times.
     pub fn full_listing(&self) -> Option<crate::FullListing> {
         self.listed.full
     }

@@ -261,8 +261,9 @@ impl Watcher {
         }
     }
 
-    /// Forget the watches at and beneath `p` (Linux).
+    /// `p` went: forget the watches at and beneath it (Linux), and what was learnt of it.
     pub(super) fn forget(&self, p: &Path) {
+        self.rules.went(p);
         if PER_FOLDER {
             self.watches.lock().unwrap().forget(p, &self.stats);
         }

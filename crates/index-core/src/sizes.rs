@@ -24,8 +24,8 @@
 //! chunks of 1,024 IDs; a chunk keeps the low 32 bits of each total, and a short sorted list of
 //! the high 32 bits of the totals that need them (a few folders near the top of a tree). A
 //! copy shares every chunk and a change copies the chunks it touches (the IDs on one path up),
-//! as the folder directory does. Folders are a tenth to a seventh of the entries, so this is
-//! about 0.6 bytes an entry: 5.7 MB at 10M entries (1.4M folders), 1.9% of the index (2.6% in
+//! as the folder directory does; a chunk with nothing but 0 in it takes none. Folders are a
+//! tenth to a seventh of the entries, so this is about 0.6 bytes an entry: 5.7 MB at 10M entries (1.4M folders), 1.9% of the index (2.6% in
 //! the packed profile), 11.4 MB at 20M. That is kept under every RAM limit. The
 //! tiny profile keeps no folder table in RAM and has no writer, so its lists have no folder
 //! sizes: folders show none, sort by their own size (0) and are filtered by it. What asks for
@@ -77,6 +77,10 @@ impl Chunk {
         }
     }
 
+    fn is_empty(&self) -> bool {
+        self.high.is_empty() && self.low.iter().all(|&v| v == 0)
+    }
+
     #[inline]
     fn get(&self, k: usize) -> u64 {
         let low = self.low[k] as u64;
@@ -104,21 +108,32 @@ impl Chunk {
 }
 
 /// Folder ID -> the total size of the files beneath the folder; 0 for an ID with no folder.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct FolderSizes {
-    chunks: Vec<Arc<Chunk>>,
+    /// `None` for a chunk whose totals are all 0.
+    chunks: Vec<Option<Arc<Chunk>>>,
 }
 
+/// Two are equal when every total is.
+impl PartialEq for FolderSizes {
+    fn eq(&self, other: &FolderSizes) -> bool {
+        let n = self.chunks.len().max(other.chunks.len());
+        let ids = 0..(n * CHUNK) as FolderId;
+        ids.into_iter().all(|f| self.get(f) == other.get(f))
+    }
+}
+
+impl Eq for FolderSizes {}
+
 impl FolderSizes {
-    /// From totals by folder ID. The chunks whose totals are all 0 are one chunk, shared: most
-    /// of them, for the totals of what a search matched (`space::matched`).
+    /// From totals by folder ID. The chunks whose totals are all 0 take no memory: most of
+    /// them, for the totals of what a search matched (`space::matched`).
     pub(crate) fn from_totals(totals: &[u64]) -> FolderSizes {
-        let zero = Arc::new(Chunk::empty());
         let chunks = totals
             .chunks(CHUNK)
             .map(|part| {
                 if part.iter().all(|&v| v == 0) {
-                    return zero.clone();
+                    return None;
                 }
                 let mut c = Chunk::empty();
                 for (k, &v) in part.iter().enumerate() {
@@ -127,7 +142,7 @@ impl FolderSizes {
                         c.high.push((k as u16, (v >> 32) as u32));
                     }
                 }
-                Arc::new(c)
+                Some(Arc::new(c))
             })
             .collect();
         FolderSizes { chunks }
@@ -137,7 +152,18 @@ impl FolderSizes {
     #[inline]
     pub(crate) fn get(&self, folder: FolderId) -> u64 {
         let i = folder as usize;
-        self.chunks.get(i / CHUNK).map_or(0, |c| c.get(i % CHUNK))
+        let c = self.chunks.get(i / CHUNK).and_then(Option::as_ref);
+        c.map_or(0, |c| c.get(i % CHUNK))
+    }
+
+    /// Let go of the chunks whose totals are all 0 by now: those of folders that went, whose IDs
+    /// are never given again.
+    pub(crate) fn drop_empty(&mut self) {
+        for at in &mut self.chunks {
+            if at.as_ref().is_some_and(|c| c.is_empty()) {
+                *at = None;
+            }
+        }
     }
 
     pub(crate) fn set(&mut self, folder: FolderId, v: u64) {
@@ -146,10 +172,10 @@ impl FolderSizes {
             return;
         }
         if self.chunks.len() <= i / CHUNK {
-            self.chunks
-                .resize_with(i / CHUNK + 1, || Arc::new(Chunk::empty()));
+            self.chunks.resize(i / CHUNK + 1, None);
         }
-        Arc::make_mut(&mut self.chunks[i / CHUNK]).set(i % CHUNK, v);
+        let c = self.chunks[i / CHUNK].get_or_insert_with(|| Arc::new(Chunk::empty()));
+        Arc::make_mut(c).set(i % CHUNK, v);
     }
 
     /// Add `delta` to `folder` and to every folder above it, following `parent_of` up to the
@@ -176,10 +202,11 @@ impl FolderSizes {
 
     /// Heap bytes, counting shared chunks in full.
     pub(crate) fn bytes(&self) -> usize {
-        self.chunks.capacity() * std::mem::size_of::<Arc<Chunk>>()
+        self.chunks.capacity() * std::mem::size_of::<Option<Arc<Chunk>>>()
             + self
                 .chunks
                 .iter()
+                .flatten()
                 .map(|c| {
                     std::mem::size_of::<Chunk>()
                         + 2 * std::mem::size_of::<usize>()
@@ -448,11 +475,14 @@ mod tests {
         assert_eq!(s.get(5002), u64::MAX);
         s.set(5000, 12);
         assert_eq!(s.get(5000), 12);
-        assert_eq!(s.chunks[5000 / CHUNK].high.len(), 1);
+        assert_eq!(s.chunks[5000 / CHUNK].as_ref().unwrap().high.len(), 1);
         let copy = s.clone();
         s.set(1, 1);
         assert_eq!(copy.get(1), 0);
-        assert!(Arc::ptr_eq(&copy.chunks[4], &s.chunks[4]));
+        assert!(Arc::ptr_eq(
+            copy.chunks[4].as_ref().unwrap(),
+            s.chunks[4].as_ref().unwrap()
+        ));
         assert_eq!(FolderSizes::from_totals(&[0, 1 << 40, 2]).get(1), 1 << 40);
     }
 

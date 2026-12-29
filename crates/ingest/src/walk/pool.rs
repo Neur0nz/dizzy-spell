@@ -69,6 +69,10 @@ struct Shared {
     workers: usize,
     /// A worker panicked: the others stop at their next batch.
     stopped: bool,
+    /// A batch was taken: this part of the walk gets somewhere.
+    begun: bool,
+    /// This part of the walk is over (`Rest`): what is still to list is left.
+    resting: bool,
 }
 
 impl Shared {
@@ -81,6 +85,8 @@ impl Shared {
             active: 0,
             workers,
             stopped: false,
+            begun: false,
+            resting: false,
         }
     }
 
@@ -300,6 +306,16 @@ pub(super) struct Walk<'a> {
     pub(super) seen: Option<&'a Seen<'a>>,
     /// The number of the next folder found.
     pub(super) next: &'a AtomicU32,
+    /// Set, the walk is one part of a longer one.
+    pub(super) rest: Option<&'a Rest>,
+}
+
+/// Where a part of a long walk ends (`walk_parts`): once it is `until` and folders still wait to
+/// be listed, the workers finish what they have in hand and leave the others here. A folder set
+/// aside for a retry alone does not end a part: in the next one it would have all its tries again.
+pub(super) struct Rest {
+    pub(super) until: Instant,
+    pub(super) left: Mutex<Vec<Job>>,
 }
 
 /// What every worker of one walk shares.
@@ -569,6 +585,14 @@ impl<O> Pool<'_, O> {
             if g.stopped {
                 return Take::Ended;
             }
+            if let Some(r) = self.walk.rest {
+                g.resting |= g.begun && !g.jobs.is_empty() && Instant::now() >= r.until;
+                if g.resting {
+                    let mut left = r.left.lock().unwrap();
+                    left.append(&mut g.jobs);
+                    left.extend(std::mem::take(&mut g.later).into_values().map(|l| l.job));
+                }
+            }
             let now = (!g.later.is_empty()).then(Instant::now);
             let first = g.later.first_key_value().map(|((t, _), _)| *t);
             let due = now.is_some() && first <= now;
@@ -593,6 +617,7 @@ impl<O> Pool<'_, O> {
                 let k = (g.jobs.len() / g.workers).clamp(1, most);
                 let at = g.jobs.len() - k;
                 g.active += 1;
+                g.begun = true;
                 #[cfg(test)]
                 if let Some(p) = &self.walk.opt.pace {
                     p.most_seen.fetch_max(g.active, Relaxed);
@@ -792,6 +817,10 @@ impl<'scope, 'env, 'p: 'env, O: Out + 'p> Worker<'scope, 'env, 'p, O> {
         let Walk {
             rules, hook, seen, ..
         } = pool.walk;
+        let mut jobs = jobs;
+        if let Some(s) = seen.filter(|s| !s.apart.is_empty()) {
+            jobs.retain(|j| !s.apart.contains(&j.path));
+        }
         // Not the folders whose server is down (see `Later::hooked`), nor one set aside that
         // the hook had before.
         let down = |j: &Job| {
@@ -995,10 +1024,13 @@ impl<'scope, 'env, 'p: 'env, O: Out + 'p> Worker<'scope, 'env, 'p, O> {
         pool.note(&g);
         drop(g);
         self.start(more);
-        if idle || n > 1 {
+        // One worker for each folder found: on a share 256 may wait, for a folder that holds two.
+        if idle || n >= pool.manner.most {
             pool.cv.notify_all();
-        } else if n == 1 {
-            pool.cv.notify_one();
+        } else {
+            for _ in 0..n {
+                pool.cv.notify_one();
+            }
         }
     }
 }

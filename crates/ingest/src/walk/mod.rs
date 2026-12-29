@@ -30,12 +30,14 @@ use crate::list::{Child, Rules};
 use crate::path::{components, roots as normalise_roots};
 use index_core::AttrSet;
 use plan::{plan, Plan};
-use pool::{run, Job, Out, Walk};
+use pool::{run, Job, Out, Rest, Walk};
 use std::collections::HashSet;
 use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use walked::{Extras, Folder, Rec};
 
 /// What one worker found.
@@ -93,27 +95,85 @@ pub(crate) fn walk_normalised(
     hook: Option<Hook<'_>>,
     seen: Option<&Seen<'_>>,
 ) -> Walked {
-    let Plan {
-        chain,
-        folders: folders_head,
-        jobs,
-        unreachable,
-    } = plan(&roots, rules, opt);
-    let listed: HashSet<&Path> = jobs.iter().map(|j| j.path.as_path()).collect();
+    let (plan, gone) = begin(&roots, rules, opt, seen);
+    walk_plan(plan, gone, roots, rules, opt, hook, seen, None)
+}
+
+/// As `walk_normalised`, in parts of about `part` each, handed to `emit` as they are done, each
+/// with whether it is the last: what a long walk has found is then sent, and kept, whatever
+/// becomes of the rest. Each part holds the folders it listed, and those on the way to them.
+pub(crate) fn walk_parts(
+    roots: Vec<PathBuf>,
+    rules: &Rules,
+    opt: &WalkOptions,
+    hook: Option<Hook<'_>>,
+    seen: Option<&Seen<'_>>,
+    part: Duration,
+    emit: &mut dyn FnMut(Arc<Walked>, bool),
+) {
+    let (mut now, mut gone) = begin(&roots, rules, opt, seen);
+    loop {
+        let rest = Rest {
+            until: Instant::now() + part,
+            left: Mutex::default(),
+        };
+        let gone = std::mem::take(&mut gone);
+        let some = Some(&rest);
+        let w = walk_plan(now, gone, roots.clone(), rules, opt, hook, seen, some);
+        let w = Arc::new(w);
+        let left = rest.left.into_inner().unwrap();
+        let cancelled = opt.cancel.as_deref().is_some_and(|c| c.load(Relaxed));
+        if left.is_empty() || cancelled {
+            return emit(w, true);
+        }
+        now = plan::go_on(&w, left);
+        emit(w, false);
+    }
+}
+
+/// What a walk of `roots` starts from, and the roots that are gone.
+fn begin(
+    roots: &[PathBuf],
+    rules: &Rules,
+    opt: &WalkOptions,
+    seen: Option<&Seen<'_>>,
+) -> (Plan, Vec<PathBuf>) {
+    let mut plan = plan(roots, rules, opt);
+    let listed: HashSet<&Path> = plan.jobs.iter().map(|j| j.path.as_path()).collect();
     let gone: Vec<PathBuf> = roots
         .iter()
-        .filter(|r| !listed.contains(r.as_path()) && !unreachable.contains(r))
+        .filter(|r| !listed.contains(r.as_path()) && !plan.unreachable.contains(r))
         .cloned()
         .collect();
-    let next = AtomicU32::new(folders_head.len() as u32);
-    let mut jobs = jobs;
     if let Some(b) = seen.and_then(|s| s.baseline) {
-        for j in &mut jobs {
+        for j in &mut plan.jobs {
             let comps = components(&j.path);
             let refs: Vec<&[u8]> = comps.iter().map(Vec::as_slice).collect();
             j.base = b.folder(&refs).unwrap_or(NONE);
         }
     }
+    (plan, gone)
+}
+
+/// List what `plan` holds and all beneath it, or as much as `rest` leaves time for.
+#[allow(clippy::too_many_arguments)]
+fn walk_plan(
+    plan: Plan,
+    gone: Vec<PathBuf>,
+    roots: Vec<PathBuf>,
+    rules: &Rules,
+    opt: &WalkOptions,
+    hook: Option<Hook<'_>>,
+    seen: Option<&Seen<'_>>,
+    rest: Option<&Rest>,
+) -> Walked {
+    let Plan {
+        chain,
+        folders: folders_head,
+        jobs,
+        unreachable,
+    } = plan;
+    let next = AtomicU32::new(folders_head.len() as u32);
     let (locals, ()) = run(
         Walk {
             roots: &roots,
@@ -122,6 +182,7 @@ pub(crate) fn walk_normalised(
             hook,
             seen,
             next: &next,
+            rest,
         },
         jobs,
         || Local::new(rules.wanted),
@@ -152,7 +213,8 @@ pub(crate) fn walk_normalised(
         gone_roots: gone,
         unreadable: 0,
         cut_short: 0,
-        skipped: seen.map_or(0, |s| s.skipped.load(Relaxed)),
+        // Counted for each part apart.
+        skipped: seen.map_or(0, |s| s.skipped.swap(0, Relaxed)),
         same: 0,
     };
     let mut same = Vec::new();

@@ -182,11 +182,10 @@ fn window() -> App {
     let o = &mut app.status_panel.as_mut().unwrap().overview;
     o.shares = vec![ShareNow {
         path: PathBuf::from("/mnt/nas"),
-        offline: false,
         rescanned: Some(now),
-        used: None,
         full: Some(oskit::now()),
         every: Some(Duration::from_millis(300)),
+        ..Default::default()
     }];
     o.waiting = vec![PathBuf::from("/data")];
     o.full_listing = Some(oskit::now());
@@ -270,6 +269,39 @@ fn the_panel_has_no_empty_number_for_any_walk() {
                 cpu: None,
             });
             faults(&app, &format!("{status:?}, {walk:?}"), &[], &mut found);
+        }
+    }
+    none(found);
+}
+
+/// How a share was brought up to date after the start, closed for no time at all as well.
+#[test]
+fn the_panel_has_no_empty_number_for_any_check_at_the_start() {
+    use engine::{CheckHow, CheckNow, EverythingWhy, StartCheck};
+    let mut found = Vec::new();
+    let closed = Duration::ZERO;
+    for how in [
+        CheckHow::Skipped { closed },
+        CheckHow::Changes,
+        CheckHow::Everything(EverythingWhy::NotKept),
+        CheckHow::Everything(EverythingWhy::OtherSettings),
+        CheckHow::Everything(EverythingWhy::Old),
+    ] {
+        for now in [
+            CheckNow::Waiting,
+            CheckNow::Running,
+            CheckNow::Done,
+            CheckNow::Partly,
+        ] {
+            let mut app = window();
+            app.status = Status::Ready {
+                entries: 5,
+                unsaved: None,
+            };
+            let start = StartCheck { how, now };
+            let o = &mut app.status_panel.as_mut().unwrap().overview;
+            o.shares[0].start = Some(start);
+            faults(&app, &format!("{start:?}"), &[], &mut found);
         }
     }
     none(found);

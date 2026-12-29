@@ -410,6 +410,7 @@ fn walk_first(
     let mut ask_at = ASK_EVERY;
     let (_, result) = run(
         Walk {
+            rest: None,
             roots: &roots,
             rules,
             opt,

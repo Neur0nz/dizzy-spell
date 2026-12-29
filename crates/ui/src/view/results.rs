@@ -113,18 +113,16 @@ fn lead(app: &App, row_w: f32) -> Option<El<'_>> {
     // The answer goes before what else there is to say of it.
     let room = row_w - 2.0 * tk::ROW_PAD - s.icon - COL_GAP - end - tk::SPACE_LG;
     // (Semibold, it is a little wider than `sans_width` says.)
-    let shown = data::shown(said);
-    let shown = fit_text(&shown, room.max(0.0) / 1.08, s.query);
+    let whole = data::shown(said);
+    let shown = fit_text(&whole, room.max(0.0) / 1.08, s.query);
+    let cut = (shown != whole).then_some(whole);
     let left = room - sans_width(&shown, s.query) * 1.08 - tk::SPACE_LG;
-    let note = note.as_deref().unwrap_or_default();
-    let note = match left > 40.0 {
-        true => fit_text(note, left, s.caption),
-        false => String::new(),
-    };
+    let note = note.as_deref().filter(|_| left > 40.0);
+    let note = fit_label(t, note.unwrap_or_default(), left, s.caption, t.ink_muted);
     let content = row![
         icon(mark, s.icon),
-        label(shown, s.query, t.ink).font(SANS_SEMIBOLD),
-        label(note, s.caption, t.ink_muted),
+        whole_over(t, label(shown, s.query, t.ink).font(SANS_SEMIBOLD), cut),
+        note,
         hfill(),
     ]
     .extend(again)

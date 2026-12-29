@@ -217,12 +217,7 @@ fn menu_box<'a>(
     } else if menu.kind != MenuKind::Order && !pointed {
         let (lead, hint) = match menu.kind {
             MenuKind::Actions => (String::new(), "Search actions"),
-            MenuKind::Item => (
-                app.menu_is_of()
-                    .map(|name| fit_text(&name, lead_room, tk::CAPTION))
-                    .unwrap_or_default(),
-                "Search actions",
-            ),
+            MenuKind::Item => (app.menu_is_of().unwrap_or_default(), "Search actions"),
             MenuKind::Save => ("Save as".to_string(), "A name, then Enter"),
             _ => (String::new(), "Find a filter, or type one like dm:7d"),
         };
@@ -246,7 +241,7 @@ fn menu_box<'a>(
         let lead: El = if lead.is_empty() {
             Space::new().into()
         } else {
-            container(label(lead, small, t.ink_muted))
+            container(fit_label(t, &lead, lead_room, small, t.ink_muted))
                 .max_width(lead_room + tk::SPACE_MD)
                 .padding(Padding {
                     right: tk::SPACE_MD,
@@ -364,7 +359,9 @@ fn menu_box<'a>(
         let inset = if about.is_empty() { 0.0 } else { tk::SPACE_MD };
         let name_room = inside - bar - 2.0 * (tk::SPACE_MD + inset) - keys - dot - glyph;
         let name_room = name_room.max(0.0);
-        let name = fit_text(&data::shown(&e.name), name_room, s.body);
+        let whole = data::shown(&e.name);
+        let name = fit_text(&whole, name_room, s.body);
+        let cut = (name != whole).then(|| whole.into_owned().into());
         let note_room = (name_room - sans_width(&name, s.body) - gap).max(0.0);
         // A click on a ticked column unticks it, but for one from its arrow to the line's end:
         // that opens the column's page. A finger's arrow is a button beside the line, for a
@@ -381,16 +378,16 @@ fn menu_box<'a>(
         };
         let mut line = row![].spacing(gap).align_y(Alignment::Center);
         line = line.extend(lead.map(|l| icon(l, mark)));
-        line = line.push(
-            container(label(name, s.body, words).font(if e.on { SANS_SEMIBOLD } else { sans() }))
-                .max_width(name_room)
-                .clip(true),
-        );
+        let name = label(name, s.body, words).font(if e.on { SANS_SEMIBOLD } else { sans() });
+        let name = container(name).max_width(name_room).clip(true);
+        line = line.push(whole_over(t, name, cut));
         // A long note gives way to the name and keys: it ends in an ellipsis where it would
         // run into the name, and is clipped, never pushes, where the estimate is short.
         line = line.push(
-            container(label(
-                fit_text(&data::shown(&e.note), note_room, s.caption),
+            container(fit_label(
+                t,
+                &data::shown(&e.note),
+                note_room,
                 s.caption,
                 t.ink_muted,
             ))
@@ -1561,18 +1558,14 @@ mod tests {
                 engine::ShareNow {
                     path: PathBuf::from("/mnt/backup"),
                     offline: true,
-                    rescanned: None,
-                    used: None,
-                    full: None,
-                    every: None,
+                    ..Default::default()
                 },
                 engine::ShareNow {
                     path: PathBuf::from("/mnt/media"),
-                    offline: false,
                     rescanned: Some(now),
-                    used: None,
                     full: Some(1_764_000_000),
                     every: Some(std::time::Duration::from_secs(3 * 86_400)),
+                    ..Default::default()
                 },
             ];
             let fail = |path: &str, kind, next_try| engine::FolderFailure {

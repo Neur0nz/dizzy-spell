@@ -183,7 +183,9 @@ fn sheet_tabs<'a>(t: Tokens, sheet: &'a crate::sheets::Sheet) -> El<'a> {
     if sheet.tabs.len() > 1 {
         for (i, name) in sheet.tabs.iter().enumerate() {
             let on = i == sheet.tab;
-            let name = fit_text(&data::shown(name), 140.0, tk::sizes().caption);
+            let whole = data::shown(name);
+            let name = fit_text(&whole, 140.0, tk::sizes().caption);
+            let cut = (name != whole).then_some(whole);
             let tab = button(
                 label(
                     name,
@@ -195,7 +197,7 @@ fn sheet_tabs<'a>(t: Tokens, sheet: &'a crate::sheets::Sheet) -> El<'a> {
             .padding([pad, tk::SPACE_MD])
             .on_press_maybe((!on).then_some(Message::PreviewSheet(i)))
             .style(styles::tab(t, tk::RADIUS_SM, on));
-            tabs = tabs.push(tab);
+            tabs = tabs.push(whole_over(t, tab, cut));
         }
     }
     let count = row_count(sheet);
