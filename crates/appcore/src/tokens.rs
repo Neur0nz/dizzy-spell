@@ -278,7 +278,9 @@ pub const ICON: f32 = 16.0;
 /// Padding around the list, and inside each row.
 pub const LIST_PAD: f32 = 6.0;
 pub const ROW_PAD: f32 = 10.0;
-/// Row content stops here, so size and date never drift away from the name.
+/// A line of the first view stops here, so its time never drifts away from the name. The results
+/// table fills its list; this is the room its first columns have plenty with, past which a
+/// preview beside it takes the window's.
 pub const CONTENT_MAX: f32 = 1100.0;
 /// The preview pane: its width, the window width from which it is on by default, and the
 /// width under which it lies over the list instead of beside it.

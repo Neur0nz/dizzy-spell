@@ -59,11 +59,11 @@ impl App {
             .round()
     }
 
-    /// The pane's width for a window this wide: what the person set, or what the widest list
-    /// leaves over, kept in bounds.
+    /// The pane's width for a window this wide: what the person set, or what a list
+    /// with plenty of room leaves over, kept in bounds.
     pub fn pane_width(&self) -> f32 {
         let most = (self.width - 360.0).min(self.width * 0.7);
-        let own = || (self.width - view::list_max(self)).max(tokens::PANE);
+        let own = || (self.width - view::list_plenty(self)).max(tokens::PANE);
         let width = self.pane_width.unwrap_or_else(own);
         width.min(most).max(tokens::PANE_MIN)
     }
@@ -776,18 +776,48 @@ mod tests {
     }
 
     #[test]
-    fn past_the_widest_list_the_window_s_room_goes_to_the_pane() {
+    fn past_a_list_with_plenty_the_window_s_room_goes_to_the_pane() {
         let mut app = app();
-        let widest = tokens::content_max() + 18.0;
-        for (width, pane) in [(1250.0, tokens::PANE), (1900.0, 1900.0 - widest)] {
+        let plenty = tokens::content_max() + 18.0;
+        for (width, pane) in [(1250.0, tokens::PANE), (1900.0, 1900.0 - plenty)] {
             app.width = width;
             assert_eq!(app.pane_width(), pane);
         }
-        // More columns make the widest list wider, by what they need.
+        // More columns have plenty with more, by what they need.
         app.table.columns.push(Column::Type);
         let more = (124.0 * tokens::table_unit()).round();
-        assert_eq!(app.pane_width(), 1900.0 - widest - more);
+        assert_eq!(app.pane_width(), 1900.0 - plenty - more);
         app.pane_width = Some(500.0);
         assert_eq!(app.pane_width(), 500.0, "as the person set it");
+    }
+
+    #[test]
+    fn the_table_fills_its_list_with_and_without_the_pane() {
+        let mut app = app();
+        let _ = app.update(page(&app, 0, rows(5), false));
+        let _ = app.update(Message::Click(2));
+        app.width = 2560.0;
+        if !app.preview_on() {
+            let _ = app.update(Message::TogglePreview);
+        }
+        let end = |app: &App| {
+            let last = *app.table_now().cells.last().expect("a cell");
+            let lead = app.lead() + view::COL_GAP;
+            (last.x + last.w) * tokens::table_unit() + lead + 2.0 * tokens::ROW_PAD
+        };
+        // The pane as wide as it starts, dragged narrow, and closed.
+        app.pane_width = None;
+        for (pane, on) in [(None, true), (Some(400.0), true), (None, false)] {
+            app.pane_width = pane;
+            if !on {
+                let _ = app.update(Message::TogglePreview);
+                app.motion.pane = motion::Anim::new(on, motion::PANE);
+            }
+            assert_eq!(app.pane_beside().is_some(), on);
+            let (row, _) = view::row_width(app.list_width());
+            let off = row - end(&app);
+            // The room is whole in the table's own pixels.
+            assert!((0.0..2.0).contains(&off), "{pane:?}, {on}: {off}");
+        }
     }
 }

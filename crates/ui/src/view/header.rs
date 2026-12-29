@@ -295,7 +295,7 @@ mod tests {
                 app.order = Order::by(sorted);
                 app.fit_list();
                 let made = format!("{high}, {width}, by {sorted:?}, {:?}", app.table.columns);
-                let (_, inner) = row_width(width, app.content_max());
+                let (_, inner) = row_width(width);
                 let layout = app.table_layout(inner);
                 let texts = placed_in(results(&app, width), Size::new(width, 500.0));
                 let (titles, rest) = texts.split_at(layout.cells.len());
@@ -412,7 +412,7 @@ mod tests {
     fn a_right_click_on_a_title_is_about_its_column_and_elsewhere_about_the_table() {
         let right = mouse::Event::ButtonPressed(mouse::Button::Right);
         let app = table_window(Table::default(), 1000.0);
-        let layout = app.table_layout(row_width(1000.0, app.content_max()).1);
+        let layout = app.table_layout(row_width(1000.0).1);
         let asked = |x: f32| match pointer(&app, &[(right, Point::new(x, 9.0))])[..] {
             [Message::HeaderMenu(column)] => column,
             ref other => panic!("at {x}: {other:?}"),
@@ -515,7 +515,7 @@ mod tests {
                 let mut app = touch_window(table, size, text);
                 app.order = Order::by(Column::Size);
                 let made = format!("{width}, {text}, {:?}", app.table.columns);
-                let layout = app.table_layout(row_width(width, app.content_max()).1);
+                let layout = app.table_layout(row_width(width).1);
                 let texts = placed_in(results(&app, width), size);
                 let (titles, rest) = texts.split_at(layout.cells.len());
                 let head = tk::sizes().header;
@@ -587,7 +587,7 @@ mod tests {
     #[test]
     fn a_tap_on_a_tablet_s_title_orders_by_it_and_a_finger_held_there_opens_its_menu() {
         let mut app = touch_window(Table::default(), Size::new(1280.0, 800.0), 1.0);
-        let layout = app.table_layout(row_width(1280.0, app.content_max()).1);
+        let layout = app.table_layout(row_width(1280.0).1);
         let at = |x: f32| Point::new(left(&app) + x, 40.0);
         let places: Vec<(Point, Column)> = layout
             .cells

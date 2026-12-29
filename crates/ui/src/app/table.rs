@@ -23,9 +23,9 @@ impl App {
         self.table.solve(self.widths(), &to).scaled(table_unit())
     }
 
-    /// The widest a row's content gets.
-    pub(crate) fn content_max(&self) -> f32 {
-        (self.table.content_max(self.kept) * table_unit()).round()
+    /// The room in which a row's content has plenty (`Table::plenty`).
+    pub(crate) fn plenty(&self) -> f32 {
+        (self.table.plenty(self.kept) * table_unit()).round()
     }
 
     /// This window's widths as they show: while a line between two is dragged, what that makes
@@ -69,7 +69,7 @@ impl App {
 
     /// What this window lays the table out for now.
     pub(crate) fn fitting_now(&self) -> Fitting {
-        self.fitting(view::row_width(self.list_width(), self.content_max()).1)
+        self.fitting(view::row_width(self.list_width()).1)
     }
 
     /// The table as this window shows it now, in its own pixels (`table_unit`).
@@ -152,8 +152,9 @@ impl App {
 
     /// The table with `change` made to what this window shows now.
     ///
-    /// The room is that of the table as it is: a column more only widens it where every column
-    /// has room already (`Table::content_max`), so none is seated otherwise than it would be.
+    /// The room is that of the table as it is. A column more or less may change it, where the
+    /// preview has the width it starts with, but only where every column has room already
+    /// (`Table::plenty`), so none is seated otherwise than it would be.
     fn changed(&self, change: Change) -> Table {
         let to = self.fitting_now();
         let widths = &self.table_pane().widths;

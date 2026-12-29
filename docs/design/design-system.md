@@ -166,9 +166,10 @@ Every gap and padding is one of these steps, or a named size such as `row-pad`.
 | `row-pad` | 10 | Inside a row, left and right |
 | `menu-w` | 360 | The actions menu |
 
-Layout widths: row content stops at `content-max` (1100, which the size of the text makes 1283), and
-further out by what the columns past those of a new table need. The preview pane is `pane` (420)
-wide, can be dragged down to `pane-min` (300), is on by default from `preview-from` (1200), and lies
+Layout widths: the results table fills its list, and Name and Folder share the room its other columns
+leave. A line of the first view stops at `content-max` (1100, which the size of the text makes
+1283). The preview pane is `pane` (420) wide, or what the window has past a list of `content-max`,
+which grows by what the columns past those of a new table need. It can be dragged down to `pane-min` (300), is on by default from `preview-from` (1200), and lies
 over the list under `narrow` (900). In a line of the first view or of an archive's preview that holds
 the folder too, and in a phone's row of one line, the name gets at most `name-share` (60%). Where that
 would leave the folder under `folder-min` (120), the name comes first: the phone's row drops the
