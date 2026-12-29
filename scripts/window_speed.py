@@ -290,6 +290,7 @@ class Session:
         self.left_alone()
         self.part('idle, results', lambda: time.sleep(1.5))
         self.part('arrow keys', lambda: self.key(*['Down'] * 10))
+        self.left_alone()
         self.part('pointer over rows', lambda: [(over(200 + 40 * i), time.sleep(0.1))
                                                 for i in range(10)])
         self.part('wheel', lambda: [(self.x('click', 5), time.sleep(0.1)) for _ in range(10)])
