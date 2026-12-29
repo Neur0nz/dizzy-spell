@@ -291,6 +291,10 @@ class Session:
         self.part('idle, results', lambda: time.sleep(1.5))
         self.part('arrow keys', lambda: self.key(*['Down'] * 10))
         self.left_alone()
+        # A reading that said the same as the one before put the window's view away without a
+        # frame (`parked` in vendor/iced_winit); the first event after it builds the view again.
+        over(180)
+        self.listener.rest('pointer')
         self.part('pointer over rows', lambda: [(over(200 + 40 * i), time.sleep(0.1))
                                                 for i in range(10)])
         self.part('wheel', lambda: [(self.x('click', 5), time.sleep(0.1)) for _ in range(10)])
