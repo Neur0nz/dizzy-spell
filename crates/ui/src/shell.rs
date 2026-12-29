@@ -1641,12 +1641,12 @@ impl Shell {
                 },
             ));
         }
-        // Only while the full window shows its use in the bottom bar: a reading every few
-        // seconds (usage.rs).
+        // Only while the full window shows its use in the bottom bar and is not left alone: a
+        // reading every few seconds (usage.rs).
         if self
             .full
             .as_ref()
-            .is_some_and(|(_, a)| crate::usage::shows(a))
+            .is_some_and(|(_, a)| crate::usage::reads(a))
         {
             all.push(iced::time::every(crate::usage::EVERY).map(|_| Msg::Usage));
         }

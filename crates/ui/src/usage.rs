@@ -1,7 +1,8 @@
 //! The app's own use of the machine, for the bottom bar: its memory, the saved index on disk,
 //! and its share of the processor.
 //!
-//! Sampled every `EVERY` while the full window shows the readout. A sample reads two process
+//! Sampled every `EVERY` while the full window shows the readout and something happens in it, and
+//! `QUIET` times more: a window left alone then neither wakes nor draws (`reads`). A sample reads two process
 //! counters (on Linux `/proc/self/status` and `getrusage`, on Windows two kernel32 calls). The
 //! disk figure lists the save folder, whose drive may be asleep: that is done off the window's
 //! thread (`App::sample_usage`), when the index changed, at most every `DISK_EVERY`, and once
@@ -11,6 +12,12 @@ use std::time::{Duration, Instant};
 
 /// How often the readout refreshes.
 pub const EVERY: Duration = Duration::from_secs(3);
+/// How many readings are taken after the last thing that happened: the last of them are of a
+/// time when nothing did.
+pub const QUIET: u8 = 4;
+/// A share of the processor, in percent, that says the app is at work though its window hears
+/// nothing of it: the readings go on.
+const BUSY: f32 = 1.0;
 /// How often the save folder is listed again.
 const DISK_EVERY: Duration = Duration::from_secs(30);
 /// How long after it the save folder is listed once more though the index did not change since:
@@ -122,6 +129,12 @@ pub fn shows(app: &crate::App) -> bool {
     app.show_usage && !app.summon && !app.narrow()
 }
 
+/// Whether to go on taking readings for the readout.
+pub fn reads(app: &crate::App) -> bool {
+    let busy = |u: Usage| u.cpu.is_some_and(|share| share >= BUSY);
+    shows(app) && (app.usage_left > 0 || app.usage.is_some_and(busy))
+}
+
 /// The readout as the full window's bottom bars show it (the list's and the settings
 /// screen's), quiet, with what it counts in a tooltip; `None` while it is hidden (`shows`).
 pub(crate) fn readout(app: &crate::App) -> Option<iced::Element<'_, crate::Message>> {
@@ -210,6 +223,32 @@ mod tests {
         app.width = crate::tokens::NARROW;
         let _ = app.update(crate::Message::SampleUsage);
         assert!(app.usage.is_some());
+    }
+
+    #[test]
+    fn a_window_left_alone_is_read_a_few_times_more() {
+        let mut app = crate::App::blank(engine::Engine::new(Vec::new()));
+        app.width = crate::tokens::NARROW;
+        let read = |app: &mut crate::App, cpu| {
+            let _ = app.update(crate::Message::SampleUsage);
+            app.usage.as_mut().unwrap().cpu = Some(cpu);
+        };
+        for _ in 0..QUIET {
+            assert!(reads(&app));
+            read(&mut app, 0.2);
+        }
+        assert!(!reads(&app));
+        // The first after a pause has no share of its own and keeps that one's.
+        app.sampler.reset();
+        let _ = app.update(crate::Message::SampleUsage);
+        assert_eq!(app.usage.unwrap().cpu, Some(0.2));
+        // At work with nothing said to the window.
+        read(&mut app, 30.0);
+        assert!(reads(&app));
+        read(&mut app, 0.0);
+        assert!(!reads(&app));
+        let _ = app.update(crate::Message::CloseMenu);
+        assert!(reads(&app));
     }
 
     #[test]
