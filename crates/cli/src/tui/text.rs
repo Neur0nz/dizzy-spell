@@ -231,7 +231,7 @@ mod tests {
         let s: String = [a, b, '/', b, c, '/', 'x'].iter().collect();
         let want: String = [b, a, '/', c, b, '/', 'x'].iter().collect();
         assert_eq!(folder(&s, 40), want);
-        assert_eq!(folder("Documents/Reports/2026", 12), "…/2026");
+        assert_eq!(folder("Documents/Reports/2026", 17), "Documents/…/2026");
     }
 
     #[test]

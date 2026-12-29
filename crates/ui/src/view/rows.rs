@@ -683,8 +683,8 @@ pub(crate) fn natural_width(item: &Item, chip: bool, c: &Cell, layout: &Layout) 
     }
 }
 
-/// Where `item` is, cut to fit `room`: a folder keeps its end, and what a page of the system's
-/// settings says there, a sentence, its start.
+/// Where `item` is, cut to fit `room`: a folder keeps its top folders and its last, and what a
+/// page of the system's settings says there, a sentence, its start.
 fn place_label<'a>(t: Tokens, item: &'a Item, room: f32, ink: Color) -> El<'a> {
     if !item.page {
         return folder_label(t, &item.folder, room, ink);
@@ -1501,7 +1501,7 @@ mod tests {
         // (Texts with a match in them do not say where they are: the name is at the row's start and
         // the quote under it.)
         let texts = live.texts();
-        let mut folders = texts.iter().filter(|(s, _)| s.starts_with("…/"));
+        let mut folders = texts.iter().filter(|(s, _)| s.contains("/…/"));
         let [first, second] = [(); 2].map(|()| folders.next().unwrap().1);
         let (_, size) = texts.iter().find(|(s, _)| s.ends_with("KB")).unwrap();
         let under = second.y + second.height + 10.0;
@@ -1535,7 +1535,7 @@ mod tests {
         let mut live = Live::new(app);
         live.settle();
         let texts = live.texts();
-        let (_, at) = texts.iter().find(|(s, _)| s.starts_with("…/")).unwrap();
+        let (_, at) = texts.iter().find(|(s, _)| s.contains("/…/")).unwrap();
         let (x, y) = (at.x + 10.0, at.center_y());
         let key = iced::keyboard::Event::KeyPressed {
             key: iced::keyboard::Key::Character("a".into()),
@@ -1767,7 +1767,7 @@ mod tests {
                 1.0,
                 [
                     (near, 64.0, 40.3),
-                    ("…/Quarterly/Reports/Published/Final", 64.0, 104.3),
+                    ("/home/ada/Documents/Finance/…/Final", 64.0, 104.3),
                 ],
                 [(245.6, 18.8), (245.6, 82.8)],
             ),
@@ -1784,7 +1784,7 @@ mod tests {
                 1.0,
                 [
                     ("…/ada/Documents", 64.0, 40.3),
-                    ("…/Published/Final", 64.0, 104.3),
+                    ("/home/ada/…/Final", 64.0, 104.3),
                 ],
                 [(205.6, 40.3), (205.6, 104.3)],
             ),
@@ -1793,8 +1793,8 @@ mod tests {
                 900.0,
                 1.3,
                 [
-                    ("…/ada/Documents", 64.0, 46.7),
-                    ("…/Published/Final", 64.0, 122.7),
+                    ("/home/…/Documents", 64.0, 46.7),
+                    ("/home/ada/…/Final", 64.0, 122.7),
                 ],
                 [(268.9, 46.7), (268.9, 122.7)],
             ),
@@ -1812,7 +1812,7 @@ mod tests {
                 1.0,
                 [
                     (near, 130.2, 16.9),
-                    ("…/Quarterly/Reports/Published/Final", 420.8, 56.9),
+                    ("/home/ada/Documents/…/Final", 420.8, 56.9),
                 ],
                 [(725.6, 16.9), (725.6, 56.9)],
             ),
