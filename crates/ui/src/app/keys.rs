@@ -163,6 +163,14 @@ impl App {
         })
     }
 
+    /// Close the menu, and do what `key` does to what the menu was about.
+    fn press_for_menu(&mut self, key: Press) -> Task<Message> {
+        let listed = self.listed.clone();
+        let close = self.close_menu();
+        let done = self.done_to(listed, |app| app.press(key));
+        Task::batch([close, done])
+    }
+
     pub(crate) fn press(&mut self, key: Press) -> Task<Message> {
         let finding = self.menu.is_none() && self.finding.as_ref().is_some_and(|f| f.focused);
         let key = match key {
@@ -250,8 +258,7 @@ impl App {
                 // The menu is of what these take away.
                 Press::Delete | Press::ShiftDelete => {
                     if m.kind == MenuKind::Item && self.deleting.is_none() {
-                        let close = self.close_menu();
-                        return Task::batch([close, self.press(key)]);
+                        return self.press_for_menu(key);
                     }
                 }
                 Press::CtrlF if m.kind == MenuKind::Filter => return self.close_menu(),
@@ -278,8 +285,7 @@ impl App {
                 | Press::CtrlShiftD
                 | Press::CtrlShiftP
                 | Press::CtrlO => {
-                    let close = self.close_menu();
-                    return Task::batch([close, self.press(key)]);
+                    return self.press_for_menu(key);
                 }
             }
             return Task::none();

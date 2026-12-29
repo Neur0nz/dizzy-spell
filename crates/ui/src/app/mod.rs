@@ -220,6 +220,8 @@ impl App {
             sheet_back: None,
             pointer: None,
             menu_waits: None,
+            listed: None,
+            in_listing: false,
             first: FirstView {
                 saved: store::default_saved(),
                 ..FirstView::default()
@@ -500,6 +502,8 @@ impl App {
             Message::Click(i) => return self.click(i),
             Message::TopClick(k) => return self.click_top(k),
             Message::TopMenu(k) => return self.menu_for_top(k),
+            Message::ListedClick(path, dir) => return self.click_listed(&path, dir),
+            Message::ListedMenu(path, dir) => return self.menu_for_listed(&path, dir),
             Message::ToggleCopies(i) => return self.toggle_copies(i),
             Message::Copies {
                 seq,
@@ -551,6 +555,15 @@ impl App {
                 return Task::done(Message::Shell(set));
             }
             Message::Key(key) => return self.press(key),
+            Message::Open
+            | Message::Reveal
+            | Message::CopyPath
+            | Message::CopyName
+            | Message::Act(_)
+                if self.listed.is_some() =>
+            {
+                return self.act_on_subject(message)
+            }
             Message::Open if self.home() => return self.activate_home(),
             Message::Open if self.on_lead() => return self.use_lead(),
             Message::CopyPath if self.on_lead() => return self.copy_lead(),
@@ -574,9 +587,9 @@ impl App {
             | Message::Reveal
             | Message::CopyPath
             | Message::CopyName
-            | Message::Act(_) => return self.act_on_selected(message),
+            | Message::Act(_) => return self.act_on_subject(message),
             Message::ToBin | Message::AskDelete => {
-                if let Some(row) = self.selected_item().map(|i| i.row.clone()) {
+                if let Some(row) = self.subject().map(|i| i.row.clone()) {
                     return match message {
                         Message::ToBin => self.take_away(row, false),
                         _ => self.ask_delete(row, None),
