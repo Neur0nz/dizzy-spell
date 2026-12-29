@@ -118,7 +118,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn the_settings_key_is_the_one_earlier_releases_took() {
-        use crate::settings::Place;
+        use crate::settings::{Attributes, Place};
         let s = IndexSettings {
             places: vec![
                 Place::index("/a"),
@@ -127,6 +127,7 @@ mod tests {
                 Place::leave_out("/b"),
             ],
             share_rescan_hours: 3,
+            attributes: Attributes::NONE,
             ..IndexSettings::default()
         };
         let skip = [PathBuf::from("/store")];
@@ -138,7 +139,11 @@ mod tests {
         let roots = [PathBuf::from("/a"), PathBuf::from("/c")];
         let key = settings_key(&s, &skip, &rules(&s, &roots));
         assert_eq!(key, 0xe5a99e003f15a6a1);
-        let d = IndexSettings::default();
+        // What was the default then.
+        let d = IndexSettings {
+            attributes: Attributes::NONE,
+            ..IndexSettings::default()
+        };
         assert_eq!(
             settings_key(&d, &[], &Rules::new(&[], &d)),
             0xbf9bfcf85e3cdc35

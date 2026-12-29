@@ -35,7 +35,7 @@ impl App {
             AnswerSums(true),
             RunCommands(true),
             FindPages(true),
-            ShowUsage(false),
+            ShowUsage(true),
             Memory(Default::default()),
             // Changes not applied yet go first, so that the folders stay as they are in use.
             Edit(Discard),
@@ -558,7 +558,7 @@ mod tests {
             Message::Settings(Msg::AnswerSums(false)),
             Message::Settings(Msg::RunCommands(false)),
             Message::Settings(Msg::FindPages(false)),
-            Message::Settings(Msg::ShowUsage(true)),
+            Message::Settings(Msg::ShowUsage(false)),
             Message::Settings(Msg::Memory(engine::MemorySettings {
                 limit: engine::MemoryLimit::Bytes(2 << 30),
                 profile: engine::Profile::RowsOnDisk,
@@ -614,7 +614,7 @@ mod tests {
         assert_eq!(engine.settings(), defaults);
         assert_eq!(app.settings.draft, defaults);
         assert_eq!(engine.memory_settings(), Default::default());
-        assert!(!engine.match_accents() && !app.merge_copies && !app.show_usage);
+        assert!(!engine.match_accents() && !app.merge_copies && app.show_usage);
         assert!(app.answer_sums && app.run_commands && app.find_pages);
         assert!(!app.keyboards.two_layouts && motion::wanted());
         assert_eq!(app.pane_width, None);

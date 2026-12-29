@@ -175,7 +175,7 @@ impl App {
             standing: pane::Standing::default(),
             pane_width: None,
             pane_drag: None,
-            show_usage: false,
+            show_usage: true,
             merge_copies: false,
             answer_sums: true,
             run_commands: true,
@@ -189,6 +189,7 @@ impl App {
             group: known::Group::default(),
             usage: None,
             sampler: usage::Sampler::default(),
+            usage_left: usage::QUIET,
             notice: None,
             notice_seq: 0,
             motion: motion::Motion::default(),
@@ -353,6 +354,9 @@ impl App {
     /// Takes `message`, and notes in `changed` where what it changed shows.
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let shows = message.shows();
+        if !matches!(message, Message::SampleUsage | Message::IndexDisk(..)) {
+            self.usage_left = usage::QUIET;
+        }
         let old = self.is_old_news(&message);
         // One message may have others handled in turn, each of which speaks for itself.
         let around = std::mem::take(&mut self.same);
@@ -797,10 +801,20 @@ impl App {
             Message::StatusRefresh => return self.refresh_status(),
             Message::PlaceCounts(c) => self.counted.came(c, Instant::now()),
             Message::SampleUsage => {
-                if self.show_usage {
-                    return self.sample_usage();
+                if !usage::shows(self) {
+                    return self.same();
                 }
-                return self.same();
+                self.usage_left = self.usage_left.saturating_sub(1);
+                let before = self.usage;
+                let task = self.sample_usage();
+                // The first reading after a pause has no share yet: the last one stays till then.
+                if let (Some(now), Some(before)) = (&mut self.usage, before) {
+                    now.cpu = now.cpu.or(before.cpu);
+                }
+                if self.usage.as_ref().map(usage::words) == before.as_ref().map(usage::words) {
+                    let _ = self.same();
+                }
+                return task;
             }
             Message::Kept { seq } => {
                 if seq == self.seq {

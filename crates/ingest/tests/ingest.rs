@@ -1117,7 +1117,9 @@ fn bases_keep_the_attributes_the_walk_read() {
     assert_eq!(b[&b"a"[..]].1.flags, 0);
 
     // With every attribute off the walk reads none, and the base keeps none.
-    let plain = walk(&roots, &WalkOptions::default()).unwrap();
+    let mut off = WalkOptions::default();
+    off.settings.attributes = ingest::Attributes::NONE;
+    let plain = walk(&roots, &off).unwrap();
     assert!(plain.extra().is_empty());
     let base = plain.build(&BuildOptions::default()).unwrap();
     assert_eq!(base.attrs(), AttrSet::EMPTY);

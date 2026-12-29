@@ -306,8 +306,8 @@ mod tests {
         std::fs::write(d.path().join("a/b/f"), b"1").unwrap();
         std::fs::write(d.path().join(".g"), b"1").unwrap();
 
-        let off = walk_with(d.path(), Attributes::default());
-        let always = Attributes::default().set();
+        let off = walk_with(d.path(), Attributes::NONE);
+        let always = Attributes::NONE.set();
         assert_eq!(off.wanted(), always);
         assert_eq!(off.extras.len(), off.extras.flags.len());
         assert_eq!(off.extras.flags.is_empty(), always.is_empty());
@@ -317,7 +317,7 @@ mod tests {
             d.path(),
             Attributes {
                 flags: true,
-                ..Attributes::default()
+                ..Attributes::NONE
             },
         );
         assert_eq!(flags.wanted(), AttrSet::FLAGS.union(always));

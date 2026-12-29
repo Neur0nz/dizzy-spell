@@ -268,6 +268,12 @@ class Session:
         self.alive()
         self.marks.append((name, begin, time.monotonic()))
 
+    def left_alone(self):
+        """Wait out the readings of the app's own use that follow the last thing that happened
+        (`EVERY` and `QUIET` in crates/ui/src/usage.rs): after them, nothing at all may."""
+        time.sleep(3 * 4 + 1)
+        self.listener.rest('left alone')
+
     def play(self):
         main = self.window('^Dizzy Spell$')
         self.x('windowmove', main, 0, 0)
@@ -278,14 +284,18 @@ class Session:
         self.listener.rest('start')
         over = lambda y: self.x('mousemove', 300, y)
 
+        self.left_alone()
         self.part('idle, first view', lambda: time.sleep(1.5))
         self.part('type', lambda: self.key(*'report'))
+        self.left_alone()
         self.part('idle, results', lambda: time.sleep(1.5))
         self.part('arrow keys', lambda: self.key(*['Down'] * 10))
+        self.left_alone()
         self.part('pointer over rows', lambda: [(over(200 + 40 * i), time.sleep(0.1))
                                                 for i in range(10)])
         self.part('wheel', lambda: [(self.x('click', 5), time.sleep(0.1)) for _ in range(10)])
         self.part('open actions menu', lambda: self.key('ctrl+k'))
+        self.left_alone()
         self.part('idle, menu', lambda: time.sleep(1.5))
         self.part('close actions menu', lambda: self.key('Escape'))
         self.part('open settings', lambda: self.key('ctrl+comma'))
