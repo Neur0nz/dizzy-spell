@@ -844,4 +844,45 @@ mod tests {
         assert_eq!(span(&e, 40.0, 50.0), (3, 3));
         assert_eq!(span(&[0.0], 0.0, 1.0), (0, 0));
     }
+
+    /// How many dark pixels a sheet has whose one cell holds `words`, aligned to `side`.
+    fn ink_of(words: &str, side: text::Alignment) -> usize {
+        use iced::advanced::{layout::Limits, renderer::Headless, renderer::Style, widget::Tree};
+
+        let crate::preview::Body::Sheet(sheet) = crate::view::testing::sheet_body(words) else {
+            unreachable!()
+        };
+        let mut drawn = sheet.drawn.clone();
+        drawn.cells[0].align_x = side;
+        let find = crate::found::Find::default();
+        let mut el: Element<'_, crate::Message> =
+            grid(&drawn, crate::tokens::LIGHT, Marking::of(&find)).into();
+        let mut r = crate::view::testing::renderer();
+        let mut tree = Tree::new(el.as_widget());
+        let size = Size::new(300.0, 100.0);
+        let limits = Limits::new(Size::ZERO, size);
+        let node = el.as_widget_mut().layout(&mut tree, &r, &limits);
+        el.as_widget().draw(
+            &tree,
+            &mut r,
+            &iced::Theme::Light,
+            &Style::default(),
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &Rectangle::new(Point::ORIGIN, size),
+        );
+        let pixels = r.screenshot(Size::new(300, 100), 1.0, Color::WHITE);
+        let dark = |p: &&[u8]| p[..3].iter().all(|&c| c < 110);
+        pixels.chunks(4).filter(dark).count()
+    }
+
+    #[test]
+    fn a_hebrew_cell_is_drawn_whatever_side_it_is_aligned_to() {
+        use text::Alignment::{Center, Left, Right};
+        for side in [Left, Center, Right] {
+            let blank = ink_of(" ", side);
+            let hebrew = ink_of("\u{5e9}\u{5dc}\u{5d5}\u{5dd}", side);
+            assert!(hebrew > blank + 20, "{side:?}: {hebrew} against {blank}");
+        }
+    }
 }

@@ -423,7 +423,9 @@ pub fn align(
 
             needs_relayout = true;
         } else if let Some(line) = buffer.lines.first_mut() {
-            needs_relayout = line.set_align(None);
+            // `|=` as in iced 0.15 (dizzy-spell patch): with `=`, a line that runs right to left
+            // stayed at the far end of its bounds.
+            needs_relayout |= line.set_align(None);
         }
     }
 
