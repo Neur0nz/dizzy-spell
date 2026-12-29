@@ -1,5 +1,6 @@
 //! The first view, the welcome, and the banners over the list.
 
+use super::results::BESIDE_ROWS;
 use super::rows::NAME_ROOM_EMS;
 use super::*;
 use iced::widget::column;
@@ -27,11 +28,17 @@ const HINT_PAD: Padding = Padding {
     left: tk::ROW_PAD,
 };
 
+/// The width of a line, and of its content, in a window `width` wide. The lines have no columns
+/// to widen, so they stop at `tk::content_max`, where their times are still near the names.
+fn line_width(width: f32) -> (f32, f32) {
+    row_width(width.min(tk::content_max() + BESIDE_ROWS))
+}
+
 /// The first view: suggested entries, the last opened, then saved filters. Enter uses the
 /// highlighted line; typing searches.
 pub(crate) fn home(app: &App, width: f32) -> El<'_> {
     let t = app.tokens;
-    let (row_w, inner) = row_width(width, tk::content_max());
+    let (row_w, inner) = line_width(width);
     // On a touch screen no line is highlighted: a tap uses the line it lands on.
     let at = app
         .home_line()
@@ -564,7 +571,7 @@ mod tests {
                 latest: false,
             };
             app.first.suggested = (0..3).map(day).collect();
-            let (_, inner) = row_width(width, tk::content_max());
+            let (_, inner) = line_width(width);
             let end = tk::LIST_PAD + tk::ROW_PAD + inner;
             let texts = placed_in(view(&app), Size::new(width, 700.0));
             for i in 0..3 {

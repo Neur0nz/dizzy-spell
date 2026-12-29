@@ -473,10 +473,11 @@ impl Table {
         shown
     }
 
-    /// The widest a row's content gets, with the optional attributes `kept` in the index. What
-    /// the columns need past those of a new table comes on top of `tk::CONTENT_MAX`, so that in a
-    /// wide window they take nothing from the others.
-    pub fn content_max(&self, kept: AttrSet) -> f32 {
+    /// The room in which a row's content has plenty, with the optional attributes `kept` in the
+    /// index: a preview beside the list takes what the window has past it, until the person gives
+    /// it a width. What the columns need past those of a new table comes on top of
+    /// `tk::CONTENT_MAX`, so that beside a preview too they take nothing from the others.
+    pub fn plenty(&self, kept: AttrSet) -> f32 {
         let columns = self.columns.iter().copied();
         let columns: Vec<Column> = columns.filter(|&c| indexed(c, kept)).collect();
         let more = need(&columns, false) - need(&AT_FIRST, false);
@@ -914,27 +915,20 @@ mod tests {
     }
 
     #[test]
-    fn a_table_of_more_columns_may_get_as_much_wider_as_they_need() {
+    fn a_table_of_more_columns_has_plenty_with_as_much_more_as_they_need() {
         let mut table = Table::default();
-        assert_eq!(table.content_max(every()), tk::CONTENT_MAX);
+        assert_eq!(table.plenty(every()), tk::CONTENT_MAX);
         table.columns.push(Type);
-        assert_eq!(table.content_max(every()), tk::CONTENT_MAX + 24.0 + 100.0);
+        assert_eq!(table.plenty(every()), tk::CONTENT_MAX + 24.0 + 100.0);
         table.columns.push(Extension);
-        assert_eq!(
-            table.content_max(every()),
-            tk::CONTENT_MAX + 124.0 + 12.0 + 76.0
-        );
+        assert_eq!(table.plenty(every()), tk::CONTENT_MAX + 124.0 + 12.0 + 76.0);
         table.columns.truncate(2);
-        assert_eq!(
-            table.content_max(every()),
-            tk::CONTENT_MAX,
-            "never narrower"
-        );
+        assert_eq!(table.plenty(every()), tk::CONTENT_MAX, "never narrower");
         // A column the index lacks does not show, and needs no room.
         let mut table = Table::default();
         table.columns.push(Owner);
-        assert!(table.content_max(every()) > tk::CONTENT_MAX);
-        assert_eq!(table.content_max(AttrSet::EMPTY), tk::CONTENT_MAX);
+        assert!(table.plenty(every()) > tk::CONTENT_MAX);
+        assert_eq!(table.plenty(AttrSet::EMPTY), tk::CONTENT_MAX);
     }
 
     proptest! {

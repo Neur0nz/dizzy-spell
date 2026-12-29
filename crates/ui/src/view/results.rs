@@ -6,16 +6,19 @@ use crate::slots::Slots;
 use iced::widget::column;
 use iced::Point;
 
-/// The widest the list gets: its widest row and the room beside it.
-pub(crate) fn list_max(app: &App) -> f32 {
-    app.content_max() + 2.0 * tk::LIST_PAD + styles::THUMB
+/// What a list has beside its rows: `LIST_PAD` on the left, and `LIST_PAD` plus the scrollbar's
+/// lane (`styles::THUMB`) on the right.
+pub(crate) const BESIDE_ROWS: f32 = 2.0 * tk::LIST_PAD + styles::THUMB;
+
+/// How wide the list is where its rows have plenty of room (`Table::plenty`).
+pub(crate) fn list_plenty(app: &App) -> f32 {
+    app.plenty() + BESIDE_ROWS
 }
 
-/// The width of a row, and of its content inside `ROW_PAD`, in a list `width` wide. The list
-/// keeps `LIST_PAD` on the left and `LIST_PAD` plus the scrollbar's lane (`styles::THUMB`) on the
-/// right, and its rows stop at `most`.
-pub(crate) fn row_width(width: f32, most: f32) -> (f32, f32) {
-    let row_w = (width - 2.0 * tk::LIST_PAD - styles::THUMB).clamp(0.0, most);
+/// The width of a row, and of its content inside `ROW_PAD`, in a list `width` wide,
+/// which its rows fill.
+pub(crate) fn row_width(width: f32) -> (f32, f32) {
+    let row_w = (width - BESIDE_ROWS).max(0.0);
     (row_w, (row_w - 2.0 * tk::ROW_PAD).max(0.0))
 }
 
@@ -34,7 +37,7 @@ pub(crate) fn row_width(width: f32, most: f32) -> (f32, f32) {
 /// a block in the next had every row's text shaped again.
 pub(crate) fn results(app: &App, width: f32) -> El<'_> {
     // The columns, laid out once for the header and all the rows.
-    let (row_w, inner) = row_width(width, app.content_max());
+    let (row_w, inner) = row_width(width);
     let look = Look::of(app, inner);
     let cells = look.cells().filter(|_| app.header_shows());
     // With no list to scroll with, they stand over what says so.
@@ -964,7 +967,7 @@ mod tests {
                     let made = format!("row {i} at {h}, {drag:?}, {width} wide");
                     assert_eq!((row.y, row.height), place, "{made}");
                 }
-                let (row_w, inner) = row_width(width, app.content_max());
+                let (row_w, inner) = row_width(width);
                 let look = Look::of(&app, inner);
                 let top = lay(top_hits(&app, &look, row_w, inner).unwrap(), width);
                 assert_eq!(top.children()[1].size().height, h, "the top hit");
