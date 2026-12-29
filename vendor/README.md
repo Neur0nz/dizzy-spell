@@ -6,7 +6,7 @@ the published crate, as a diff to carry to the next version; this page says why.
 
 | Crate | From | For | Remove it when |
 |---|---|---|---|
-| [`iced_graphics`](#iced_graphics) | 0.14.0 | Hebrew and mixed-direction text, how glyphs are placed and drawn, fonts loaded when needed, exact redraws | the UI moves to iced 0.15, whose text input is built on cosmic-text's own editor and places the caret with bidi in mind; check the other changes against it |
+| [`iced_graphics`](#iced_graphics) | 0.14.0 | Hebrew and mixed-direction text, how glyphs are placed and drawn, fonts loaded when needed, exact redraws | iced places the caret by a glyph's direction (0.15's development version of December 2026 still adds up widths from the left, which is wrong in Hebrew) and does the other changes below |
 | [`iced_winit`](#iced_winit) | 0.14.1 | Android, screen readers, hidden windows, fewer frames, freeze log | iced has an Android entry point, a way in for a screen reader and a say in which windows draw |
 | [`iced_wgpu`](#iced_wgpu) | 0.14.0 | less GPU memory, a limit on how long a graphics driver may take to start, going on when the graphics card is lost | iced makes the atlas size a setting or starts it small, and falls back from a driver that hangs |
 | [`iced_tiny_skia`](#iced_tiny_skia) | 0.14.1 | the software renderer's speed | iced's software renderer does the same |
@@ -42,6 +42,9 @@ Two more are not crates and are not changed: [`tesseract`](#tesseract-and-lepton
   which the window bundles for its dark theme (`crates/ui/src/fonts.rs`). cosmic-text matches a
   fallback font (Plex Sans Hebrew) only at the exact weight asked for, and iced's `Weight` has
   no 450 of its own.
+- `src/text.rs`, `align`: a single line that runs right to left and is given a side to align to is
+  laid out again at its own width. Upstream left it at the far end of its bounds, so the Hebrew
+  cells of a sheet were blank. Fixed in iced 0.15 (39d4b226).
 - System fonts are loaded only when text needs them (`crates/ui/src/fonts.rs`). In
   `src/text.rs`, `font_system()` no longer reads every installed font at start (cosmic-text's
   `FontSystem::new` does, on the window's thread): it starts with iced's own fonts and the
