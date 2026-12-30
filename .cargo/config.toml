@@ -1,0 +1,5 @@
+# Windows' programs hold Microsoft's C and C++ runtime themselves. Otherwise they need
+# VCRUNTIME140.dll and MSVCP140.dll, which a fresh Windows does not have. The `cc` crate reads the
+# same setting, so Tesseract is built to match. A RUSTFLAGS variable replaces this.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

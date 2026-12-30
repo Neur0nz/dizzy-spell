@@ -11,6 +11,15 @@ download: its release was locked before the files were attached. 0.5.1 is the sa
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-30
+
+Dizzy Spell starts on a Windows PC that does not have Microsoft's Visual C++ runtime.
+
+### Fixed
+- On a freshly set up Windows, the app and the `dizzy` command could fail to start because
+  VCRUNTIME140.dll or MSVCP140.dll was missing. What they need is now built in, so nothing else has to
+  be installed (#72).
+
 ## [0.11.0] - 2026-12-30
 
 A folder's preview opens files and has the right-click menu, the results use the whole width of the
@@ -395,7 +404,8 @@ voidtools Everything, with no admin rights, no installer and no service.
 - **Indexing settings:** folders to skip by name or path, and how unreadable folders are
   reported, saved and applied without a restart.
 
-[Unreleased]: https://github.com/Neur0nz/dizzy-spell/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/Neur0nz/dizzy-spell/compare/v0.11.1...HEAD
+[0.11.1]: https://github.com/Neur0nz/dizzy-spell/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/Neur0nz/dizzy-spell/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/Neur0nz/dizzy-spell/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/Neur0nz/dizzy-spell/compare/v0.8.0...v0.9.0
