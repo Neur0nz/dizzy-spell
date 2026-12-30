@@ -9,6 +9,7 @@ on:
       - "crates/ocr/**"
       - "vendor/tesseract/**"
       - "vendor/leptonica/**"
+      - ".cargo/config.toml"
       - ".github/workflows/ocr.yml"
 
 permissions:
