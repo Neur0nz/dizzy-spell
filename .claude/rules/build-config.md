@@ -1,6 +1,7 @@
 ---
 paths:
   - "Cargo.toml"
+  - ".cargo/config.toml"
   - "rust-toolchain.toml"
   - ".config/nextest.toml"
   - "scripts/check.py"

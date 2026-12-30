@@ -26,6 +26,12 @@ $data = Join-Path $env:LOCALAPPDATA 'dizzy-spell'
 $p = Start-Process $Setup -ArgumentList '--silent' -PassThru -Wait
 Need 'the installer ends well' ($p.ExitCode -eq 0)
 Wait-For 'the programs are there' 30 { (Test-Path "$bin\dizzy-spell.exe") -and (Test-Path "$bin\dizzy.exe") }
+# This machine may have Microsoft's C++ runtime where a fresh Windows does not (.cargo/config.toml).
+foreach ($exe in 'dizzy-spell.exe', 'dizzy.exe') {
+    $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$bin\$exe"))
+    $dlls = [regex]::Matches($text, '(?i)(vcruntime|msvcp)\d+\w*\.dll').Value | Sort-Object -Unique
+    Need "$exe needs no C++ runtime installed (it names: $dlls)" (-not $dlls)
+}
 $said = & "$bin\dizzy.exe" --version
 Need "dizzy says $Version (it says '$said')" ($said -eq "dizzy $Version")
 Need 'its folder is on the PATH' ((UserPath).Split(';') -contains $bin)
