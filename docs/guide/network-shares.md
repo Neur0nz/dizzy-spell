@@ -33,12 +33,13 @@ offline. The status panel says when a share was taken from another computer's li
 
 It is off until you turn it on, at each computer. **The list is a file on the share, so anyone who
 can open the share can read the names, sizes and dates of everything you can see there**, also in
-folders they cannot open themselves. It is in the hidden folder `.dizzy-spell-shared`, which goes
-when the computer that wrote it has the setting turned off. You need to be allowed to write on the
-share. Where you can only read, another computer's list still gives you the first index, and after
-that your computer reads the share itself.
+folders they cannot open themselves. It is in the hidden folder `.dizzy-spell-shared`. The computer
+that wrote it takes it away when you turn the setting off there or stop indexing the share, or, if
+the share is out of reach then, when Dizzy Spell next starts with the share there. You need to be
+allowed to write on the share. Where you can only read, another computer's list still gives you the
+first index, and after that your computer reads the share itself.
 
 Computers share a list only when theirs would be the same: both on Windows or both on Linux, with
-the same names left out, the same switches under "Leave out" and the same extra attributes. The folders you
-chose may differ. With the owner indexed, or with folders you cannot open left out, a computer
-reads the share itself. With the tiny memory profile it uses others' lists and writes none.
+the same names left out, the same switches under "Leave out" and the same extra attributes. The
+folders you chose may differ. With the owner indexed, or with folders you cannot open left out, a
+computer reads the share itself. With the tiny memory profile it uses others' lists and writes none.

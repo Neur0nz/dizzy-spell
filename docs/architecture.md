@@ -151,6 +151,8 @@ to seek there takes up to about a second.
   - Nothing is written while nobody asks, so an idle NAS sleeps, and no computer's clock decides
     what is newer. A computer that is asleep or gone does not answer, and whoever asked reads the
     share and becomes the writer.
+  - Each computer notes beside its own index where it wrote (`shared-on`), so that a listing is taken
+    away once the setting is off, also by a later run.
   - The files' names carry a hash of the system and the settings that decide what a walk finds.
     Computers that differ in those keep separate listings.
   - What is read from the share is taken to be hostile: sizes are bounded before memory is given,

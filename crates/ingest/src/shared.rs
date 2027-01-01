@@ -85,6 +85,9 @@ pub struct Sharing {
     /// What the index holds now, with all that was sent to it. `None` when it has no snapshot to
     /// give (the tiny profile) or is going away.
     pub index: Arc<dyn Fn() -> Option<Arc<Snapshot>> + Send + Sync>,
+    /// Where to note on which shares this computer wrote, so that a later run can take it away
+    /// again: a file on a local drive.
+    pub notes: PathBuf,
     /// The most bytes that a listing may take in memory.
     pub room: Arc<dyn Fn() -> u64 + Send + Sync>,
 }
@@ -243,7 +246,7 @@ impl Spot {
 
     pub fn now(&self) -> Option<Now> {
         let mut text = String::new();
-        let f = File::open(self.file(".now")).ok()?;
+        let f = open(&self.file(".now")).ok()?;
         f.take(NOW_BYTES).read_to_string(&mut text).ok()?;
         Now::from_text(&text)
     }
@@ -288,7 +291,7 @@ impl Spot {
                 Some(at) if at.elapsed() >= patience.answered => return None,
                 Some(_) => {}
                 // Opened, which asks the server, where a look at its metadata need not.
-                None => match File::open(file) {
+                None => match open(file) {
                     Err(e) if e.kind() == io::ErrorKind::NotFound => heard = Some(Instant::now()),
                     _ if began.elapsed() >= patience.heard => return None,
                     _ => {}
@@ -300,7 +303,7 @@ impl Spot {
     /// The listing that `now` tells of, for a walk of `root`, which is `top` or a folder in it.
     /// At most `room` bytes of it.
     pub fn read(&self, now: &Now, root: &Path, room: u64) -> io::Result<Tables> {
-        let mut f = BufReader::new(File::open(self.listing(now.listing))?);
+        let mut f = BufReader::new(open(&self.listing(now.listing))?);
         let (mut table, mut all, mut sum) = (Table::default(), 0u64, 0u64);
         loop {
             let mut head = [0; 8];
@@ -358,19 +361,36 @@ impl Spot {
         now.answers.drain(..drop_from);
         let file = self.listing(now.listing);
         if !file.exists() {
-            let aside = self.file(&format!("-{:016x}.tmp", fresh_number(now.by)));
-            let done = of.write_to(&aside).and_then(|()| fs::rename(&aside, &file));
-            if let Err(e) = done {
-                let _ = fs::remove_file(&aside);
+            if let Err(e) = self.replace(&file, now.by, |f| of.write_to(f)) {
                 // Another computer with the same listing was quicker.
                 if !file.exists() {
                     return Err(e);
                 }
             }
         }
-        oskit::file::replace_unsynced(&self.file(".now"), now.to_text().as_bytes())?;
+        self.replace(&self.file(".now"), now.by, |f| {
+            f.write_all(now.to_text().as_bytes())
+        })?;
         self.tidy(Some(now.listing));
         Ok(())
+    }
+
+    /// Write `file` whole, through one beside it that was not there: a link that someone put in
+    /// its place is not followed.
+    fn replace(
+        &self,
+        file: &Path,
+        me: u64,
+        fill: impl FnOnce(&mut File) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let aside = self.file(&format!("-{:016x}.tmp", fresh_number(me)));
+        let done = File::create_new(&aside)
+            .and_then(|mut f| fill(&mut f))
+            .and_then(|()| fs::rename(&aside, file));
+        if done.is_err() {
+            let _ = fs::remove_file(&aside);
+        }
+        done
     }
 
     /// Take away the listings of this key but `keep`, and what nobody wrote again for `OLD`.
@@ -399,12 +419,109 @@ impl Spot {
         }
     }
 
-    /// Take `me`'s listing off the share, and the folder when nothing else is in it.
-    pub fn withdraw(&self, me: u64) {
-        if self.now().is_some_and(|n| n.by == me) {
-            let _ = fs::remove_file(self.file(".now"));
-            self.tidy(None);
-            let _ = fs::remove_dir(self.folder());
+    /// Take `me`'s listing off the share, and the folder when nothing else is in it. False when
+    /// that could not be done: the share is out of reach, or not to be written on now.
+    pub fn withdraw(&self, me: u64) -> bool {
+        if !crate::net::remote_now(&self.top) || fs::read_dir(&self.top).is_err() {
+            return false;
+        }
+        match self.now() {
+            Some(n) if n.by == me => {}
+            // Another computer's by now, which takes the one before away.
+            Some(_) => return true,
+            None => return fs::symlink_metadata(self.file(".now")).is_err(),
+        }
+        if fs::remove_file(self.file(".now")).is_err() {
+            return false;
+        }
+        self.tidy(None);
+        let _ = fs::remove_dir(self.folder());
+        true
+    }
+}
+
+/// Open a file on the share to read it. Anyone may have put another kind in its place: a link
+/// elsewhere is not followed, and a pipe, which would be waited on for ever, is refused.
+fn open(p: &Path) -> io::Result<File> {
+    let mut how = File::options();
+    how.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        how.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    let f = how.open(p)?;
+    if !f.metadata()?.is_file() {
+        return Err(malformed("no file"));
+    }
+    Ok(f)
+}
+
+/// A path as `Listing::listed_at` has it.
+pub(crate) fn hash_of(p: &Path) -> u64 {
+    oskit::fnv1a(p.as_os_str().as_encoded_bytes().iter().copied())
+}
+
+/// That this computer wrote, or was about to write, a listing: a line of `Sharing::notes`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Wrote {
+    pub me: u64,
+    pub key: u64,
+    pub top: PathBuf,
+}
+
+impl Wrote {
+    /// An error for a folder whose path cannot be noted.
+    pub fn of(me: u64, spot: &Spot) -> io::Result<Wrote> {
+        let text = spot.top.to_str().filter(|t| !t.contains(['\n', '\r']));
+        text.ok_or_else(|| io::Error::other("its path is not plain text"))?;
+        Ok(Wrote {
+            me,
+            key: spot.key,
+            top: spot.top.clone(),
+        })
+    }
+
+    fn all(notes: &Path) -> Vec<Wrote> {
+        let text = fs::read_to_string(notes).unwrap_or_default();
+        let one = |line: &str| {
+            let mut parts = line.splitn(3, ' ');
+            let mut number = || u64::from_str_radix(parts.next()?, 16).ok();
+            let (me, key) = (number()?, number()?);
+            let top = PathBuf::from(parts.next()?);
+            Some(Wrote { me, key, top })
+        };
+        text.lines().filter_map(one).collect()
+    }
+
+    fn save(notes: &Path, all: &[Wrote]) -> io::Result<()> {
+        if all.is_empty() {
+            return match fs::remove_file(notes) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            };
+        }
+        let line = |w: &Wrote| format!("{:016x} {:016x} {}\n", w.me, w.key, w.top.display());
+        oskit::file::replace(notes, all.iter().map(line).collect::<String>().as_bytes())
+    }
+
+    /// Add this to `notes`, if it is not there.
+    pub fn note(self, notes: &Path) -> io::Result<()> {
+        let mut all = Wrote::all(notes);
+        if all.contains(&self) {
+            return Ok(());
+        }
+        all.push(self);
+        Wrote::save(notes, &all)
+    }
+
+    /// Take away what was written but where `keep` holds. What is out of reach now stays noted.
+    pub fn withdraw_but(notes: &Path, keep: impl Fn(&Wrote) -> bool) {
+        let all = Wrote::all(notes);
+        let stays = |w: &&Wrote| keep(w) || !Spot::new(&w.top, w.key).withdraw(w.me);
+        let left: Vec<Wrote> = all.iter().filter(stays).cloned().collect();
+        if left.len() < all.len() {
+            let _ = Wrote::save(notes, &left);
         }
     }
 }
@@ -461,6 +578,10 @@ pub(crate) struct Listing<'a> {
     pub unsure: &'a HashSet<PathBuf>,
     /// What the index leaves out by a place, which another computer may not.
     pub left_out: &'a [PathBuf],
+    /// The times folders had when they were last listed, by `hash_of` their paths, where the
+    /// watcher polls them: one that holds folders is sure only if that is the time its own entry
+    /// has, which may have been read later.
+    pub listed_at: Option<&'a HashMap<u64, i64>>,
 }
 
 impl Listing<'_> {
@@ -495,7 +616,7 @@ impl Listing<'_> {
             let holds_folders = rows.iter().any(|e| e.is_dir);
             let sure = match self.index.listed(f) {
                 Some(t) => !holds_folders && Some(t) == modified,
-                None => holds_folders,
+                None => holds_folders && self.polled_since(&path, modified),
             };
             // Nor is a name that is no text written.
             let text = rows.iter().all(|e| std::str::from_utf8(&e.name).is_ok());
@@ -534,8 +655,13 @@ impl Listing<'_> {
         emit(mft::chunk_of(Want::Times, &piece))
     }
 
-    fn write_to(&self, file: &Path) -> io::Result<()> {
-        let mut f = BufWriter::with_capacity(1 << 20, File::create_new(file)?);
+    fn polled_since(&self, folder: &Path, modified: Option<i64>) -> bool {
+        self.listed_at
+            .is_none_or(|at| at.get(&hash_of(folder)).copied() == modified)
+    }
+
+    fn write_to(&self, file: &mut File) -> io::Result<()> {
+        let mut f = BufWriter::with_capacity(1 << 20, file);
         self.pieces(&mut |piece| {
             let packed = lz4_flex::block::compress(&piece);
             f.write_all(&(piece.len() as u32).to_le_bytes())?;
@@ -613,6 +739,7 @@ mod tests {
             top,
             unsure: &unsure,
             left_out,
+            listed_at: None,
         };
         let spot = Spot::new(top, 7);
         let now = Now {
@@ -691,10 +818,21 @@ mod tests {
         assert_ne!(one.listing, three.listing);
         assert_eq!(listings().len(), 1);
         assert_ne!(listings(), was);
-        // Another's is left alone; one's own goes, with the folder.
-        spot.withdraw(2);
+        // Another's is left alone; one's own goes, with the folder, once the share is there.
+        let notes = top.with_extension("notes");
+        for me in [1, 1, 2] {
+            Wrote::of(me, &spot).unwrap().note(&notes).unwrap();
+        }
+        assert_eq!(Wrote::all(&notes).len(), 2);
+        Wrote::withdraw_but(&notes, |_| false);
+        assert_eq!(Wrote::all(&notes).len(), 2, "out of reach");
+        crate::net::MOUNTED.lock().unwrap().push(top.clone());
+        Wrote::withdraw_but(&notes, |w| w.me == 1);
+        assert_eq!(Wrote::all(&notes), [Wrote::of(1, &spot).unwrap()]);
         assert_eq!(spot.now(), Some(three));
-        spot.withdraw(1);
+        Wrote::withdraw_but(&notes, |_| false);
+        crate::net::MOUNTED.lock().unwrap().retain(|p| *p != top);
+        assert!(!notes.exists());
         assert!(!top.join(FOLDER).exists());
     }
 
@@ -738,8 +876,54 @@ mod tests {
                 top: &top,
                 unsure: &HashSet::new(),
                 left_out: &[],
+                listed_at: None,
             };
             assert!(spot.write(&of, Now::default()).is_err());
+        }
+    }
+
+    /// Another kind of file in the place of one is not waited for, nor is a link followed.
+    #[cfg(unix)]
+    #[test]
+    fn only_plain_files_are_read() {
+        use std::os::unix::{ffi::OsStrExt, fs::symlink};
+        let (_d, top, w) = walked();
+        let (spot, now) = write(&top, &w, &[], &[]);
+        let (at, kept) = (spot.file(".now"), top.join("kept"));
+        fs::rename(&at, &kept).unwrap();
+        symlink(&kept, &at).unwrap();
+        assert!(spot.now().is_none());
+        fs::remove_file(&at).unwrap();
+        let name = std::ffi::CString::new(at.as_os_str().as_bytes()).unwrap();
+        // SAFETY: `name` ends with a zero and outlives the call.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        assert!(spot.now().is_none());
+        let file = spot.listing(now.listing);
+        fs::remove_file(&file).unwrap();
+        fs::create_dir(&file).unwrap();
+        assert!(spot.read(&now, &top, ROOM).is_err());
+    }
+
+    /// A folder that holds folders, and was not listed since it got the time it has, is not
+    /// vouched for.
+    #[test]
+    fn a_folder_changed_since_it_was_listed_is_left_out() {
+        let (_d, top, w) = walked();
+        let index = w.snapshot(&BuildOptions::default()).unwrap();
+        let a = top.join("a");
+        let time = crate::path::seconds(fs::metadata(&a).unwrap().modified());
+        for (time, ask) in [(time, false), (time - 1, true)] {
+            let of = Listing {
+                index: &index,
+                top: &top,
+                unsure: &HashSet::new(),
+                left_out: &[],
+                listed_at: Some(&HashMap::from([(hash_of(&a), time)])),
+            };
+            let spot = Spot::new(&top, 7);
+            spot.write(&of, Now::default()).unwrap();
+            let t = spot.read(&spot.now().unwrap(), &top, ROOM).unwrap();
+            assert_eq!(listed(&t, &top)["a"], ask);
         }
     }
 

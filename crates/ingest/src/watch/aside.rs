@@ -112,6 +112,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             walked,
             cancel,
             copied,
+            full_since: (!skips).then(oskit::now),
             whole: true,
             again: false,
             gone,
@@ -181,6 +182,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             whole,
             again,
             copied,
+            full_since,
             mut gone,
             ..
         }) = self.aside.take()
@@ -227,7 +229,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             Why::Check { .. } => {}
         }
         if copied.is_none() && whole && !again {
-            self.owe_listing(&tree);
+            self.owe_listing(&tree, full_since);
         }
         if !self.trees.is_empty() || !self.lists.is_empty() {
             self.flush()?;
@@ -264,6 +266,8 @@ pub(super) struct Aside {
     pub(super) cancel: Arc<AtomicBool>,
     /// Set when its listings came from another computer: when that one's last full listing began.
     copied: Arc<OnceLock<i64>>,
+    /// When it began (Unix seconds), if it lists every folder itself.
+    full_since: Option<i64>,
     /// Everything was reached and listed, in the parts so far.
     whole: bool,
     /// A check that was cancelled, to go on later.

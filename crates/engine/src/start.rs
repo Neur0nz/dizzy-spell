@@ -8,6 +8,7 @@ use crate::identity::{
 use crate::left_off::{Saved, LEFT_OFF};
 use crate::limit::BuildLimit;
 use crate::rows::with_folder_sizes;
+use crate::share_listings::SHARED_ON;
 use crate::trim::warm;
 use crate::{
     limit, room, tiny, AttrSet, Engine, Feed, Index, IndexSettings, Profile, Progress, Speed,
@@ -879,7 +880,8 @@ impl Engine {
     pub(crate) fn clear_unfinished(&self, older: Duration) {
         let settings = [&self.shared.settings_file, &self.shared.memory_file];
         let dir = self.shared.store_dir();
-        let notes = dir.iter().flat_map(|d| [d.join(FAILED), d.join(LEFT_OFF)]);
+        let notes = [FAILED, LEFT_OFF, SHARED_ON];
+        let notes = dir.iter().flat_map(|d| notes.map(|n| d.join(n)));
         let notes: Vec<PathBuf> = notes.collect();
         for p in settings
             .into_iter()

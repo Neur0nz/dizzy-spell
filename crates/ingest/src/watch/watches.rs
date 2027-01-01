@@ -95,7 +95,8 @@ pub(super) fn add_watches(watches: &Mutex<Watches>, batch: &[ToWatch<'_>], stats
     } = watch_each(&backend, &want);
     let failed: HashSet<&Path> = failed.into_iter().collect();
     // Times of the folders to poll, read before they are listed: by the computer that did so
-    // where it was another.
+    // where it was another. Its listing may be older than the last one here, so the time goes with
+    // it even for a folder that was polled already.
     let told = batch.iter().filter_map(|&(p, secs)| Some((p, secs?)));
     let told: HashMap<&Path, i64> = told.collect();
     let earlier = |p: &Path| {
@@ -125,6 +126,11 @@ pub(super) fn add_watches(watches: &Mutex<Watches>, batch: &[ToWatch<'_>], stats
     }
     for (p, t) in times {
         w.poll_at(p, t);
+    }
+    for &p in told.keys() {
+        if let (Some(at), Some(t)) = (w.polled.get_mut(p), earlier(p)) {
+            *at = Some(t);
+        }
     }
     stats.unwatched.store(w.polled.len() as u64, Relaxed);
 }
@@ -265,7 +271,6 @@ pub(super) fn to_io(e: notify::Error) -> std::io::Error {
     }
 }
 
-/// A folder's modified time, without following links.
 /// Whether a folder whose modified time was `was` has the same now. One in whole seconds may be
 /// another computer's, which kept no more of it (`ToWatch`).
 pub(super) fn same_time(was: Option<SystemTime>, now: Option<SystemTime>) -> bool {
@@ -276,6 +281,7 @@ pub(super) fn same_time(was: Option<SystemTime>, now: Option<SystemTime>) -> boo
     a == b || (a.subsec_nanos() == 0 && a.as_secs() == b.as_secs())
 }
 
+/// A folder's modified time, without following links.
 pub(super) fn modified(p: &Path) -> Option<SystemTime> {
     std::fs::symlink_metadata(p).and_then(|m| m.modified()).ok()
 }

@@ -12,13 +12,13 @@ use super::gone::Gone;
 use super::run::Run;
 use super::Watcher;
 use crate::apply::{Closed, Sink};
-use crate::shared::{key, Listing, Now, Patience, Sharing, Spot, FOLDER};
+use crate::shared::{hash_of, key, Listing, Now, Patience, Sharing, Spot, Wrote, FOLDER};
 use crate::table::Tables;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::Receiver;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// How often questions are looked for where nothing tells of them: what others change on a share
 /// is not heard on Linux. Shorter than they wait for an answer (`Patience::heard`).
@@ -32,10 +32,14 @@ pub(super) struct Others {
     /// Shares whose listing is to be written once they are up to date, with the questions that
     /// answers.
     owed: BTreeMap<PathBuf, BTreeSet<u64>>,
+    /// When every folder of a share was last listed here (Unix seconds), where that is known only
+    /// to this: a share's clock keeps its rescans'.
+    full: BTreeMap<PathBuf, i64>,
     job: Option<Receiver<Vec<Did>>>,
     looked: Option<Instant>,
-    /// Sharing was on at the last look.
-    on: bool,
+    /// The rules and the shares that listings were last looked over for, without rules while
+    /// sharing is off.
+    over: Option<(Option<u64>, Vec<PathBuf>)>,
     /// Why a share's listing could not be written.
     pub(super) failed: BTreeMap<PathBuf, String>,
 }
@@ -142,6 +146,18 @@ impl Watcher {
         })
     }
 
+    /// The modified times (Unix seconds) that the polled folders of `tree` had when they were last
+    /// listed, by the hash of their paths. `None` where folders are not polled: changes are heard
+    /// of there.
+    fn polled_times(&self, tree: &Path) -> Option<HashMap<u64, i64>> {
+        let w = self.watches.lock().unwrap();
+        let under = w.polled.range(tree.to_path_buf()..);
+        let under = under.take_while(|(p, _)| p.starts_with(tree));
+        let secs = |t: &Option<SystemTime>| t.map_or(i64::MIN, |t| crate::path::seconds(Ok(t)));
+        self.per_folder
+            .then(|| under.map(|(p, t)| (hash_of(p), secs(t))).collect())
+    }
+
     /// What other computers last found of those of `roots` that are on a share, for a first
     /// walk. The shares are checked once the watcher runs (`check_copied`).
     pub(super) fn copies(&self, roots: &[PathBuf]) -> Tables {
@@ -189,8 +205,12 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         self.rescanned(tree, true, began, whole)
     }
 
-    /// The share `tree` was read here: its listing is the last, for the others.
-    pub(super) fn owe_listing(&mut self, tree: &Path) {
+    /// The share `tree` was read here, and is to be written for the others. `full`: when that
+    /// began, if it listed every folder.
+    pub(super) fn owe_listing(&mut self, tree: &Path, full: Option<i64>) {
+        if let Some(began) = full {
+            self.others.full.insert(tree.to_path_buf(), began);
+        }
         if self.w.shares_as().is_some() && self.shares.contains_key(tree) {
             self.others.owed.entry(tree.to_path_buf()).or_default();
         }
@@ -248,24 +268,12 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             }
             self.show_shares();
         }
-        let Some((sharing, key)) = self.w.shares_as() else {
-            if std::mem::take(&mut self.others.on) {
-                self.withdraw();
-            }
-            return Ok(());
-        };
-        let me = sharing.me;
-        if !std::mem::replace(&mut self.others.on, true) {
-            // Turned on, or started: what the index has of a share is for the others, unless
-            // they have a listing.
-            let trees: Vec<PathBuf> = self.shares.keys().cloned().collect();
-            self.others.job = Some(self.on_the_side(move || {
-                let none = |t: &PathBuf| Spot::new(t, key).now().is_none();
-                let heard = |t: PathBuf| Did::Heard(t, Vec::new());
-                trees.into_iter().filter(none).map(heard).collect()
-            }));
+        if self.look_over() {
             return Ok(());
         }
+        let Some((me, key)) = self.w.shares_as().map(|(s, key)| (s.me, key)) else {
+            return Ok(());
+        };
         let now = Instant::now();
         if self.next_look_for_others().is_some_and(|at| at <= now) {
             self.others.looked = Some(now);
@@ -311,7 +319,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         let Some(c) = self.shares.get(&tree) else {
             return Ok(());
         };
-        let Some(full) = c.full() else {
+        let Some(full) = c.full().max(self.others.full.get(&tree).copied()) else {
             return Ok(());
         };
         let Some(sharing) = self.w.opt.sharing.clone() else {
@@ -327,6 +335,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             .chain(rules.way.iter().cloned())
             .filter(|p| p.starts_with(&tree))
             .collect();
+        let listed_at = self.w.polled_times(&tree);
         let left_out = rules.skip.iter().filter(under).cloned();
         let left_out: Vec<PathBuf> = left_out.collect();
         self.others.job = Some(self.on_the_side(move || {
@@ -339,6 +348,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
                 top: &tree,
                 unsure: &unsure,
                 left_out: &left_out,
+                listed_at: listed_at.as_ref(),
             };
             let spot = Spot::new(&tree, key);
             let mut now = Now {
@@ -353,7 +363,10 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             now.answers
                 .extend(before.into_iter().flat_map(|n| n.answers));
             now.answers.extend(answers);
-            let wrote = spot.write(&of, now).map_err(|e| e.to_string());
+            // Noted first, so that a listing is never there unknown.
+            let noted = Wrote::of(sharing.me, &spot).and_then(|w| w.note(&sharing.notes));
+            let wrote = noted.and_then(|()| spot.write(&of, now));
+            let wrote = wrote.map_err(|e| e.to_string());
             vec![Did::Wrote(tree, wrote)]
         }));
         Ok(())
@@ -369,25 +382,46 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             || self.missed.contains(tree)
             || self.w.checks.waits(tree)
             || self.w.checks.unfinished(tree);
-        !busy && self.shares.get(tree).is_some_and(|c| c.full().is_some())
+        !busy
+            && self
+                .shares
+                .get(tree)
+                .is_some_and(|c| c.full().is_some() || self.others.full.contains_key(tree))
     }
 
-    /// Take this computer's listings off the shares: sharing was turned off.
-    fn withdraw(&mut self) {
-        self.others.asked.clear();
-        self.others.owed.clear();
-        self.others.failed.clear();
-        let (Some(s), Some(key)) = (&self.w.opt.sharing, key(&self.w.opt.walk.settings)) else {
-            return;
+    /// Once sharing was turned on or off, its rules or the shares changed, or at a start: take away
+    /// what this computer wrote that it no longer keeps up, an earlier run's too, and owe a listing
+    /// of each share that has none. Whether that is under way now.
+    fn look_over(&mut self) -> bool {
+        let Some(sharing) = self.w.opt.sharing.clone() else {
+            return false;
         };
-        let (me, trees) = (s.me, self.shares.keys().cloned().collect::<Vec<_>>());
+        let key = self.w.shares_as().map(|(_, key)| key);
+        let trees: Vec<PathBuf> = self.shares.keys().cloned().collect();
+        let over = Some((key, trees.clone()));
+        if self.others.over == over {
+            return false;
+        }
+        self.others.over = over;
+        self.others.full.retain(|t, _| trees.contains(t));
+        if key.is_none() {
+            self.others.asked.clear();
+            self.others.owed.clear();
+            self.others.failed.clear();
+        }
         self.others.job = Some(self.on_the_side(move || {
-            for t in &trees {
-                Spot::new(t, key).withdraw(me);
-            }
-            Vec::new()
+            Wrote::withdraw_but(&sharing.notes, |w| {
+                key == Some(w.key) && w.me == sharing.me && trees.contains(&w.top)
+            });
+            // With sharing off nothing is looked for on the shares.
+            let Some(key) = key else {
+                return Vec::new();
+            };
+            let none = |t: &PathBuf| Spot::new(t, key).now().is_none();
+            let heard = |t: PathBuf| Did::Heard(t, Vec::new());
+            trees.into_iter().filter(none).map(heard).collect()
         }));
-        self.show_shares();
+        true
     }
 }
 
@@ -396,9 +430,14 @@ fn hear(asked: impl Iterator<Item = (PathBuf, Vec<u64>)>, key: u64, me: u64) -> 
     let mut did = Vec::new();
     for (t, q) in asked.filter(|(_, q)| !q.is_empty()) {
         let spot = Spot::new(&t, key);
-        if spot.now().is_some_and(|n| n.by == me) {
-            spot.hear(&q);
-            did.push(Did::Heard(t, q));
+        let Some(now) = spot.now().filter(|n| n.by == me) else {
+            continue;
+        };
+        spot.hear(&q);
+        // One that cannot be taken away stays there after its answer.
+        let new: Vec<u64> = q.into_iter().filter(|q| !now.answers.contains(q)).collect();
+        if !new.is_empty() {
+            did.push(Did::Heard(t, new));
         }
     }
     did
@@ -419,6 +458,10 @@ mod tests {
         ix: Live,
     }
 
+    fn notes_of(nas: &Path, me: u64) -> PathBuf {
+        nas.with_extension(format!("{me}.notes"))
+    }
+
     fn watcher(nas: &Path, me: u64, on: bool) -> (Watcher, Arc<Mutex<Option<Live>>>) {
         let of: Arc<Mutex<Option<Live>>> = Arc::default();
         let (from, last) = (of.clone(), Mutex::new(None::<Arc<Snapshot>>));
@@ -433,6 +476,7 @@ mod tests {
             sharing: Some(Sharing {
                 me,
                 index: Arc::new(index),
+                notes: notes_of(nas, me),
                 room: Arc::new(|| 1 << 30),
             }),
             ..WatchOptions::default()
@@ -501,7 +545,8 @@ mod tests {
     impl Nas {
         fn new() -> Nas {
             let d = testkit::TempDir::new();
-            let nas = crate::path::normalise(d.path()).unwrap();
+            let nas = crate::path::normalise(d.path()).unwrap().join("nas");
+            std::fs::create_dir(&nas).unwrap();
             for (i, n) in ["a", "a/b", "c", "empty"].iter().enumerate() {
                 std::fs::create_dir(nas.join(n)).unwrap();
                 std::fs::write(nas.join(n).join(format!("f{i}")), b"1").unwrap();
@@ -622,6 +667,93 @@ mod tests {
         assert!(b.run.w.asker(top).is_none());
     }
 
+    /// What an earlier run wrote goes too, when sharing was turned off while the app was closed or
+    /// with a change that replaced the watcher.
+    #[test]
+    fn a_listing_of_an_earlier_run_is_withdrawn() {
+        let nas = Nas::new();
+        let top = &nas.1;
+        let mut a = Pc::new(top, 1);
+        until("A writes its listing", || {
+            a.turn();
+            a.now(top).is_some()
+        });
+        drop(a);
+        assert!(notes_of(top, 1).exists());
+        let (w, _) = watcher(top, 1, false);
+        let mut run = run_for(w, &Arc::default());
+        run.refresh_shares();
+        until("it goes", || {
+            run.others_tick().unwrap();
+            !notes_of(top, 1).exists()
+        });
+        assert!(!top.join(FOLDER).exists());
+    }
+
+    /// A share that is added while the watcher runs is written for the others as well.
+    #[test]
+    fn an_added_share_is_written() {
+        let nas = Nas::new();
+        let top = &nas.1;
+        let mut a = Pc::new(top, 1);
+        // As after an index without shares: nothing tells when the share was listed.
+        a.run.shares.clear();
+        a.run.w.full_listing = None;
+        a.run.refresh_shares();
+        a.turn();
+        a.run.others.owed.clear();
+        for _ in 0..50 {
+            a.turn();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(a.now(top).is_none(), "not known to be read");
+        a.run.owe_listing(top, Some(oskit::now()));
+        until("A writes it", || {
+            a.turn();
+            a.now(top).is_some()
+        });
+    }
+
+    /// A listing may be older than what its reader had found since: that is found again, as the
+    /// folders' times are those of the listing.
+    #[test]
+    fn what_an_older_listing_took_away_is_found_again() {
+        let nas = Nas::new();
+        let top = &nas.1;
+        let mut a = Pc::new(top, 1);
+        until("A writes its listing", || {
+            a.turn();
+            a.now(top).is_some()
+        });
+        let mut b = Pc::new(top, 2);
+        // Only the times are to tell.
+        b.run.w.opt.full_every = 0;
+        // In a folder, in one that holds another, and in the share itself.
+        let new = ["c/new", "a/new", "new"].map(|n| top.join(n));
+        for p in &new {
+            std::fs::write(p, b"1").unwrap();
+        }
+        let found = |b: &Pc| new.iter().filter(|p| b.ix.find(p).is_some()).count();
+        // B finds them while its check waits, which then takes what A has: A knows of none.
+        let checks = std::mem::take(&mut b.run.w.checks);
+        until("B polls them", || {
+            b.run.polled_tick().unwrap();
+            found(&b) == 3
+        });
+        b.run.w.checks = checks;
+        until("B's share is checked", || {
+            a.turn();
+            b.turn();
+            b.run.w.checks.none_waits() && b.run.aside.is_none()
+        });
+        let start = b.run.w.checks.start_of(top).0.unwrap();
+        assert_eq!(start.how, CheckHow::Copied);
+        until("B finds them again", || {
+            b.run.polled_tick().unwrap();
+            found(&b) == 3
+        });
+    }
+
     /// With the setting off nothing is written on the share, and nothing read.
     #[test]
     fn nothing_is_shared_unasked() {
@@ -630,11 +762,11 @@ mod tests {
         let (w, _) = watcher(top, 1, false);
         let mut run = run_for(w, &Arc::default());
         run.refresh_shares();
-        run.owe_listing(top);
+        run.owe_listing(top, None);
         for _ in 0..5 {
             run.others_tick().unwrap();
         }
-        assert!(run.others.job.is_none() && run.others.owed.is_empty());
+        assert!(run.others.owed.is_empty());
         assert!(!top.join(FOLDER).exists());
     }
 

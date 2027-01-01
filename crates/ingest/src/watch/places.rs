@@ -111,6 +111,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         self.w.opt.walk.tables = self.w.drives_tables(&crate::admin::whole_drives(&walk));
         let copies = self.w.copies(&walk);
         self.w.opt.walk.tables = std::mem::take(&mut self.w.opt.walk.tables).with(copies);
+        let began = oskit::now();
         let sent = self.walk_trees(&walk);
         self.w.opt.walk.tables = Tables::default();
         sent?;
@@ -118,6 +119,13 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         // just now: it stands, under the new settings' key.
         // What another computer listed may be from before that.
         let settings = self.w.settings_key;
+        let of_others = self.w.copied.lock().unwrap().clone();
+        let own =
+            |t: &&PathBuf| !of_others.contains_key(*t) && walk.iter().any(|w| t.starts_with(w));
+        let read: Vec<PathBuf> = self.shares.keys().filter(own).cloned().collect();
+        for t in &read {
+            self.owe_listing(t, Some(began));
+        }
         let copied = self.check_copied().unwrap_or(i64::MAX);
         let stands = |f: &FullListing| f.settings == settings && f.began <= copied;
         if let Some(f) = self.w.full_listing.filter(|f| !stands(f)) {

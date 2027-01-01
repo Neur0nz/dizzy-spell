@@ -63,8 +63,9 @@ impl Job {
 
     fn to_watch(&self) -> ToWatch<'_> {
         let earlier = self.at.table.as_ref().is_some_and(|t| t.is_shared());
-        let modified = self.modified.filter(|_| earlier && self.at_hand());
-        (&self.path, modified)
+        // That of a root is not told: no time is the same as 0, so it is looked at again.
+        let told = (earlier && self.at_hand()).then(|| self.modified.unwrap_or(0));
+        (&self.path, told)
     }
 }
 

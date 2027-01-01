@@ -10,15 +10,19 @@ use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
+/// The file beside the saved index that says on which shares this computer wrote a listing.
+pub(crate) const SHARED_ON: &str = "shared-on";
+
 impl Engine {
     /// `None` for an index that is not saved: it is another one at each start, which no other
     /// computer should wait for.
     pub(crate) fn sharing(&self) -> Option<ingest::Sharing> {
-        let me = who(&self.shared.store_dir()?);
+        let dir = self.shared.store_dir()?;
         let limit = self.memory_settings().limit.bytes();
         let engine = self.downgrade();
         Some(ingest::Sharing {
-            me,
+            me: who(&dir),
+            notes: dir.join(SHARED_ON),
             index: Arc::new(move || engine.upgrade()?.settled()),
             // Asks no engine: the walk that wants to know is waited for as the engine goes.
             room: Arc::new(move || most_for_tables(limit, memory::room_for_process())),
