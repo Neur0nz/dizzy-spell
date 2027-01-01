@@ -125,6 +125,14 @@ pub(crate) fn packs(
     }
 }
 
+/// A drive too slow to read the index from at every search (`Engine::slow_drive`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlowDrive {
+    HardDrive,
+    /// Slow, and it may go at any time: an index held in memory is searched without it.
+    Network,
+}
+
 /// What an index on a hard drive needs of the memory limit (hard drive mode). There the index
 /// is never read from disk at search time, where every cold screen would cost 0.2 to 1.2 s
 /// of seeks: it is held whole in RAM, raw (`full`), or bit-packed with its names compressed
@@ -132,6 +140,8 @@ pub(crate) fn packs(
 /// takes the floor anyway.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HardDriveNeed {
+    /// The drive it is on: a network drive asks the same.
+    pub on: SlowDrive,
     /// Bytes to hold the index raw and unpacked: as fast as it gets.
     pub full: u64,
     /// Bytes to hold it packed with compressed names: the least it takes on a hard drive.
@@ -153,13 +163,14 @@ impl HardDriveNeed {
     /// packed, the row side in RAM), so that the need is the same whatever form the index is
     /// in now. The floor scales the names and the parts the packed profile packs by what
     /// those forms keep; the row columns are left whole, so the floor errs high.
-    pub fn of(plain: &crate::IndexMemory) -> HardDriveNeed {
+    pub fn of(plain: &crate::IndexMemory, on: SlowDrive) -> HardDriveNeed {
         let f = |x: u64| x as f64;
         let total = f(plain.total());
         let saved = f(plain.names) * (1.0 - NAMES_KEPT)
             + (f(plain.folders) + f(plain.postings)) * (1.0 - PACKED_KEPT);
         let mb = |x: f64| ((x * HEADROOM) as u64).next_multiple_of(1 << 20);
         HardDriveNeed {
+            on,
             full: mb(total),
             floor: mb(total - saved),
         }
@@ -411,7 +422,7 @@ mod tests {
             entries: 0,
             spare: 0,
         };
-        let n = HardDriveNeed::of(&plain);
+        let n = HardDriveNeed::of(&plain, SlowDrive::HardDrive);
         assert!(n.floor < n.full, "{n:?}");
         assert!(n.full >= plain.total(), "{n:?}");
         assert!(n.floor >= plain.rows + plain.name_helpers, "{n:?}");

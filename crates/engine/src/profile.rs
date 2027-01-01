@@ -5,7 +5,7 @@ use crate::limit::BuildLimit;
 use crate::settings_files::SettingsFile;
 use crate::{
     limit, memory, prefault, process_memory, tiny, Engine, HardDriveNeed, IndexMemory, MemoryLimit,
-    MemorySettings, Profile,
+    MemorySettings, Profile, SlowDrive,
 };
 use index_core::StoreOptions;
 use oskit::lock;
@@ -100,24 +100,25 @@ impl Engine {
 
     /// How the saved index in `dir` is opened under the memory settings: the limit, where the
     /// row side lives and how the names are held (`limit::placement`, from the profile and
-    /// whether `dir` is on a hard drive; the store's own rules weigh the index's size against
+    /// whether `dir` is on a slow drive; the store's own rules weigh the index's size against
     /// the limit), and whether it is packed (`Profile::Packed`).
     ///
-    /// On a hard drive (hard drive mode) the files are read front to back, and under Auto an
+    /// On a slow drive (`slow_drive`) the files are read front to back, and under Auto an
     /// index larger than the limit opens packed (and its names compressed, by the store's
     /// `NamePlace::Auto`) rather than paged.
     pub(crate) fn store_options(&self, dir: &Path) -> StoreOptions {
-        let m = self.memory_settings();
         self.lay_out();
+        let profile = self.profile_there();
         let mut o = StoreOptions::default();
         o.memory_limit = self.layout_limit();
-        let spinning = self.index_on_hard_drive();
-        o.hard_drive = spinning;
-        (o.rows, o.names) = limit::placement(m.profile, spinning);
-        o.packed = limit::packs(m.profile, spinning, o.memory_limit, || limit::disk_use(dir));
+        let slow = self.on_slow_drive();
+        o.hard_drive = slow;
+        o.network = self.slow_drive() == Some(SlowDrive::Network);
+        (o.rows, o.names) = limit::placement(profile, slow);
+        o.packed = limit::packs(profile, slow, o.memory_limit, || limit::disk_use(dir));
         // Auto's last rung before the tiny profile: packed when what it holds leaves less than
         // the least page cache under the limit.
-        o.pack_to_fit = m.profile == Profile::Auto;
+        o.pack_to_fit = profile == Profile::Auto;
         o
     }
 
@@ -154,23 +155,49 @@ impl Engine {
         lock(&self.shared.pretend).total_memory = bytes;
     }
 
-    /// Whether the save folder is on a hard drive (polite.rs's probe: Windows' seek penalty,
-    /// Linux's rotational flag), probed once. False for an index kept in memory only, or a
-    /// disk that cannot tell. Then the index is held in RAM whatever the profile but rows on
-    /// disk (`HardDriveNeed`), its files are read front to back, and the tiny profile acts as
+    /// What makes the save folder too slow to read at every search, probed once: it is on a
+    /// network drive, or on a hard drive (polite.rs's probe: Windows' seek penalty, Linux's
+    /// rotational flag). `None` for an index kept in memory only, or a disk that cannot tell.
+    /// On a slow drive the index is held in RAM whatever the profile but rows on a hard drive
+    /// (`HardDriveNeed`), its files are read front to back, and the tiny profile acts as
     /// Auto (`tiny_problem` says why).
-    pub fn index_on_hard_drive(&self) -> bool {
-        let mut h = lock(&self.shared.hard_drive);
-        *h.get_or_insert_with(|| {
-            // Tests decide which disks turn (`pretend_hard_drive`); the machine running them
-            // may well have one.
-            !cfg!(test)
-                && self
-                    .shared
-                    .store_dir()
-                    .as_deref()
-                    .is_some_and(|d| ingest::on_spinning_disk(d) == Some(true))
-        })
+    pub fn slow_drive(&self) -> Option<SlowDrive> {
+        let mut h = lock(&self.shared.slow_drive);
+        if let Some(known) = *h {
+            return known;
+        }
+        let dir = self.shared.store_dir()?;
+        // Before it: a drive that is not connected cannot be told from the folder it would be at,
+        // so what is found then is not kept.
+        let there = dir.is_dir();
+        // Tests decide which disks turn (`pretend_slow_drive`); the machine running them may well
+        // have one.
+        let found = if ingest::on_network(&dir) {
+            Some(SlowDrive::Network)
+        } else if !cfg!(test) && ingest::on_spinning_disk(&dir) == Some(true) {
+            Some(SlowDrive::HardDrive)
+        } else {
+            None
+        };
+        if there {
+            *h = Some(found);
+        }
+        found
+    }
+
+    /// Whether the index is on a `slow_drive`.
+    pub(crate) fn on_slow_drive(&self) -> bool {
+        self.slow_drive().is_some()
+    }
+
+    /// The profile chosen, as the drive of the save folder allows it: never rows on a network
+    /// drive. A page that cannot be read counts as damage, after which the index is built
+    /// again, and a share that drops for a minute is no reason for that.
+    pub(crate) fn profile_there(&self) -> Profile {
+        match self.memory_settings().profile {
+            Profile::RowsOnDisk if self.slow_drive() == Some(SlowDrive::Network) => Profile::Auto,
+            p => p,
+        }
     }
 
     /// Take the index as holding `bytes` in memory when Auto weighs it against the limit,
@@ -207,21 +234,19 @@ impl Engine {
         self.shared.first_saves.load(Ordering::Relaxed)
     }
 
-    /// Take the save folder as on a hard drive, or not, whatever the probe says. For tests
-    /// and benchmarks.
+    /// Take the save folder as on this slow drive, or on none, whatever the probe says. For
+    /// tests and benchmarks.
     #[doc(hidden)]
-    pub fn pretend_hard_drive(&self, on: bool) {
-        *lock(&self.shared.hard_drive) = Some(on);
+    pub fn pretend_slow_drive(&self, on: Option<SlowDrive>) {
+        *lock(&self.shared.slow_drive) = Some(on);
     }
 
-    /// What the index needs of the memory limit when its save folder is on a hard drive, for
+    /// What the index needs of the memory limit when its save folder is on a slow drive, for
     /// Settings to ask for a larger allowance; `None` elsewhere, or with nothing indexed.
     pub fn hard_drive_need(&self) -> Option<HardDriveNeed> {
-        if !self.index_on_hard_drive() {
-            return None;
-        }
+        let on = self.slow_drive()?;
         let s = self.pin()?;
-        Some(HardDriveNeed::of(&IndexMemory::plain_of(&s)))
+        Some(HardDriveNeed::of(&IndexMemory::plain_of(&s), on))
     }
 
     /// The page cache of the saved index the engine owns, with the budget it charges: what

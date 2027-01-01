@@ -895,7 +895,7 @@ fn the_tiny_profile_searches_its_file_and_follows_changes() {
     // stays in memory on a hard drive.
     for hard in [false, true] {
         let app = Engine::saved(vec![root.clone()], store.clone());
-        app.pretend_hard_drive(hard);
+        app.pretend_slow_drive(hard.then_some(crate::SlowDrive::HardDrive));
         app.pretend_index_bytes(Some(1 << 40));
         app.set_memory_settings(MemorySettings {
             limit: MemoryLimit::Bytes(64 << 20),
@@ -918,7 +918,7 @@ fn the_tiny_profile_searches_its_file_and_follows_changes() {
 
     // On a hard drive the profile is refused: the index stays in memory, following changes.
     let app = Engine::saved(vec![root.clone()], store.clone());
-    app.pretend_hard_drive(true);
+    app.pretend_slow_drive(Some(crate::SlowDrive::HardDrive));
     app.set_memory_settings(MemorySettings {
         limit: MemoryLimit::Auto,
         profile: Profile::Tiny,

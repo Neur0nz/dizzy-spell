@@ -1340,8 +1340,7 @@ fn finish(sections: Vec<Closed>, dir: Option<(&Path, &str)>) -> io::Result<(u64,
             let bytes = f.file().metadata()?.len();
             drop(f);
             fs::rename(&part.0, d.join(name))?;
-            #[cfg(unix)]
-            File::open(d)?.sync_all()?;
+            crate::store::sync_folder(d)?;
             Ok((bytes, None))
         }
     }

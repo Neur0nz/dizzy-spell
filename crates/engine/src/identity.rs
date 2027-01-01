@@ -28,10 +28,10 @@ pub fn usage_path(index_dir: &Path) -> PathBuf {
 }
 
 /// Where the index is saved by default: `$XDG_DATA_HOME` or `~/.local/share` on Linux,
-/// `%LOCALAPPDATA%` on Windows, then `dizzy-spell/index`.
+/// `%LOCALAPPDATA%` on Windows, then `dizzy-spell/index`; in its own folder for a portable copy
+/// (`oskit::dirs::portable`).
 pub fn default_index_dir() -> Option<PathBuf> {
-    let base = oskit::dirs::data()?;
-    Some(base.join("dizzy-spell").join("index"))
+    Some(oskit::dirs::app_data()?.join("index"))
 }
 
 /// What a saved index is for: its roots, sorted and without repeats, each as its number of

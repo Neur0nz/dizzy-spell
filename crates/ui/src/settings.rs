@@ -28,8 +28,8 @@ use crate::view::{
 };
 use crate::{counted, data, group, status, App, ForShell, Message, SANS_SEMIBOLD};
 use engine::{
-    HardDriveNeed, IndexMemory, MemoryLimit, MemorySettings, Profile, SettingsProblem, Status,
-    Storage,
+    HardDriveNeed, IndexMemory, MemoryLimit, MemorySettings, Profile, SettingsProblem, SlowDrive,
+    Status, Storage,
 };
 
 mod inside;
@@ -832,14 +832,26 @@ pub struct HardDriveAdvice {
 }
 
 pub fn hard_drive_advice(need: &HardDriveNeed, m: MemorySettings) -> HardDriveAdvice {
-    let note = "The index is on a hard drive, so it stays in memory: reading it from a hard \
-                drive costs up to a second a search."
-        .to_string();
+    let network = need.on == SlowDrive::Network;
+    let (note, drive) = match need.on {
+        SlowDrive::HardDrive => (
+            "The index is on a hard drive, so it stays in memory: reading it from a hard drive \
+             costs up to a second a search.",
+            "a hard drive",
+        ),
+        SlowDrive::Network => (
+            "The index is on a network drive, so it stays in memory: searches do not wait on the \
+             network, and go on while the drive is away. Whoever can open that folder can read \
+             the names of your files there.",
+            "a network drive",
+        ),
+    };
+    let note = note.to_string();
     let (full, floor) = (data::size(need.full), data::size(need.floor));
     let limit = m.limit.bytes();
     let under = limit.is_some_and(|l| l < need.full);
     let (warning, ask) = match m.profile {
-        Profile::RowsOnDisk => (
+        Profile::RowsOnDisk if !network => (
             Some((
                 "Rows on disk reads the hard drive as you search, up to a second a search. \
                  Auto keeps the index in memory."
@@ -858,7 +870,7 @@ pub fn hard_drive_advice(need: &HardDriveNeed, m: MemorySettings) -> HardDriveAd
         _ if limit.is_some_and(|l| l < need.floor) => (
             Some((
                 format!(
-                    "This limit is below what the index needs on a hard drive, about {floor} \
+                    "This limit is below what the index needs on {drive}, about {floor} \
                      packed and compressed, so it will use that much anyway. Allow {full} for \
                      full speed."
                 ),
@@ -2388,19 +2400,21 @@ mod tests {
 
     #[test]
     fn a_hard_drive_asks_for_what_the_index_needs_and_warns_below_its_floor() {
-        let need = HardDriveNeed {
+        let mut need = HardDriveNeed {
+            on: SlowDrive::HardDrive,
             full: 1000 << 20,
             floor: 600 << 20,
         };
-        let at = |mb: Option<u64>, profile| {
+        let on = |need: &HardDriveNeed, mb: Option<u64>, profile| {
             hard_drive_advice(
-                &need,
+                need,
                 MemorySettings {
                     limit: mb.map_or(MemoryLimit::Auto, |m| MemoryLimit::Bytes(m << 20)),
                     profile,
                 },
             )
         };
+        let at = |mb, profile| on(&need, mb, profile);
         let roomy = at(None, Profile::Auto);
         assert!(roomy.note.contains("hard drive"));
         assert_eq!((roomy.warning, roomy.ask), (None, None));
@@ -2418,6 +2432,11 @@ mod tests {
             at(Some(512), Profile::Full).warning,
             Some((_, false))
         ));
+        // Rows are never read from a network drive, so there is nothing to warn of.
+        need.on = SlowDrive::Network;
+        let away = on(&need, None, Profile::RowsOnDisk);
+        assert!(away.note.contains("network drive"));
+        assert_eq!((away.warning, away.ask), (None, None));
     }
 
     #[test]
@@ -2526,7 +2545,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("root")).unwrap();
         std::fs::write(dir.join("root/report.txt"), "x").unwrap();
         let engine = engine::Engine::saved(vec![dir.join("root")], dir.join("index"));
-        engine.pretend_hard_drive(true);
+        engine.pretend_slow_drive(Some(SlowDrive::HardDrive));
         engine.index_now();
         let mut app = App::blank(engine.clone());
         let _ = app.update(Message::OpenSettings);
@@ -2539,6 +2558,7 @@ mod tests {
             .and_then(|v| v.parse::<u64>().ok());
         app.settings.memory.limit = engine::MemoryLimit::Bytes(limit.unwrap_or(512) << 20);
         app.settings.hard_drive = Some(engine::HardDriveNeed {
+            on: SlowDrive::HardDrive,
             full: 1_051 << 20,
             floor: 608 << 20,
         });
