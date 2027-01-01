@@ -508,8 +508,12 @@ impl Wrote {
         })
     }
 
-    fn all(notes: &Path) -> Vec<Wrote> {
-        let text = fs::read_to_string(notes).unwrap_or_default();
+    /// An error where there may be notes that cannot be read now.
+    fn all(notes: &Path) -> io::Result<Vec<Wrote>> {
+        let text = match fs::read_to_string(notes) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+            text => text?,
+        };
         let one = |line: &str| {
             let mut parts = line.splitn(3, ' ');
             let mut number = || u64::from_str_radix(parts.next()?, 16).ok();
@@ -517,7 +521,7 @@ impl Wrote {
             let top = PathBuf::from(parts.next()?);
             Some(Wrote { me, key, top })
         };
-        text.lines().filter_map(one).collect()
+        Ok(text.lines().filter_map(one).collect())
     }
 
     fn save(notes: &Path, all: &[Wrote]) -> io::Result<()> {
@@ -540,7 +544,7 @@ impl Wrote {
 
     /// Add this to `notes`, if it is not there.
     pub fn note(self, notes: &Path) -> io::Result<()> {
-        let mut all = Wrote::all(notes);
+        let mut all = Wrote::all(notes)?;
         if all.contains(&self) {
             return Ok(());
         }
@@ -550,7 +554,9 @@ impl Wrote {
 
     /// Take away what was written but where `keep` holds. What is out of reach now stays noted.
     pub fn withdraw_but(notes: &Path, keep: impl Fn(&Wrote) -> bool) {
-        let all = Wrote::all(notes);
+        let Ok(all) = Wrote::all(notes) else {
+            return;
+        };
         let stays = |w: &&Wrote| keep(w) || !Spot::new(&w.top, w.key).withdraw(w.me);
         let left: Vec<Wrote> = all.iter().filter(stays).cloned().collect();
         if left.len() < all.len() {
@@ -857,12 +863,12 @@ mod tests {
         for me in [1, 1, 2] {
             Wrote::of(me, &spot).unwrap().note(&notes).unwrap();
         }
-        assert_eq!(Wrote::all(&notes).len(), 2);
+        assert_eq!(Wrote::all(&notes).unwrap().len(), 2);
         Wrote::withdraw_but(&notes, |_| false);
-        assert_eq!(Wrote::all(&notes).len(), 2, "out of reach");
+        assert_eq!(Wrote::all(&notes).unwrap().len(), 2, "out of reach");
         crate::net::MOUNTED.lock().unwrap().push(top.clone());
         Wrote::withdraw_but(&notes, |w| w.me == 1);
-        assert_eq!(Wrote::all(&notes), [Wrote::of(1, &spot).unwrap()]);
+        assert_eq!(Wrote::all(&notes).unwrap(), [Wrote::of(1, &spot).unwrap()]);
         assert_eq!(spot.now(), Some(three));
         // So does what it wrote before it was cut off, without a word of it in `now`.
         fs::remove_file(spot.file(".now")).unwrap();

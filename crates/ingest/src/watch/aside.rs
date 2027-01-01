@@ -254,12 +254,10 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
 
     /// Of the folders polled in `tree`, which was walked from another computer's listing, those
     /// that it did not go through went from the index: one that is there after all is then new
-    /// again to whoever finds it. But for what is in folders that failed, which the index keeps.
+    /// again to whoever finds it. But for what is in folders that failed, which the index keeps;
+    /// past those that the log keeps, it is walked once the folder can be read.
     fn forget_not_seen(&self, tree: &Path, saw: &HashSet<u64>) {
         let failed = self.w.rules.learnt.failures.snapshot();
-        if failed.not_kept > 0 {
-            return;
-        }
         let failed: HashSet<&Path> = failed.folders.iter().map(|f| f.path.as_path()).collect();
         let keep = |p: &Path| {
             let in_tree = || p.ancestors().take_while(|a| a.starts_with(tree));
