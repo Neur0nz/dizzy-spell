@@ -98,14 +98,32 @@ pub fn may_fetch(p: &Path) -> bool {
 /// `may_fetch` with these mounts.
 #[cfg(target_os = "linux")]
 fn fetched(mounts: &[oskit::mounts::Mount], p: &Path) -> bool {
-    let over = mounts.iter().filter(|m| under(p, &m.point));
-    // The innermost; the last of two at one place.
-    let on = over.max_by_key(|m| m.point.as_os_str().len());
-    on.is_some_and(|m| {
+    innermost(mounts, p).is_some_and(|m| {
         let kind = &*m.kind;
         let fuse = kind == "fuse" || kind.starts_with("fuse.");
         NETWORK.contains(&kind) || (fuse && !LOCAL_FUSE.contains(&kind))
     })
+}
+
+/// Whether a file that is kept at `p`, a real path, is kept on a server: on a share, one that
+/// GNOME's file manager opened included. (The walk does not take those for shares: they are
+/// reached through one folder for all servers.)
+pub(crate) fn kept_on_a_server(p: &Path) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        let mounts = oskit::mounts::read().unwrap_or_default();
+        let kind = innermost(&mounts, p).map(|m| &*m.kind);
+        kind.is_some_and(|k| NETWORK.contains(&k) || k == "fuse.gvfsd-fuse")
+    }
+    #[cfg(not(target_os = "linux"))]
+    NetMounts::read().is_remote(p)
+}
+
+/// The mount that `p` is on: of those over it the innermost, the last of two at one place.
+#[cfg(target_os = "linux")]
+fn innermost<'a>(mounts: &'a [oskit::mounts::Mount], p: &Path) -> Option<&'a oskit::mounts::Mount> {
+    let over = mounts.iter().filter(|m| under(p, &m.point));
+    over.max_by_key(|m| m.point.as_os_str().len())
 }
 
 /// Whether `p` is `m` or below it, for the normalised absolute paths of mount points and

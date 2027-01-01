@@ -301,7 +301,10 @@ pub fn footer<'a>(app: &'a App, w: &'a Window) -> El<'a> {
     if let Some(words) = enter {
         end.extend([act(words, "Enter", say(Msg::Enter)), bar::rule(app)]);
     }
+    if !app.phone() {
+        end.push(bar::settings(app, app.width >= TOTALS_FROM));
+    }
     let actions = Message::OpenMenu(MenuKind::Actions);
     end.push(act("Actions", "Ctrl K", actions));
-    bar::bar(app, lead, note, end)
+    bar::bar(app, lead, note, end, app.width >= bar::USE_FROM)
 }

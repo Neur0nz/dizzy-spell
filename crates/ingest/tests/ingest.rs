@@ -168,6 +168,25 @@ fn many_threads_many_folders() {
     );
 }
 
+/// Two copies on one share would otherwise each index, and save, what the other saves.
+#[test]
+fn what_copies_of_the_app_keep_on_a_share_is_left_out() {
+    let base = testkit::TempDir::new();
+    for dir in [
+        "dizzy-spell-index-PC-me",
+        "apps/dizzy-spell-data/me/on-PC",
+        "dizzy-spell-indexes",
+    ] {
+        fs::create_dir_all(base.join(dir)).unwrap();
+        write(base.join(dir).join("file"), 1);
+    }
+    let kept = |n: &[u8]| n == b"dizzy-spell-data" || n.starts_with(b"dizzy-spell-index-");
+    let roots = [base.to_path_buf()];
+    let walked = walk(&roots, &WalkOptions::default()).unwrap();
+    let snap = Snapshot::new(Arc::new(walked.build(&BuildOptions::default()).unwrap()));
+    assert_eq!(index(&snap, &base), Some(disk_without(&base, &kept)));
+}
+
 #[test]
 fn skipped_paths_are_left_out() {
     let d = testkit::TempDir::new();

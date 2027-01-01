@@ -811,6 +811,7 @@ mod tests {
             assert_eq!(
                 footer_fit(&app),
                 FooterFit {
+                    usage: width > 800.0,
                     count_word: true,
                     other: true,
                     primary: true,
@@ -818,6 +819,10 @@ mod tests {
                     count: true,
                     read: crate::view::footer::Read::Whole,
                     order: true,
+                    settings: match width < 800.0 {
+                        true => crate::view::footer::Settings::Gear,
+                        false => crate::view::footer::Settings::Worded,
+                    },
                 },
                 "{width} {count:?} {reading}"
             );

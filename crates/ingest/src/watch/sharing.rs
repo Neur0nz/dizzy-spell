@@ -723,8 +723,26 @@ mod tests {
     /// folders' times are those of the listing.
     #[test]
     fn what_an_older_listing_took_away_is_found_again() {
+        taken_away_and_found_again(&Nas::new().1);
+    }
+
+    /// Also when a folder that the listing leaves out cannot be read here either.
+    #[test]
+    fn what_an_older_listing_took_away_is_found_again_beside_a_failed_folder() {
         let nas = Nas::new();
-        let top = &nas.1;
+        let bad = nas.1.join("failing/file");
+        std::fs::create_dir(nas.1.join("failing")).unwrap();
+        std::fs::write(&bad, b"1").unwrap();
+        let fault = (bad.clone(), std::io::ErrorKind::InvalidData);
+        crate::net::FAULTS.lock().unwrap().push(fault);
+        taken_away_and_found_again(&nas.1);
+        crate::net::FAULTS
+            .lock()
+            .unwrap()
+            .retain(|(p, _)| *p != bad);
+    }
+
+    fn taken_away_and_found_again(top: &Path) {
         let mut a = Pc::new(top, 1);
         until("A writes its listing", || {
             a.turn();

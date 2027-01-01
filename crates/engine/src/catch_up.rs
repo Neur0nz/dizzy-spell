@@ -385,7 +385,7 @@ impl Engine {
         r.watch = Some(h);
         r.watch_gen = gen;
         drop(r);
-        self.save_failures();
+        self.note(Engine::save_failures);
         // `follows_settings` may have changed: a client waiting on it is told.
         self.shared.bump();
         // The settings changed during the walk: walk again with the new ones. Or the save

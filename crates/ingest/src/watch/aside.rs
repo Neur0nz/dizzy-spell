@@ -120,6 +120,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             cancel,
             copied,
             full_since: (!skips).then(oskit::now),
+            reached: true,
             whole: true,
             again: false,
             gone,
@@ -173,7 +174,8 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             let Some((walked, last)) = arrived(&a.walked) else {
                 return Ok(());
             };
-            a.whole &= walked.unreachable_roots().is_empty() && walked.cut_short() == 0;
+            a.reached &= walked.unreachable_roots().is_empty();
+            a.whole &= a.reached && walked.cut_short() == 0;
             let share = self.w.rules.net.any_under(&a.tree);
             send_walk(&self.sink, &walked)?;
             if share {
@@ -186,6 +188,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         let Some(Aside {
             tree,
             why,
+            reached,
             whole,
             again,
             copied,
@@ -212,12 +215,8 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         let above = above.take_while(|a| self.w.under_roots(a));
         self.lists.extend(above.map(Path::to_path_buf));
         let copied = copied.get().map(|c| {
-            if whole && !again {
-                // Folders that are polled but not in the listing went from the index. One that
-                // is there after all is new again to whoever finds it.
-                let saw = c.saw.lock().unwrap();
-                let mut w = self.w.watches.lock().unwrap();
-                w.keep_polled(&tree, &|p| saw.contains(&hash_of(p)), &self.w.stats);
+            if reached && !again {
+                self.forget_not_seen(&tree, &c.saw.lock().unwrap());
             }
             c.full
         });
@@ -251,6 +250,23 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             self.flush()?;
         }
         Ok(())
+    }
+
+    /// Of the folders polled in `tree`, which was walked from another computer's listing, those
+    /// that it did not go through went from the index: one that is there after all is then new
+    /// again to whoever finds it. But for what is in folders that failed, which the index keeps.
+    fn forget_not_seen(&self, tree: &Path, saw: &HashSet<u64>) {
+        let failed = self.w.rules.learnt.failures.snapshot();
+        if failed.not_kept > 0 {
+            return;
+        }
+        let failed: HashSet<&Path> = failed.folders.iter().map(|f| f.path.as_path()).collect();
+        let keep = |p: &Path| {
+            let in_tree = || p.ancestors().take_while(|a| a.starts_with(tree));
+            saw.contains(&hash_of(p)) || in_tree().any(|a| failed.contains(a))
+        };
+        let mut w = self.w.watches.lock().unwrap();
+        w.keep_polled(tree, &keep, &self.w.stats);
     }
 
     /// Wait for the threads of the watcher, and take what they found.
@@ -306,6 +322,8 @@ pub(super) struct Aside {
     copied: Arc<OnceLock<Copied>>,
     /// When it began (Unix seconds), if it lists every folder itself.
     full_since: Option<i64>,
+    /// The tree was there to be walked, in the parts so far.
+    reached: bool,
     /// Everything was reached and listed, in the parts so far.
     whole: bool,
     /// A check that was cancelled, to go on later.

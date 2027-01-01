@@ -97,7 +97,8 @@ How much of it is in memory depends on the limit and the layout chosen (`engine/
 | Auto | whichever of these fits the limit |
 
 An index on a hard drive is held in memory unless "Rows on disk" is chosen, since a search that has
-to seek there takes up to about a second.
+to seek there takes up to about a second. One on a network drive always is (`Engine::slow_drive`):
+the drive may go at any time, and a page that cannot be read counts as damage.
 
 ## Reading the disk
 

@@ -251,7 +251,9 @@ pub fn install(engine: &engine::Engine) {
     let skips = dir.as_ref().map_or_else(SkipList::in_memory, |d| {
         SkipList::open(&d.join("content-skips"))
     });
+    // This run's texts stay on this computer: a portable copy may be on a share or a stick.
     let store = dir
+        .filter(|_| oskit::dirs::portable().is_none())
         .unwrap_or_else(std::env::temp_dir)
         .join(format!("content-texts-{}", std::process::id()));
     let session = Session::new(Pool::new(Config::new(exe)), skips, Some(&store));

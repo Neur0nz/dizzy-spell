@@ -6,6 +6,8 @@
 //! changes), a note that takes the room left and is cut to it, and the controls at the end,
 //! which always keep their room.
 
+use accesskit::Role;
+use appcore::menu::Glyph;
 use iced::widget::{column, container, row, tooltip, Space};
 use iced::{Alignment, Color, Element, Length, Padding};
 
@@ -73,12 +75,14 @@ pub(crate) fn inset<'a>(content: impl Into<El<'a>>) -> El<'a> {
 }
 
 /// The bar: `lead` at the left, then `note` in the room left over (cut to it, so that the
-/// controls in `end` always show whole), the app's own use, and `end`.
+/// controls in `end` always show whole), the app's own use where there is `room_for_use`, and
+/// `end`.
 pub(crate) fn bar<'a>(
     app: &'a App,
     lead: Vec<El<'a>>,
     note: Option<El<'a>>,
     end: Vec<El<'a>>,
+    room_for_use: bool,
 ) -> El<'a> {
     let t = app.tokens;
     let narrow = app.narrow();
@@ -87,7 +91,8 @@ pub(crate) fn bar<'a>(
         Some(n) => r.push(container(n).width(Length::Fill).clip(true)),
         None => r.push(hfill()),
     };
-    let r = r.extend(crate::usage::readout(app)).extend(end);
+    let used = crate::usage::readout(app).filter(|_| room_for_use);
+    let r = r.extend(used).extend(end);
     column![
         hline(t.divider, 1.0),
         fill(
@@ -214,6 +219,38 @@ pub(crate) fn status_with(app: &App, said: Option<String>) -> El<'_> {
         ),
         None => status,
     }
+}
+
+/// From this width the bars that do not measure their parts (disk space, processes) have room for
+/// the app's own use beside everything else.
+pub(crate) const USE_FROM: f32 = 1040.0;
+
+/// The words of the button that opens Settings.
+const SETTINGS: &str = "Settings";
+
+/// The button that opens Settings, in sight on every screen rather than only in the menu of
+/// what the window does: a gear, and its word where there is room for it (`worded`).
+pub(crate) fn settings<'a>(app: &App, worded: bool) -> El<'a> {
+    let t = app.tokens;
+    let gear = icon(icons::glyph(Glyph::Settings, t.ink), gear());
+    let inner = row![gear]
+        .extend(worded.then(|| label(SETTINGS, text(), t.ink).into()))
+        .spacing(tk::SPACE_SM)
+        .align_y(Alignment::Center);
+    let open = button(t, inner, false, Message::OpenSettings);
+    let open = crate::a11y::named(open, Role::Button, SETTINGS);
+    tip(t, open, "Settings  Ctrl ,", tooltip::Position::Top)
+}
+
+/// How wide `settings` is, without and with its word.
+pub(crate) fn settings_width() -> (f32, f32) {
+    let bare = 2.0 * tk::SPACE_MD + gear();
+    (bare, bare + tk::SPACE_SM + sans_width(SETTINGS, text()))
+}
+
+/// The size of the gear in `settings`: larger than the bar's other marks, as it can stand alone.
+fn gear() -> f32 {
+    tk::ICON.max(mark())
 }
 
 /// A thin upright line between groups of controls at the bar's end.

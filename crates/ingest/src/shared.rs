@@ -86,7 +86,7 @@ pub struct Sharing {
     /// give (the tiny profile) or is going away.
     pub index: Arc<dyn Fn() -> Option<Arc<Snapshot>> + Send + Sync>,
     /// Where to note on which shares this computer wrote, so that a later run can take it away
-    /// again: a file on a local drive.
+    /// again: a file beside the index.
     pub notes: PathBuf,
     /// The most bytes that a listing may take in memory.
     pub room: Arc<dyn Fn() -> u64 + Send + Sync>,

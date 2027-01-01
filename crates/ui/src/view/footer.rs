@@ -4,14 +4,16 @@ use super::*;
 use appcore::menu::Glyph;
 
 /// What the bottom bar of the search window shows, where it cannot show everything (large
-/// text on a phone or a small tablet): it leaves out, in this order, the word after the
+/// text on a phone or a small tablet): it leaves out, in this order, the app's own use, the word
+/// beside the gear of Settings, the word after the
 /// count, what else is done with the entry a phone's preview shows, the primary action (a tap on
 /// the row does it), the status's words and a chosen speed (its dot stays, and its panel says
 /// them), all but the numbers of what is read inside files, the count, and those numbers. Opening
-/// the entry a phone's preview shows goes late, and the order last. Actions, which holds
-/// everything else, always shows.
+/// the entry a phone's preview shows goes late, then the order, and the gear last. Actions,
+/// which holds everything else, always shows.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct FooterFit {
+    pub(super) usage: bool,
     pub(super) count_word: bool,
     pub(super) other: bool,
     pub(super) primary: bool,
@@ -19,6 +21,15 @@ pub(crate) struct FooterFit {
     pub(super) count: bool,
     pub(super) read: Read,
     pub(super) order: bool,
+    pub(super) settings: Settings,
+}
+
+/// How the bar shows the button that opens Settings (`bar::settings`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Settings {
+    Worded,
+    Gear,
+    Gone,
 }
 
 /// How the bar says how far a search inside files got (`read_so_far`, `read_in_short`).
@@ -41,6 +52,8 @@ impl Read {
 
 /// The widths `footer_fit_of` and `order_left` add up, from the same text widths the rows use.
 struct FooterParts {
+    /// The app's own use, where the window shows it (`usage::shows`).
+    usage: Option<f32>,
     /// The status chip's words: what is indexed and its state (`bar::words`).
     said: String,
     /// The status chip, without and with its words (and a chosen speed).
@@ -120,6 +133,7 @@ fn footer_parts(app: &App) -> FooterParts {
     let other = ways.map(|w| w.other_width(true));
     let actions = button + sans_width("Actions", c) + hint("Ctrl K");
     FooterParts {
+        usage: crate::usage::width(app),
         said,
         status,
         status_words,
@@ -217,7 +231,14 @@ fn footer_fit_of(app: &App, p: &FooterParts) -> FooterFit {
             },
             p.actions,
         ];
+        parts.extend(p.usage.filter(|_| f.usage));
         parts.extend(f.order.then_some(p.order));
+        let (gear, worded) = crate::bar::settings_width();
+        match f.settings {
+            Settings::Worded => parts.push(worded),
+            Settings::Gear => parts.push(gear),
+            Settings::Gone => {}
+        }
         if let Some((bare, worded)) = p.count.filter(|_| f.count) {
             parts.push(if f.count_word { worded } else { bare });
         }
@@ -233,6 +254,7 @@ fn footer_fit_of(app: &App, p: &FooterParts) -> FooterFit {
         frame + parts.iter().sum::<f32>() + gap * parts.len() as f32
     };
     let mut fit = FooterFit {
+        usage: true,
         count_word: app.width >= FOOTER_WORDS_FROM,
         other: true,
         primary: true,
@@ -240,21 +262,30 @@ fn footer_fit_of(app: &App, p: &FooterParts) -> FooterFit {
         count: true,
         read: Read::Whole,
         order: app.lists_files(),
+        // A phone has its gear in the query line.
+        settings: match app.phone() {
+            true => Settings::Gone,
+            false => Settings::Worded,
+        },
     };
-    for step in 0..9 {
+    for step in 0..12 {
         if width(fit) <= app.width {
             break;
         }
         match step {
-            0 => fit.count_word = false,
-            1 => fit.other = false,
-            2 => fit.primary = app.entry_bar(),
-            3 => fit.status_words = false,
-            4 => fit.read = Read::Short,
-            5 => fit.count = false,
-            6 => fit.read = Read::Gone,
-            7 => fit.primary = false,
-            _ => fit.order = false,
+            0 => fit.usage = false,
+            1 if fit.settings == Settings::Worded => fit.settings = Settings::Gear,
+            1 => {}
+            2 => fit.count_word = false,
+            3 => fit.other = false,
+            4 => fit.primary = app.entry_bar(),
+            5 => fit.status_words = false,
+            6 => fit.read = Read::Short,
+            7 => fit.count = false,
+            8 => fit.read = Read::Gone,
+            9 => fit.primary = false,
+            10 => fit.order = false,
+            _ => fit.settings = Settings::Gone,
         }
     }
     fit
@@ -414,8 +445,12 @@ pub(crate) fn footer(app: &App) -> El<'_> {
         end.extend(fit.primary.then(|| ways.open(t)));
         end.extend(fit.other.then(|| ways.other(t, true)));
     }
+    match fit.settings {
+        Settings::Gone => {}
+        shown => end.push(bar::settings(app, shown == Settings::Worded)),
+    }
     end.push(actions(app, hint("Ctrl K")));
-    bar::bar(app, lead, note, end)
+    bar::bar(app, lead, note, end, fit.usage)
 }
 
 /// The button of the menu of what the window does, with its key.
@@ -557,7 +592,7 @@ fn entry_bar<'a>(app: &'a App, ways: &Ways) -> El<'a> {
     let open = app.menu.as_ref().is_some_and(|m| m.kind == MenuKind::Item);
     let words = label(MORE, crate::bar::text(), t.ink);
     let more = crate::bar::button(t, words, open, Message::OpenMenu(MenuKind::Item));
-    crate::bar::bar(app, lead, None, vec![more])
+    crate::bar::bar(app, lead, None, vec![more], true)
 }
 
 /// The button of the entry's menu under a phone's page.
@@ -594,6 +629,7 @@ mod tests {
         assert_eq!(
             footer_fit(&app),
             FooterFit {
+                usage: false,
                 count_word: true,
                 other: true,
                 primary: true,
@@ -601,6 +637,7 @@ mod tests {
                 count: true,
                 read: Read::Whole,
                 order: true,
+                settings: Settings::Gear,
             }
         );
         let foot = lay(footer(&app), app.width);
@@ -608,6 +645,75 @@ mod tests {
         assert!(actions.width > 80.0, "{actions:?}");
         assert!(actions.x + actions.width <= app.width, "{actions:?}");
         app.engine.set_speed(engine::Speed::Auto);
+    }
+
+    /// A click on the bar's Settings opens it from the full window at any width a desktop's has,
+    /// by its gear where there is no room for its word, and "Back to search" leaves it. A phone has
+    /// its gear in the query line instead.
+    #[test]
+    fn settings_has_a_button_of_its_own_and_a_way_back() {
+        for (width, worded) in [(1280.0, true), (480.0, false)] {
+            let mut app = App::blank(engine::Engine::new(Vec::new()));
+            (app.width, app.height) = (width, 700.0);
+            app.line.text = "q".into();
+            app.list
+                .put(0, vec![item("report.pdf", "/home/ada", "q")], 1);
+            app.counts = Some(engine::TypeCounts {
+                all: 1_234,
+                ..Default::default()
+            });
+            let size = Size::new(width, 700.0);
+            let find = |app: &App, what: &str| {
+                let all = placed(app, size);
+                all.into_iter().find(|(s, _)| s == what).map(|(_, at)| at)
+            };
+            assert_eq!(find(&app, "Settings").is_some(), worded, "{width}");
+            // Just before Actions, whose words start a button's padding in.
+            let actions = find(&app, "Actions").unwrap();
+            let x = actions.x - tk::SPACE_MD - footer_gap(&app) - tk::SPACE_MD - 4.0;
+            let mut live = Live::new(app);
+            live.press(x, actions.center_y());
+            live.release();
+            assert!(live.app.settings_open, "{width}");
+            let back = find(&live.app, "Back to search").unwrap();
+            assert!(back.x < 60.0, "{width}: {back:?}");
+            live.press(back.center_x(), back.center_y());
+            live.release();
+            assert!(!live.app.settings_open, "{width}");
+        }
+        let phone = touch_window(Default::default(), Size::new(411.0, 860.0), 1.0);
+        assert_eq!(footer_fit(&phone).settings, Settings::Gone);
+        let tablet = touch_window(Default::default(), Size::new(1200.0, 800.0), 1.0);
+        assert_eq!(footer_fit(&tablet).settings, Settings::Worded);
+    }
+
+    /// The app's own use gives way before anything else: at no width does it push Actions out.
+    #[test]
+    fn the_apps_own_use_leaves_the_buttons_their_room() {
+        let mut app = App::blank(engine::Engine::new(vec!["/home/ada".into()]));
+        app.show_usage = true;
+        app.usage = Some(crate::usage::Usage {
+            ram: Some(142 << 20),
+            disk: Some(88 << 20),
+            cpu: Some(3.2),
+        });
+        app.line.text = "q".into();
+        app.list
+            .put(0, vec![item("report.pdf", "/home/ada", "q")], 1);
+        app.counts = Some(engine::TypeCounts {
+            all: 1_234,
+            ..Default::default()
+        });
+        for (width, usage) in [(900.0, false), (1100.0, true), (1280.0, true)] {
+            app.width = width;
+            let foot = lay(footer(&app), width);
+            let actions = cells(&cells(&foot)[1]).last().unwrap().bounds();
+            assert!(actions.width > 100.0, "{width}: {actions:?}");
+            assert!(actions.x + actions.width <= width, "{width}: {actions:?}");
+            let fit = footer_fit(&app);
+            assert_eq!(fit.usage, usage, "{width}");
+            assert_eq!(fit.settings, Settings::Worded, "{width}");
+        }
     }
 
     /// What comes and goes as a query is typed, and as files are read, moves no button: the count
@@ -947,6 +1053,8 @@ mod tests {
                 true,
             ),
             ("narrow-notice", false, false, 800.0, true),
+            ("mid", false, false, 900.0, false),
+            ("narrow", false, false, 560.0, false),
         ] {
             let mut app = App::blank(engine::Engine::new(vec![home.clone()]));
             app.summon = summon;

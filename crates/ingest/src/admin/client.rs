@@ -261,7 +261,11 @@ fn pipe_name() -> String {
 
 /// Start the helper, for which Windows asks the person.
 fn start(name: &str, cancel: &AtomicBool) -> Result<OwnedHandle, No> {
-    let exe = std::env::current_exe()?;
+    let mut exe = std::env::current_exe()?;
+    // By its share's own name: an administrator's programs do not see the person's mapped drives.
+    if crate::on_network(&exe) {
+        exe = crate::path::normalise(&exe)?;
+    }
     let args = format!("{SWITCH} {name} {} {}", std::process::id(), user()?);
     let window = own_window();
     let (tx, rx) = channel();

@@ -247,7 +247,7 @@ impl Engine {
 
     /// Whether no index is installed with a writer or a watcher. A stage of a first walk that
     /// failed may still be shown: nothing follows changes into it.
-    fn nothing_runs(&self) -> bool {
+    pub(crate) fn nothing_runs(&self) -> bool {
         let r = lock(&self.shared.run);
         r.feed.is_none() && r.route.is_none() && r.watch.is_none() && r.writers.is_empty()
     }
@@ -265,7 +265,8 @@ impl Engine {
             }
         }
         if let Some(why) = self.folder_unusable().filter(|_| follow) {
-            self.report(None, Status::Failed(why));
+            self.report(None, Status::Failed(why.clone()));
+            self.wait_for_folder(why);
             return;
         }
         // Not beside another walk, for settings just set or of a second call: each would say how
@@ -554,6 +555,11 @@ impl Engine {
             return self.follow(last, None, w, Some(why));
         }
         let id = identity(&self.shared.roots(), attrs);
+        if !self.folder_answers() {
+            let why = "the network drive does not answer; the index is kept in memory until the \
+                       next start";
+            return self.follow(last, None, w, Some(why.into()));
+        }
         if let Some(why) = self.folder_unusable() {
             return self.follow(last, None, w, Some(why));
         }
@@ -838,8 +844,7 @@ impl Engine {
     /// How a first index is built with the current settings.
     pub(crate) fn first_options(&self) -> ingest::FirstOptions {
         let limit = self.memory_settings().limit.bytes();
-        let (rows, names) =
-            limit::placement(self.memory_settings().profile, self.index_on_hard_drive());
+        let (rows, names) = limit::placement(self.profile_there(), self.on_slow_drive());
         ingest::FirstOptions {
             // The spill and scratch files go beside the saved index when the temporary folder
             // is a tmpfs, where they would stay in RAM (docs/perf/build-memory.md).
