@@ -795,6 +795,7 @@ fn footer<'a>(app: &'a App, w: &'a Window) -> El<'a> {
         .menu
         .as_ref()
         .is_some_and(|m| m.kind == MenuKind::Actions && m.anchor.is_none());
+    end.push(bar::settings(app, !app.narrow()));
     end.push(bar::button(
         t,
         row![label("Actions", c, t.ink)]
@@ -804,5 +805,11 @@ fn footer<'a>(app: &'a App, w: &'a Window) -> El<'a> {
         open,
         Message::OpenMenu(MenuKind::Actions),
     ));
-    bar::bar(app, vec![bar::status(app)], note, end)
+    bar::bar(
+        app,
+        vec![bar::status(app)],
+        note,
+        end,
+        app.width >= bar::USE_FROM,
+    )
 }
