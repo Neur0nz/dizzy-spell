@@ -12,6 +12,7 @@ rules apply everywhere, by name or by attribute.
 |---|---|---|---|
 | Places (below) | include and exclude | walk roots; `Rules::skip`, checked per child in `list::list` | Settings > Folders |
 | The app's own files (index folder, settings files) | exclude | `Rules::skip`, from `Engine::watch_options` | No |
+| `.dizzy-spell-shared`, the listings computers share (`shared::FOLDER`) | exclude | `Rules::by_name` | No |
 | `skip_names` (globs) | exclude | `Rules::by_name` | Leave out > By name |
 | `skip_hidden` | exclude | `Rules::by_name` (dot names), `Rules::by_meta` (Windows attribute) | Leave out switch |
 | `skip_system`: `SYSTEM_NAMES`, hidden+system files, NAS snapshot and recycle folders (`is_share_copy`) | exclude | `Rules::by_name`, `Rules::by_meta` | Leave out switch |

@@ -42,6 +42,27 @@ pub(crate) trait Disk: Send {
     fn close(&mut self, name: &str);
 }
 
+/// Make the changes to the folder `dir` itself durable, where the system can. Windows cannot
+/// open a folder to flush it, and NTFS journals its renames; a network file system may have no
+/// such call (`InvalidInput`, `Unsupported`), and its server sees to it.
+pub(crate) fn sync_folder(dir: &std::path::Path) -> io::Result<()> {
+    #[cfg(unix)]
+    match File::open(dir)?.sync_all() {
+        Err(e)
+            if !matches!(
+                e.kind(),
+                io::ErrorKind::InvalidInput | io::ErrorKind::Unsupported
+            ) =>
+        {
+            return Err(e)
+        }
+        _ => {}
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
+    Ok(())
+}
+
 /// The real folder.
 pub(crate) struct Folder {
     dir: PathBuf,
@@ -139,10 +160,7 @@ impl Disk for Folder {
     }
 
     fn sync_dir(&mut self) -> io::Result<()> {
-        // Windows cannot open a folder to flush it; its renames are journaled by NTFS.
-        #[cfg(unix)]
-        File::open(&self.dir)?.sync_all()?;
-        Ok(())
+        sync_folder(&self.dir)
     }
 
     fn append(&mut self, name: &str, data: &[u8]) -> io::Result<()> {

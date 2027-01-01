@@ -19,6 +19,7 @@ pub struct WatchHandle {
     pub(super) stop: Arc<AtomicBool>,
     pub(super) stats: Arc<WatchStats>,
     pub(super) rescan_every: Arc<AtomicU64>,
+    pub(super) share_listings: Arc<AtomicBool>,
     pub(super) used: Arc<Mutex<Vec<PathBuf>>>,
     pub(super) gone: Arc<Mutex<Vec<PathBuf>>>,
     pub(super) places: Arc<Mutex<Option<PlacesRequest>>>,
@@ -56,6 +57,8 @@ pub struct ShareNow {
     pub every: Option<Duration>,
     /// How it was brought up to date after the start; `None` for one first walked in this run.
     pub start: Option<StartCheck>,
+    /// Why its listing could not be written for the other computers (`WatchOptions::sharing`).
+    pub not_shared: Option<String>,
 }
 
 /// The watches of a watcher, apart from its handle: whoever keeps that behind a lock lets go of
@@ -131,6 +134,13 @@ impl WatchHandle {
     /// once, if that time has passed.
     pub fn set_share_rescan(&self, every: Option<Duration>) {
         self.rescan_every.store(rescan_millis(every), Relaxed);
+        self.wake();
+    }
+
+    /// Share what is found on the shares with other computers, or not (`WatchOptions::sharing`).
+    /// Turned off, what this one wrote there goes.
+    pub fn set_share_listings(&self, on: bool) {
+        self.share_listings.store(on, Relaxed);
         self.wake();
     }
 

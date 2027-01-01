@@ -14,8 +14,8 @@
 //! and are applied over the new file when it opens.
 //!
 //! Refused on a hard drive: every first screen is a few rounds of random reads, about 200 ms
-//! on one; there the index stays in memory and `tiny_problem` says
-//! why.
+//! on one; and on a network drive, which may also go at any time. There the index stays in
+//! memory and `tiny_problem` says why.
 
 use crate::left_off::{Saved, LEFT_OFF};
 use crate::start::Cause;
@@ -254,7 +254,7 @@ fn source_of(snap: &Snapshot) -> u64 {
 impl Engine {
     /// With the tiny profile chosen, or under Auto when the index does not fit the limit
     /// (`auto_wants_tiny`), switch install `n` to it on a thread of its own, unless the save is
-    /// on a hard drive or a switch has failed.
+    /// on a slow drive or a switch has failed.
     pub(crate) fn tiny_soon(&self, n: u64) {
         if self.shared.tiny_failed.load(Ordering::SeqCst) {
             return;
@@ -272,16 +272,21 @@ impl Engine {
         let Some(dir) = self.shared.store_dir() else {
             return;
         };
-        if !chosen && self.index_on_hard_drive() {
-            // Auto on a hard drive holds the index in RAM (hard drive mode); nothing to say.
-            return;
-        }
-        if self.index_on_hard_drive() {
-            self.tiny_refused(
-                "the tiny profile is not used on a hard drive, where every search would wait on \
-                 seeks (about 200 ms a screen); the index is kept in memory"
-                    .into(),
-            );
+        if let Some(on) = self.slow_drive() {
+            // Auto on a slow drive holds the index in RAM; nothing to say.
+            if chosen {
+                let why = match on {
+                    crate::SlowDrive::HardDrive => {
+                        "the tiny profile is not used on a hard drive, where every search would \
+                         wait on seeks (about 200 ms a screen); the index is kept in memory"
+                    }
+                    crate::SlowDrive::Network => {
+                        "the tiny profile is not used on a network drive, where every search \
+                         would wait on the network; the index is kept in memory"
+                    }
+                };
+                self.tiny_refused(why.into());
+            }
             return;
         }
         let e = self.clone();
@@ -565,7 +570,7 @@ impl Engine {
     pub(crate) fn start_from_tiny(&self, dir: &Path, attrs: AttrSet, late: bool) -> bool {
         let m = self.memory_settings();
         let wanted = matches!(m.profile, Profile::Tiny | Profile::Auto);
-        if !wanted || self.index_on_hard_drive() {
+        if !wanted || self.on_slow_drive() {
             return false;
         }
         let Some(file) = newest(dir) else {
@@ -658,7 +663,7 @@ impl Engine {
         bound: Option<crate::BuildLimit>,
     ) -> crate::room::FirstEnding {
         let profile = self.memory_settings().profile;
-        let tiny_allowed = !self.index_on_hard_drive();
+        let tiny_allowed = !self.on_slow_drive();
         let folder = index_core::lock_folder(dir).ok();
         if folder.is_some() {
             // None of them is this index, or the start had taken it.

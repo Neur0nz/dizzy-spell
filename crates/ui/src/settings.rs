@@ -1,8 +1,8 @@
 //! The indexing settings screen: what is left out of the index, what happens below folders
 //! that cannot be opened, and which extra attributes are kept. It replaces the list while
-//! open (Ctrl+, or "Settings" in the actions menu; Esc goes back), in the same quiet
-//! language as the main window: one column of plain rows, no boxes, and a bottom bar that
-//! says what a change will do and then shows the re-index it started.
+//! open (Ctrl+, or the Settings button in the bottom bar; Esc or "Back to search" goes back), in
+//! the same quiet language as the main window: one column of plain rows, no boxes, and a bottom
+//! bar that says what a change will do and then shows the re-index it started.
 //!
 //! Changes are a draft until Apply, because applying re-reads the folders (all but a new share
 //! rescan interval, which is only saved). Search keeps answering from the current index
@@ -28,8 +28,8 @@ use crate::view::{
 };
 use crate::{counted, data, group, status, App, ForShell, Message, SANS_SEMIBOLD};
 use engine::{
-    HardDriveNeed, IndexMemory, MemoryLimit, MemorySettings, Profile, SettingsProblem, Status,
-    Storage,
+    HardDriveNeed, IndexMemory, MemoryLimit, MemorySettings, Profile, SettingsProblem, SlowDrive,
+    Status, Storage,
 };
 
 mod inside;
@@ -640,6 +640,9 @@ fn nav(app: &App) -> El<'_> {
         .into()
 }
 
+/// The button that leaves Settings.
+const BACK: &str = "Back to search";
+
 fn header(app: &App) -> El<'_> {
     let t = app.tokens;
     let title = label("Settings", tk::sizes().query, t.ink).font(SANS_SEMIBOLD);
@@ -652,7 +655,7 @@ fn header(app: &App) -> El<'_> {
             target / 2.0,
             icon_button(t, icons::back(t.ink), Message::CloseSettings),
         );
-        let back = crate::a11y::named(back, accesskit::Role::Button, "Back to search");
+        let back = crate::a11y::named(back, accesskit::Role::Button, BACK);
         container(
             row![back, title]
                 .spacing(tk::SPACE_SM)
@@ -663,24 +666,29 @@ fn header(app: &App) -> El<'_> {
         .align_y(Alignment::Center)
         .into()
     } else {
-        let back = quiet(
+        // First in the line, where a way back is looked for, and with an edge of its own, so that
+        // it reads as a button. The title stands over the page it names.
+        let back = secondary(
             t,
             row![
-                label("\u{2039}", heading(), t.ink_muted),
-                label("Search", caption(), t.ink_muted),
+                icon(icons::back(t.ink), tk::ICON),
+                label(BACK, body(), t.ink).font(SANS_SEMIBOLD),
             ]
             .extend(key_hint(t, "Esc"))
             .spacing(tk::SPACE_SM)
             .align_y(Alignment::Center),
-            false,
             Message::CloseSettings,
         );
-        let back = crate::a11y::named(back, accesskit::Role::Button, "Back to search");
-        container(row![title, hfill(), back].align_y(Alignment::Center))
-            .height(tk::QUERY_LINE - 1.0)
-            .padding([0.0, tk::SPACE_XL])
-            .align_y(Alignment::Center)
-            .into()
+        let back = crate::a11y::named(back, accesskit::Role::Button, BACK);
+        container(
+            row![back, title]
+                .spacing(tk::SPACE_XL)
+                .align_y(Alignment::Center),
+        )
+        .height(tk::QUERY_LINE - 1.0)
+        .padding([0.0, tk::SPACE_XL])
+        .align_y(Alignment::Center)
+        .into()
     };
     column![bar, hline(t.divider, 1.0)].into()
 }
@@ -769,7 +777,7 @@ fn footer(app: &App) -> El<'_> {
         };
         note = held.map(|w| bar::cut_note(t, w, t.ink_muted));
     }
-    bar::bar(app, lead, note, end)
+    bar::bar(app, lead, note, end, true)
 }
 
 /// The memory limit choices, in MiB (`None` for Auto), and their names. No 256 MB step:
@@ -824,14 +832,26 @@ pub struct HardDriveAdvice {
 }
 
 pub fn hard_drive_advice(need: &HardDriveNeed, m: MemorySettings) -> HardDriveAdvice {
-    let note = "The index is on a hard drive, so it stays in memory: reading it from a hard \
-                drive costs up to a second a search."
-        .to_string();
+    let network = need.on == SlowDrive::Network;
+    let (note, drive) = match need.on {
+        SlowDrive::HardDrive => (
+            "The index is on a hard drive, so it stays in memory: reading it from a hard drive \
+             costs up to a second a search.",
+            "a hard drive",
+        ),
+        SlowDrive::Network => (
+            "The index is on a network drive, so it stays in memory: searches do not wait on the \
+             network, and go on while the drive is away. Whoever can open that folder can read \
+             the names of your files there.",
+            "a network drive",
+        ),
+    };
+    let note = note.to_string();
     let (full, floor) = (data::size(need.full), data::size(need.floor));
     let limit = m.limit.bytes();
     let under = limit.is_some_and(|l| l < need.full);
     let (warning, ask) = match m.profile {
-        Profile::RowsOnDisk => (
+        Profile::RowsOnDisk if !network => (
             Some((
                 "Rows on disk reads the hard drive as you search, up to a second a search. \
                  Auto keeps the index in memory."
@@ -850,7 +870,7 @@ pub fn hard_drive_advice(need: &HardDriveNeed, m: MemorySettings) -> HardDriveAd
         _ if limit.is_some_and(|l| l < need.floor) => (
             Some((
                 format!(
-                    "This limit is below what the index needs on a hard drive, about {floor} \
+                    "This limit is below what the index needs on {drive}, about {floor} \
                      packed and compressed, so it will use that much anyway. Allow {full} for \
                      full speed."
                 ),
@@ -2042,6 +2062,14 @@ fn folders(app: &App) -> El<'_> {
             |on| Message::Settings(Msg::Edit(Edit::OwnSmbClient(on))),
         ));
     }
+    shares.push(switch_row(
+        t,
+        "Share listings with your other computers",
+        "Computers that index the same share then take the list of its files from whichever read it last, instead of each reading the whole share. Turn it on at each of them. The list is kept in a hidden folder on the share, so anyone who can open the share can read the names of all the files you can see there.",
+        String::new(),
+        d.share_listings,
+        |on| Message::Settings(Msg::Edit(Edit::ShareListings(on))),
+    ));
     shares.push(
         column![
             rescan_row(t, card_room(app), d.share_rescan_hours),
@@ -2380,19 +2408,21 @@ mod tests {
 
     #[test]
     fn a_hard_drive_asks_for_what_the_index_needs_and_warns_below_its_floor() {
-        let need = HardDriveNeed {
+        let mut need = HardDriveNeed {
+            on: SlowDrive::HardDrive,
             full: 1000 << 20,
             floor: 600 << 20,
         };
-        let at = |mb: Option<u64>, profile| {
+        let on = |need: &HardDriveNeed, mb: Option<u64>, profile| {
             hard_drive_advice(
-                &need,
+                need,
                 MemorySettings {
                     limit: mb.map_or(MemoryLimit::Auto, |m| MemoryLimit::Bytes(m << 20)),
                     profile,
                 },
             )
         };
+        let at = |mb, profile| on(&need, mb, profile);
         let roomy = at(None, Profile::Auto);
         assert!(roomy.note.contains("hard drive"));
         assert_eq!((roomy.warning, roomy.ask), (None, None));
@@ -2410,6 +2440,11 @@ mod tests {
             at(Some(512), Profile::Full).warning,
             Some((_, false))
         ));
+        // Rows are never read from a network drive, so there is nothing to warn of.
+        need.on = SlowDrive::Network;
+        let away = on(&need, None, Profile::RowsOnDisk);
+        assert!(away.note.contains("network drive"));
+        assert_eq!((away.warning, away.ask), (None, None));
     }
 
     #[test]
@@ -2518,7 +2553,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("root")).unwrap();
         std::fs::write(dir.join("root/report.txt"), "x").unwrap();
         let engine = engine::Engine::saved(vec![dir.join("root")], dir.join("index"));
-        engine.pretend_hard_drive(true);
+        engine.pretend_slow_drive(Some(SlowDrive::HardDrive));
         engine.index_now();
         let mut app = App::blank(engine.clone());
         let _ = app.update(Message::OpenSettings);
@@ -2531,6 +2566,7 @@ mod tests {
             .and_then(|v| v.parse::<u64>().ok());
         app.settings.memory.limit = engine::MemoryLimit::Bytes(limit.unwrap_or(512) << 20);
         app.settings.hard_drive = Some(engine::HardDriveNeed {
+            on: SlowDrive::HardDrive,
             full: 1_051 << 20,
             floor: 608 << 20,
         });

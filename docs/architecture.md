@@ -97,7 +97,8 @@ How much of it is in memory depends on the limit and the layout chosen (`engine/
 | Auto | whichever of these fits the limit |
 
 An index on a hard drive is held in memory unless "Rows on disk" is chosen, since a search that has
-to seek there takes up to about a second.
+to seek there takes up to about a second. One on a network drive always is (`Engine::slow_drive`):
+the drive may go at any time, and a page that cannot be read counts as damage.
 
 ## Reading the disk
 
@@ -139,6 +140,25 @@ to seek there takes up to about a second.
   pushes back; what an unreachable server held stays in the index. On Windows our own client lists
   them, and hands over to Windows' client by itself where a server drops it, goes silent or fails
   its requests (`smbwalk::Servers`), then tries again later.
+- **One reading of a share for several computers** (`shared.rs`, `watch/sharing.rs`), when the
+  person turns it on. Whoever read a share writes what its index holds of it, packed, into
+  `.dizzy-spell-shared` on the share. A walk of the share on another computer takes its listings
+  from that file, as it does from an NTFS drive's own table (`table.rs`), so its rules, and what it
+  sends to the index, are those of any walk; a folder the file does not vouch for is listed from
+  the disk. Every walk of a whole share but the first asks before it uses the file: it puts an
+  empty file there, which the writer of the listing hears of, takes away, and answers once its
+  index is up to date. On Linux it looks for questions every 10 seconds, and its answer is as new
+  as its last polling round.
+  - Nothing is written while nobody asks, so an idle NAS sleeps, and no computer's clock decides
+    what is newer. A computer that is asleep or gone does not answer, and whoever asked reads the
+    share and becomes the writer.
+  - Each computer notes beside its own index where it wrote (`shared-on`), so that a listing is taken
+    away once the setting is off, also by a later run.
+  - The files' names carry a hash of the system and the settings that decide what a walk finds.
+    Computers that differ in those keep separate listings.
+  - What is read from the share is taken to be hostile: sizes are bounded before memory is given,
+    and a folder with a name that is more than a name (`..`, a separator) is not taken from it. At
+    worst the index shows files that are not there.
 - **With administrator rights**, when the person asks for it, a short-lived helper reads an NTFS
   drive's own table of files (`admin/`, `mft`).
 
@@ -179,6 +199,10 @@ the window reaches the first, which only the same user can open.
 Each of these was weighed once. Open an issue before a pull request that changes one.
 
 - **The window uses Iced.** egui, Xilem and Slint were weighed and turned down.
+- **Each computer has its own index, also of a share they all use.** One index on the share that all
+  of them search was turned down: each search would read it over the network or hold a second
+  index beside the computer's own, and its writer would be one computer that may be asleep. They
+  share the reading of the share instead.
 - **No service and no required administrator rights.** Raising Linux's watch limit or enlarging the
   NTFS journal happens only when the person presses the button for it.
 - **Usage history stays on the machine**, in the app's own `usage.tsv`. It is never synced.

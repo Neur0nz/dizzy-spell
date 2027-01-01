@@ -135,6 +135,12 @@ pub fn reads(app: &crate::App) -> bool {
     shows(app) && (app.usage_left > 0 || app.usage.is_some_and(busy))
 }
 
+/// How wide the readout is in the bar; `None` while it is hidden.
+pub(crate) fn width(app: &crate::App) -> Option<f32> {
+    let words = words(&app.usage.filter(|_| shows(app))?);
+    (!words.is_empty()).then(|| crate::view::sans_width(&words, crate::tokens::CAPTION))
+}
+
 /// The readout as the full window's bottom bars show it (the list's and the settings
 /// screen's), quiet, with what it counts in a tooltip; `None` while it is hidden (`shows`).
 pub(crate) fn readout(app: &crate::App) -> Option<iced::Element<'_, crate::Message>> {

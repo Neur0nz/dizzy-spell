@@ -55,6 +55,20 @@ pub(super) struct Job {
     pub(super) at: At,
 }
 
+impl Job {
+    /// Whether its listing is at hand, so that nothing is asked of its drive or server.
+    fn at_hand(&self) -> bool {
+        self.at.table.as_ref().is_some_and(|t| t.is_there())
+    }
+
+    fn to_watch(&self) -> ToWatch<'_> {
+        let earlier = self.at.table.as_ref().is_some_and(|t| t.is_shared());
+        // That of a root is not told: no time is the same as 0, so it is looked at again.
+        let told = (earlier && self.at_hand()).then(|| self.modified.unwrap_or(0));
+        (&self.path, told)
+    }
+}
+
 struct Shared {
     jobs: Vec<Job>,
     /// Folders on a share set aside until a moment: ones to list again after a failure that
@@ -149,7 +163,11 @@ struct Tries {
 const MOST_OUTAGES: u8 = 3;
 
 /// Called with folders just before they are listed: the watcher's chance to watch them first.
-pub(crate) type Hook<'a> = &'a (dyn Fn(&[&Path]) + Sync);
+pub(crate) type Hook<'a> = &'a (dyn Fn(&[ToWatch<'_>]) + Sync);
+
+/// A folder about to be listed, and its modified time (Unix seconds) as of its listing where that
+/// was made earlier, by another computer: what changed since then is to be noticed.
+pub(crate) type ToWatch<'a> = (&'a Path, Option<i64>);
 
 /// How long a worker held back by the walk's pace waits before it looks again.
 const PACE_TICK: std::time::Duration = std::time::Duration::from_millis(250);
@@ -835,7 +853,7 @@ impl<'scope, 'env, 'p: 'env, O: Out + 'p> Worker<'scope, 'env, 'p, O> {
         };
         if let Some(h) = hook.filter(|_| tried.is_none()) {
             let had = jobs.iter().zip(&hooked).filter(|(_, hooked)| **hooked);
-            h(&had.map(|(j, _)| j.path.as_path()).collect::<Vec<_>>());
+            h(&had.map(|(j, _)| j.to_watch()).collect::<Vec<_>>());
         }
         let modified: Vec<Option<i64>> = jobs
             .iter()
@@ -866,7 +884,8 @@ impl<'scope, 'env, 'p: 'env, O: Out + 'p> Worker<'scope, 'env, 'p, O> {
     fn list_one(&self, mut d: ToList) -> Option<(ToList, Result<Vec<Child>, bool>)> {
         let pool = self.pool;
         let Walk { rules, hook, .. } = pool.walk;
-        let remote = rules.net.is_remote(&d.job.path);
+        // Nothing is asked of the server for one whose listing is at hand.
+        let remote = rules.net.is_remote(&d.job.path) && !d.job.at_hand();
         // Each server has its own controller: a slow one must not hold a fast one back.
         let server = pool.flight.as_ref().filter(|_| remote).map(|f| {
             let name = rules.net.server_of(&d.job.path);
@@ -889,7 +908,7 @@ impl<'scope, 'env, 'p: 'env, O: Out + 'p> Worker<'scope, 'env, 'p, O> {
             }
         }
         if let Some(h) = hook.filter(|_| !d.hooked) {
-            h(&[d.job.path.as_path()]);
+            h(&[d.job.to_watch()]);
         }
         d.hooked = true;
         let got = list_at(&d.job.path, &d.job.at, rules);
@@ -1000,7 +1019,7 @@ impl<'scope, 'env, 'p: 'env, O: Out + 'p> Worker<'scope, 'env, 'p, O> {
             }
         }
         if let Some(h) = pool.walk.hook {
-            h(&[job.path.as_path()]);
+            h(&[job.to_watch()]);
         }
         Some(ToList {
             job,
@@ -1210,7 +1229,7 @@ mod tests {
         }
         let lowest = (2 << 13) | 7;
         let seen = Mutex::new(Vec::new());
-        let hook = |_: &[&Path]| seen.lock().unwrap().push(ioprio());
+        let hook = |_: &[ToWatch<'_>]| seen.lock().unwrap().push(ioprio());
         std::thread::scope(|s| {
             s.spawn(|| {
                 crate::polite::lower_this_thread(false);
@@ -1248,7 +1267,7 @@ mod tests {
             ..WalkOptions::default()
         };
         let n = std::sync::atomic::AtomicUsize::new(0);
-        let hook = |_: &[&Path]| {
+        let hook = |_: &[ToWatch<'_>]| {
             let k = n.fetch_add(1, Relaxed);
             pace.set(Speed::ALL[k % 3]);
             busy.store(k.is_multiple_of(2), Relaxed);
@@ -1599,10 +1618,10 @@ mod tests {
         let began = std::sync::Once::new();
         let listed = Arc::new(AtomicU64::new(0));
         let hooked = std::sync::Mutex::new(Vec::new());
-        let hook = |batch: &[&Path]| {
-            let paths = batch.iter().map(|p| p.to_path_buf());
+        let hook = |batch: &[ToWatch<'_>]| {
+            let paths = batch.iter().map(|(p, _)| p.to_path_buf());
             hooked.lock().unwrap().extend(paths);
-            if batch.iter().any(|p| p.starts_with(&nas) && *p != nas) {
+            if batch.iter().any(|(p, _)| p.starts_with(&nas) && *p != nas) {
                 began.call_once(|| {
                     crate::net::DOWN.lock().unwrap().push(nas.clone());
                     let (nas, listed, progress) = (nas.clone(), listed.clone(), progress.clone());

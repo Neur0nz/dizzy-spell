@@ -20,7 +20,7 @@ pub use first::{
 };
 pub use options::WalkOptions;
 pub(crate) use options::WATCHER_OUTAGE_WAIT;
-pub(crate) use pool::Hook;
+pub(crate) use pool::{Hook, ToWatch};
 pub(crate) use seen::{to_keep, Seen};
 pub use seen::{Baseline, Compare};
 pub use walked::Walked;

@@ -11,6 +11,31 @@ download: its release was locked before the files were attached. 0.5.1 is the sa
 
 ## [Unreleased]
 
+## [0.12.0] - 2027-01-01
+
+Dizzy Spell runs from a network drive or a USB stick and keeps everything there, computers that index
+the same network share can read it once between them, and Settings has a button of its own.
+
+### Added
+- **A portable copy.** Make a folder named `dizzy-spell-data` beside the program, and its settings,
+  index and history stay in it, on a USB stick or a network drive. Your settings go with you; each
+  computer's index, indexed folders and history are kept apart, so two computers can run the same copy
+  at once. On Windows the program goes on running if the drive goes away (#77).
+- **The index on a network drive.** Settings > Memory > Index folder now takes a network folder. The
+  index is then held in memory, so searches go on while the drive is away, and it is saved again once
+  the drive is back (#77).
+- **Share listings with your other computers.** When several computers index the same network share,
+  one reads it and the others take its list, so a new computer can search it almost at once: in a
+  simulated test with 66,000 files and folders, 0.2 seconds instead of 7. Turn it on at each computer
+  in Settings > Folders > Network shares. It is off by default, because anyone who can open the share
+  can then read the names, sizes and dates of everything you can see there. It has not been tried
+  on a real NAS yet (#78).
+- **A Settings button** beside Actions in the bottom bar (#76).
+
+### Changed
+- Settings has a "Back to search" button at the top left, in place of the faint link at the right. Esc
+  still works (#76).
+
 ## [0.11.1] - 2026-12-30
 
 Dizzy Spell starts on a Windows PC that does not have Microsoft's Visual C++ runtime.
@@ -404,7 +429,8 @@ voidtools Everything, with no admin rights, no installer and no service.
 - **Indexing settings:** folders to skip by name or path, and how unreadable folders are
   reported, saved and applied without a restart.
 
-[Unreleased]: https://github.com/Neur0nz/dizzy-spell/compare/v0.11.1...HEAD
+[Unreleased]: https://github.com/Neur0nz/dizzy-spell/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/Neur0nz/dizzy-spell/compare/v0.11.1...v0.12.0
 [0.11.1]: https://github.com/Neur0nz/dizzy-spell/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/Neur0nz/dizzy-spell/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/Neur0nz/dizzy-spell/compare/v0.9.0...v0.10.0

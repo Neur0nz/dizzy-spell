@@ -6,15 +6,19 @@
 //! (`list::list_at`). One the table does not have is listed as usual, and so is everything
 //! found through it: a folder the person may not open, one of a driver that makes up what is in
 //! it, a root on another file system.
+//!
+//! What another computer found on a share comes as such a table too (`shared`). That one is taken
+//! from a file which anyone who may write on the share can change, so a name in it must be one,
+//! and a folder it does not have is looked at before it is listed.
 
 use crate::list::{flags_of_attributes, At, EntryMeta, ListEntry};
 use crate::path::system_time;
 use index_core::Attrs;
 use mft::{Table, Within};
 use std::collections::HashMap;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -31,9 +35,40 @@ impl Tables {
             let table = Arc::new(table);
             for (root, folder) in roots {
                 let table = table.clone();
-                all.insert(root, InTable { table, folder });
+                let shared = false;
+                all.insert(
+                    root,
+                    InTable {
+                        table,
+                        folder,
+                        shared,
+                    },
+                );
             }
         }
+        Tables(Arc::new(all))
+    }
+
+    /// `table` came from another computer and holds, under 0, a folder in which `root` is at
+    /// `below`. `None` when it does not have that.
+    pub(crate) fn shared(table: Table, root: &Path, below: &Path) -> Option<Tables> {
+        let mut at = InTable {
+            table: Arc::new(table),
+            folder: 0,
+            shared: true,
+        };
+        for name in below {
+            let entries = at.read_dir(Path::new(""))?;
+            at = entries.into_iter().find(|e| e.name == name)?.below?;
+        }
+        at.is_there()
+            .then(|| Tables(Arc::new(HashMap::from([(root.to_path_buf(), at)]))))
+    }
+
+    /// These and `others`.
+    pub(crate) fn with(self, others: Tables) -> Tables {
+        let mut all = Arc::unwrap_or_clone(self.0);
+        all.extend(Arc::unwrap_or_clone(others.0));
         Tables(Arc::new(all))
     }
 
@@ -47,9 +82,24 @@ impl Tables {
 pub(crate) struct InTable {
     table: Arc<Table>,
     folder: u32,
+    /// The table is another computer's.
+    shared: bool,
 }
 
+/// The time of an entry whose file system gives none, in another computer's table.
+pub(crate) const NO_TIME: u64 = u64::MAX;
+
 impl InTable {
+    /// Whether another computer made the listings.
+    pub fn is_shared(&self) -> bool {
+        self.shared
+    }
+
+    /// Whether the folder's listing is still to be taken.
+    pub fn is_there(&self) -> bool {
+        self.table.has(self.folder)
+    }
+
     /// The entries of the folder, whose path `dir` is: `None` if it is to be listed as usual,
     /// as one is that was listed from here before.
     pub fn read_dir(&self, dir: &Path) -> Option<Vec<Entry>> {
@@ -57,8 +107,15 @@ impl InTable {
         let entry = |e: io::Result<mft::Entry>| {
             let e = e.ok()?;
             let folder = e.folder.filter(|&n| self.table.has(n));
+            let name = name(e.name)?;
+            if self.shared && !only_a_name(&name) {
+                return None;
+            }
+            // One that the other computer could not vouch for may be a cloud service's, which
+            // only its attributes now tell.
+            let lacks = self.shared && e.folder.is_some() && folder.is_none();
             Some(Entry {
-                name: name(e.name)?,
+                name,
                 dir: dir.clone(),
                 meta: Meta {
                     attributes: e.attributes,
@@ -70,16 +127,40 @@ impl InTable {
                     accessed: e.accessed,
                     modified: e.modified,
                 },
-                ask: e.ask,
+                ask: e.ask || lacks,
                 closed: e.closed,
                 below: folder.map(|folder| InTable {
                     table: self.table.clone(),
                     folder,
+                    shared: self.shared,
                 }),
             })
         };
         self.table.take(self.folder)?.map(entry).collect()
     }
+}
+
+/// Whether `n` names an entry of a folder and nothing else: joined to the folder's path, it
+/// leads nowhere but into it.
+fn only_a_name(n: &OsStr) -> bool {
+    let mut parts = Path::new(n).components();
+    let one = matches!((parts.next(), parts.next()), (Some(Component::Normal(c)), None) if c == n);
+    let b = n.as_encoded_bytes();
+    one && !b.contains(&0) && !(cfg!(windows) && b.iter().any(|c| br"/\:".contains(c)))
+}
+
+/// The Windows attributes that say what the index keeps of an entry (`flags_of_attributes`).
+pub(crate) fn attributes_of(is_dir: bool, flags: u8) -> u32 {
+    [
+        (is_dir, DIRECTORY),
+        (flags & Attrs::READONLY != 0, 0x1),
+        (flags & Attrs::HIDDEN != 0, 0x2),
+        (flags & Attrs::SYSTEM != 0, 0x4),
+        (flags & Attrs::ONLINE != 0, 0x1000),
+    ]
+    .into_iter()
+    .filter(|(on, _)| *on)
+    .fold(0, |all, (_, bit)| all | bit)
 }
 
 fn name(n: mft::Name) -> Option<OsString> {
@@ -93,10 +174,10 @@ fn name(n: mft::Name) -> Option<OsString> {
 }
 
 pub(crate) struct Entry {
-    name: OsString,
+    pub(crate) name: OsString,
     dir: Arc<Path>,
-    meta: Meta,
-    ask: bool,
+    pub(crate) meta: Meta,
+    pub(crate) ask: bool,
     closed: Option<Within>,
     below: Option<InTable>,
 }
@@ -165,6 +246,13 @@ impl Meta {
     }
 }
 
+fn known(t: u64) -> io::Result<SystemTime> {
+    if t == NO_TIME {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    Ok(system_time(t))
+}
+
 impl EntryMeta for Meta {
     fn is_dir(&self) -> bool {
         !self.link && self.attributes & DIRECTORY != 0
@@ -179,10 +267,10 @@ impl EntryMeta for Meta {
         Ok(system_time(self.modified))
     }
     fn created(&self) -> io::Result<SystemTime> {
-        Ok(system_time(self.created))
+        known(self.created)
     }
     fn accessed(&self) -> io::Result<SystemTime> {
-        Ok(system_time(self.accessed))
+        known(self.accessed)
     }
     fn owner(&self) -> u32 {
         Attrs::UNKNOWN_OWNER

@@ -598,6 +598,13 @@ impl Rules {
 
     /// The rule that leaves out an entry called `name`, judged by name alone.
     pub fn by_name(&self, name: &[u8]) -> Option<Skip> {
+        // This program's own, whatever the settings.
+        if name == crate::shared::FOLDER.as_bytes() {
+            return Some(Skip::System);
+        }
+        if oskit::dirs::is_kept_by_a_copy(name) {
+            return Some(Skip::Path);
+        }
         if let Some(i) = self.names.iter().position(|p| p.matches(name)) {
             return Some(Skip::Name(i));
         }

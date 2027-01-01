@@ -370,3 +370,36 @@ fn an_empty_settings_file_is_reported_and_not_written_over() {
         assert_eq!(now, text);
     }
 }
+
+/// What is shared with other computers is the index as it is once everything heard of is in it,
+/// by a number that stays the same at each start; an index that is not saved shares nothing.
+#[test]
+fn a_saved_index_is_shared_as_it_is_now() {
+    let base = testkit::TempDir::new();
+    let (root, store) = (base.join("root"), base.join("store"));
+    fill(&root, 2, 2, "first");
+    let app = Engine::saved(vec![root.clone()], store.clone());
+    assert!(
+        app.sharing().unwrap().index.as_ref()().is_none(),
+        "no index"
+    );
+    app.index_now();
+    let me = app.sharing().unwrap();
+    std::fs::write(root.join("later"), b"1").unwrap();
+    finds(&app, "later", 1);
+    let held = (me.index)().unwrap();
+    let names = components(&root);
+    let names: Vec<&[u8]> = names.iter().map(Vec::as_slice).collect();
+    let in_root = held.children(held.folder_by_path(&names).unwrap()).unwrap();
+    let has = |h| held.entry(h).is_some_and(|e| *e.name == *b"later");
+    assert!(in_root.iter().any(|&h| has(h)));
+    app.shutdown();
+    assert!((me.index)().is_none(), "closed");
+    drop(app);
+    assert!((me.index)().is_none(), "gone");
+    let again = Engine::saved(vec![root.clone()], store);
+    assert_eq!(again.sharing().unwrap().me, me.me);
+    let other = Engine::saved(vec![root.clone()], base.join("other"));
+    assert_ne!(other.sharing().unwrap().me, me.me);
+    assert!(Engine::open(vec![root]).sharing().is_none());
+}

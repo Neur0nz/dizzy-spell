@@ -9,11 +9,15 @@ use super::watches::{add_watches, Watches, PER_FOLDER};
 use super::WatchStats;
 use crate::apply::{send_walk, Closed, Sink};
 use crate::list::Rules;
-use crate::walk::{walk_normalised, walk_parts, Baseline, Hook, Seen, WalkOptions, Walked};
+use crate::shared::hash_of;
+use crate::walk::{
+    walk_normalised, walk_parts, Baseline, Hook, Seen, ToWatch, WalkOptions, Walked,
+};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 impl<S: Sink + Send + Sync + 'static> Run<S> {
@@ -76,8 +80,18 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             Why::Rescan { full, .. } => (!full, None),
             Why::Check { .. } => (self.w.checks.skips, self.w.checks.baseline.clone()),
         };
+        let asker = self.shares.contains_key(&tree).then(|| self.w.asker(&tree));
+        let asker = asker.flatten();
+        let copied = Arc::new(OnceLock::new());
+        let (taken, asks) = (copied.clone(), cancel.clone());
         let part = rules.net.any_under(&tree).then_some(self.part);
         let walked = self.many_on_the_side(move |answer| {
+            let (mut opt, mut skips) = (opt, skips);
+            if let Some(t) = asker.and_then(|a| a.fresh(&t, &asks)) {
+                // Every folder's listing is at hand: none is skipped for its time.
+                (opt.tables, skips) = (t.tables, false);
+                let _ = taken.set(Copied::since(t.now.full));
+            }
             let index: Option<&(dyn Sink + Sync)> = if skips { Some(&sink) } else { None };
             let mut seen = Seen::new(index);
             seen.baseline = baseline.as_deref().map(|b| b as &dyn Baseline);
@@ -85,7 +99,12 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
                 let w = walk_watched(vec![t], &rules, &opt, &watches, &stats, &seen);
                 return answer((Arc::new(w), true));
             };
-            let watch = |batch: &[&Path]| add_watches(&watches, batch, &stats);
+            let watch = |batch: &[ToWatch<'_>]| {
+                if let Some(c) = taken.get() {
+                    c.saw(batch);
+                }
+                add_watches(&watches, batch, &stats);
+            };
             let hook: Option<Hook<'_>> = if PER_FOLDER { Some(&watch) } else { None };
             let seen = Some(&seen);
             walk_parts(vec![t], &rules, &opt, hook, seen, part, &mut |w, last| {
@@ -99,6 +118,9 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             why,
             walked,
             cancel,
+            copied,
+            full_since: (!skips).then(oskit::now),
+            reached: true,
             whole: true,
             again: false,
             gone,
@@ -152,7 +174,8 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             let Some((walked, last)) = arrived(&a.walked) else {
                 return Ok(());
             };
-            a.whole &= walked.unreachable_roots().is_empty() && walked.cut_short() == 0;
+            a.reached &= walked.unreachable_roots().is_empty();
+            a.whole &= a.reached && walked.cut_short() == 0;
             let share = self.w.rules.net.any_under(&a.tree);
             send_walk(&self.sink, &walked)?;
             if share {
@@ -165,8 +188,11 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         let Some(Aside {
             tree,
             why,
+            reached,
             whole,
             again,
+            copied,
+            full_since,
             mut gone,
             ..
         }) = self.aside.take()
@@ -188,25 +214,57 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         let above = tree.ancestors().skip(1);
         let above = above.take_while(|a| self.w.under_roots(a));
         self.lists.extend(above.map(Path::to_path_buf));
-        match why {
-            Why::Tree { .. } => {}
-            Why::Rescan { full, began } => self.rescanned(&tree, full, began, whole)?,
-            Why::Check { began } if !again => {
+        let copied = copied.get().map(|c| {
+            if reached && !again {
+                self.forget_not_seen(&tree, &c.saw.lock().unwrap());
+            }
+            c.full
+        });
+        if let Why::Check { .. } = why {
+            if !again {
                 let now = if whole {
                     CheckNow::Done
                 } else {
                     CheckNow::Partly
                 };
                 self.w.checks.set(&tree, now);
+            }
+        }
+        if let Some(began) = copied.filter(|_| !again) {
+            self.walked_from_copy(&tree, began, whole)?;
+        }
+        match why {
+            _ if copied.is_some() => {}
+            Why::Tree { .. } => {}
+            Why::Rescan { full, began } => self.rescanned(&tree, full, began, whole)?,
+            Why::Check { began } if !again => {
                 // Where the index keeps when folders were listed, its full listing began before.
                 self.rescanned(&tree, !self.w.checks.skips, began, whole)?;
             }
             Why::Check { .. } => {}
         }
+        if copied.is_none() && whole && !again {
+            self.owe_listing(&tree, full_since);
+        }
         if !self.trees.is_empty() || !self.lists.is_empty() {
             self.flush()?;
         }
         Ok(())
+    }
+
+    /// Of the folders polled in `tree`, which was walked from another computer's listing, those
+    /// that it did not go through went from the index: one that is there after all is then new
+    /// again to whoever finds it. But for what is in folders that failed, which the index keeps;
+    /// past those that the log keeps, it is walked once the folder can be read.
+    fn forget_not_seen(&self, tree: &Path, saw: &HashSet<u64>) {
+        let failed = self.w.rules.learnt.failures.snapshot();
+        let failed: HashSet<&Path> = failed.folders.iter().map(|f| f.path.as_path()).collect();
+        let keep = |p: &Path| {
+            let in_tree = || p.ancestors().take_while(|a| a.starts_with(tree));
+            saw.contains(&hash_of(p)) || in_tree().any(|a| failed.contains(a))
+        };
+        let mut w = self.w.watches.lock().unwrap();
+        w.keep_polled(tree, &keep, &self.w.stats);
     }
 
     /// Wait for the threads of the watcher, and take what they found.
@@ -226,6 +284,28 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
 /// The roots looked at (`Run::rewatch_tick`), each with its real name if it is there.
 pub(super) type Probed = Vec<(PathBuf, Option<PathBuf>)>;
 
+/// Of a walk whose listings came from another computer.
+struct Copied {
+    /// When that one's last full listing began.
+    full: i64,
+    /// The folders it went through, by `hash_of` their paths.
+    saw: Mutex<HashSet<u64>>,
+}
+
+impl Copied {
+    fn since(full: i64) -> Copied {
+        Copied {
+            full,
+            saw: Mutex::default(),
+        }
+    }
+
+    fn saw(&self, batch: &[ToWatch<'_>]) {
+        let hashes = batch.iter().map(|(p, _)| hash_of(p));
+        self.saw.lock().unwrap().extend(hashes);
+    }
+}
+
 /// A long walk on a thread of its own: a root or a share, which can take minutes. The watcher
 /// goes on following everything else meanwhile, and what it hears of the walked tree waits
 /// for the walk to be sent, which would otherwise put older listings over newer ones.
@@ -236,6 +316,12 @@ pub(super) struct Aside {
     walked: Receiver<(Arc<Walked>, bool)>,
     /// Ends the walk early, when the watcher stops.
     pub(super) cancel: Arc<AtomicBool>,
+    /// Set when its listings came from another computer.
+    copied: Arc<OnceLock<Copied>>,
+    /// When it began (Unix seconds), if it lists every folder itself.
+    full_since: Option<i64>,
+    /// The tree was there to be walked, in the parts so far.
+    reached: bool,
     /// Everything was reached and listed, in the parts so far.
     whole: bool,
     /// A check that was cancelled, to go on later.
@@ -292,7 +378,7 @@ pub(super) fn walk_watched(
     stats: &WatchStats,
     seen: &Seen<'_>,
 ) -> Walked {
-    let watch = |batch: &[&Path]| add_watches(watches, batch, stats);
+    let watch = |batch: &[ToWatch<'_>]| add_watches(watches, batch, stats);
     let hook: Option<Hook<'_>> = if PER_FOLDER { Some(&watch) } else { None };
     let walked = walk_normalised(paths, rules, opt, hook, Some(seen));
     stats

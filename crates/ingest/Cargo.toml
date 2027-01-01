@@ -11,6 +11,11 @@ index-core = { path = "../index-core" }
 # What a drive's own table of its files says (`table`, `admin`).
 mft = { path = "../mft" }
 notify = { version = "9", default-features = false }
+# The listings that computers leave each other on a share (`shared`).
+# Not one of the packers in the tree already: zstd is C, which is not to read what anyone may have
+# written there, and flate2 has other features for the search inside files, which would have this
+# crate, and all above it, built twice.
+lz4_flex = { version = "0.11", default-features = false, features = ["std", "safe-encode", "safe-decode"] }
 
 [dev-dependencies]
 testkit = { path = "../testkit" }

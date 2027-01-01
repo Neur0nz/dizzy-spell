@@ -8,9 +8,10 @@ use std::path::{Path, PathBuf};
 const INDEXING: &str = "indexing.conf";
 const MEMORY: &str = "memory.conf";
 
-/// The app's settings folder: `dizzy-spell` in the one all programs keep theirs in.
+/// The app's settings folder: `dizzy-spell` in the one all programs keep theirs in, or a
+/// portable copy's.
 pub fn settings_dir() -> Option<PathBuf> {
-    Some(oskit::dirs::config()?.join("dizzy-spell"))
+    oskit::dirs::app_settings()
 }
 
 /// Where the indexing settings are kept for an index saved in `index_dir`: `indexing.conf`.
@@ -42,7 +43,10 @@ impl SettingsFile {
     fn new(index_dir: &Path, name: &str) -> SettingsFile {
         let beside = index_dir.with_file_name(name);
         let own = default_index_dir().as_deref() == Some(index_dir);
-        let path = match settings_dir().filter(|_| own) {
+        // Another computer has other folders and other memory: a portable copy keeps both beside
+        // the index, which is one computer's.
+        let apart = own && oskit::dirs::portable().is_none();
+        let path = match settings_dir().filter(|_| apart) {
             Some(dir) => dir.join(name),
             None => beside.clone(),
         };

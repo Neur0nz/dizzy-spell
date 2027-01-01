@@ -16,7 +16,9 @@ Windows 10 or later.
   or at once with "Restart now" in Settings > About. Take it out again in Windows' own list of
   installed apps.
 - **`dizzy-spell-windows.exe`** is the window alone, in one file: put it anywhere and run it. It
-  does not update itself. `dizzy-windows.exe` is the command line in the same way.
+  does not update itself. `dizzy-windows.exe` is the command line in the same way. To carry your
+  settings and index with it, on a USB stick or a network drive, see
+  [a portable copy](files.md#a-portable-copy).
 
 The programs are not signed yet, so SmartScreen may warn about an unknown publisher the first time.
 

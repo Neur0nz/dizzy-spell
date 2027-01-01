@@ -264,10 +264,18 @@ pub fn store_saved(dir: &Path, saved: &[Saved]) -> std::io::Result<()> {
     write_whole(&dir.join(SAVED_FILE), text.as_bytes())
 }
 
+/// Where those folders are kept for the settings folder `dir`: in it, but for a portable copy's.
+/// They are one computer's folders, as the places are, so they are beside its index.
+fn inside_file(dir: &Path) -> PathBuf {
+    let own = oskit::dirs::app_data()
+        .filter(|_| oskit::dirs::portable().is_some() && default_dir().as_deref() == Some(dir));
+    own.as_deref().unwrap_or(dir).join(INSIDE_FILE)
+}
+
 /// The folders whose files are kept ready to search inside; none when there is no file yet. A
 /// file that is there but cannot be read is an error, so that nothing writes over it.
 pub fn load_inside(dir: &Path) -> std::io::Result<Chosen> {
-    match std::fs::read_to_string(dir.join(INSIDE_FILE)) {
+    match std::fs::read_to_string(inside_file(dir)) {
         Ok(text) => Ok(Chosen::from_text(&text)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Chosen::default()),
         Err(e) => Err(e),
@@ -275,7 +283,7 @@ pub fn load_inside(dir: &Path) -> std::io::Result<Chosen> {
 }
 
 pub fn store_inside(dir: &Path, chosen: &Chosen) -> std::io::Result<()> {
-    write_whole(&dir.join(INSIDE_FILE), chosen.to_text().as_bytes())
+    write_whole(&inside_file(dir), chosen.to_text().as_bytes())
 }
 
 /// Add or replace (by name, ignoring case) a saved filter, keeping the others in order.

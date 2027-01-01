@@ -4,7 +4,7 @@ Start `dizzy-spell`. The first start reads your home folder, and you can search 
 Type, then press Enter to open the selected result; every other action is a labelled button.
 Alt+Space summons the window from anywhere. On Wayland, bind `dizzy-spell --summon` to a key in
 your desktop's shortcut settings. The small window that comes has the same menu (Ctrl+K) and keys;
-Ctrl+, or "Open settings" there opens the full window at Settings.
+Ctrl+, or the Settings button there opens the full window at Settings.
 
 On Windows, **Settings > Open search with the Windows key** makes a tap of that key open search
 instead of the Start menu. It is off until you turn it on. Win+E, Win+L and the other combinations
@@ -35,6 +35,9 @@ open it, show it in its folder, copy its path, move it to the Recycle Bin. On Wi
 "More options", is Explorer's own menu, with what your other programs add to it. **Ctrl+K**, or the
 Actions button, shows what the window can do whatever is selected: filters, the order, the columns,
 disk space, what is running, settings.
+
+**Settings** has a button of its own beside Actions, a gear alone where the window is narrow (on a
+phone it is in the empty search bar). "Back to search" at the top left, or Esc, leaves it.
 
 In the preview of a folder, a double-click on a file or folder opens it (on a touch screen a tap), and
 a right-click has the same menu. What the preview of an archive lists has neither: it is not on the

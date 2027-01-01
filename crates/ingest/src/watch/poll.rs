@@ -1,7 +1,7 @@
 //! Polling of the folders without a watch.
 
 use super::run::{Run, POLL_TICK};
-use super::watches::{add_watches, max_user_watches};
+use super::watches::{add_watches, max_user_watches, same_time};
 use crate::apply::{Closed, Sink};
 use std::collections::BTreeMap;
 use std::ops::Bound;
@@ -254,15 +254,17 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
                     self.poll.cursor = Some(p);
                     continue;
                 };
-                let moved = now_time != was;
+                let moved = !same_time(was, now_time);
                 if moved {
                     self.w.stats.poll_changes.fetch_add(1, Relaxed);
                     self.share_used(&p, now);
                 }
-                if moved || full {
+                if moved || full || now_time != was {
                     if let Some(t) = self.w.watches.lock().unwrap().polled.get_mut(&p) {
                         *t = now_time;
                     }
+                }
+                if moved || full {
                     changed.push(p.clone());
                 }
                 self.poll.cursor = Some(p);
@@ -329,7 +331,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         let more = last.is_some();
         w.offered = last;
         drop(w);
-        let refs: Vec<&Path> = some.iter().map(PathBuf::as_path).collect();
+        let refs: Vec<_> = some.iter().map(|p| (p.as_path(), None)).collect();
         add_watches(&self.w.watches, &refs, &self.w.stats);
         let w = self.w.watches.lock().unwrap();
         some.retain(|p| w.is_watched(p));
