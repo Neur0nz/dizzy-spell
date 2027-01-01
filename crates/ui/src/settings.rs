@@ -1,8 +1,8 @@
 //! The indexing settings screen: what is left out of the index, what happens below folders
 //! that cannot be opened, and which extra attributes are kept. It replaces the list while
-//! open (Ctrl+, or "Settings" in the actions menu; Esc goes back), in the same quiet
-//! language as the main window: one column of plain rows, no boxes, and a bottom bar that
-//! says what a change will do and then shows the re-index it started.
+//! open (Ctrl+, or the Settings button in the bottom bar; Esc or "Back to search" goes back), in
+//! the same quiet language as the main window: one column of plain rows, no boxes, and a bottom
+//! bar that says what a change will do and then shows the re-index it started.
 //!
 //! Changes are a draft until Apply, because applying re-reads the folders (all but a new share
 //! rescan interval, which is only saved). Search keeps answering from the current index
@@ -640,6 +640,9 @@ fn nav(app: &App) -> El<'_> {
         .into()
 }
 
+/// The button that leaves Settings.
+const BACK: &str = "Back to search";
+
 fn header(app: &App) -> El<'_> {
     let t = app.tokens;
     let title = label("Settings", tk::sizes().query, t.ink).font(SANS_SEMIBOLD);
@@ -652,7 +655,7 @@ fn header(app: &App) -> El<'_> {
             target / 2.0,
             icon_button(t, icons::back(t.ink), Message::CloseSettings),
         );
-        let back = crate::a11y::named(back, accesskit::Role::Button, "Back to search");
+        let back = crate::a11y::named(back, accesskit::Role::Button, BACK);
         container(
             row![back, title]
                 .spacing(tk::SPACE_SM)
@@ -663,24 +666,29 @@ fn header(app: &App) -> El<'_> {
         .align_y(Alignment::Center)
         .into()
     } else {
-        let back = quiet(
+        // First in the line, where a way back is looked for, and with an edge of its own, so that
+        // it reads as a button. The title stands over the page it names.
+        let back = secondary(
             t,
             row![
-                label("\u{2039}", heading(), t.ink_muted),
-                label("Search", caption(), t.ink_muted),
+                icon(icons::back(t.ink), tk::ICON),
+                label(BACK, body(), t.ink).font(SANS_SEMIBOLD),
             ]
             .extend(key_hint(t, "Esc"))
             .spacing(tk::SPACE_SM)
             .align_y(Alignment::Center),
-            false,
             Message::CloseSettings,
         );
-        let back = crate::a11y::named(back, accesskit::Role::Button, "Back to search");
-        container(row![title, hfill(), back].align_y(Alignment::Center))
-            .height(tk::QUERY_LINE - 1.0)
-            .padding([0.0, tk::SPACE_XL])
-            .align_y(Alignment::Center)
-            .into()
+        let back = crate::a11y::named(back, accesskit::Role::Button, BACK);
+        container(
+            row![back, title]
+                .spacing(tk::SPACE_XL)
+                .align_y(Alignment::Center),
+        )
+        .height(tk::QUERY_LINE - 1.0)
+        .padding([0.0, tk::SPACE_XL])
+        .align_y(Alignment::Center)
+        .into()
     };
     column![bar, hline(t.divider, 1.0)].into()
 }
@@ -769,7 +777,7 @@ fn footer(app: &App) -> El<'_> {
         };
         note = held.map(|w| bar::cut_note(t, w, t.ink_muted));
     }
-    bar::bar(app, lead, note, end)
+    bar::bar(app, lead, note, end, true)
 }
 
 /// The memory limit choices, in MiB (`None` for Auto), and their names. No 256 MB step:
