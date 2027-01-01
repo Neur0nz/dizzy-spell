@@ -283,6 +283,7 @@ fn the_panel_has_no_empty_number_for_any_check_at_the_start() {
     for how in [
         CheckHow::Skipped { closed },
         CheckHow::Changes,
+        CheckHow::Copied,
         CheckHow::Everything(EverythingWhy::NotKept),
         CheckHow::Everything(EverythingWhy::OtherSettings),
         CheckHow::Everything(EverythingWhy::Old),

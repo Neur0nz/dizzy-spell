@@ -2042,6 +2042,14 @@ fn folders(app: &App) -> El<'_> {
             |on| Message::Settings(Msg::Edit(Edit::OwnSmbClient(on))),
         ));
     }
+    shares.push(switch_row(
+        t,
+        "Share listings with your other computers",
+        "Computers that index the same share then take the list of its files from whichever read it last, instead of each reading the whole share. Turn it on at each of them. The list is kept in a hidden folder on the share, so anyone who can open the share can read the names of all the files you can see there.",
+        String::new(),
+        d.share_listings,
+        |on| Message::Settings(Msg::Edit(Edit::ShareListings(on))),
+    ));
     shares.push(
         column![
             rescan_row(t, card_room(app), d.share_rescan_hours),

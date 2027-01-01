@@ -42,6 +42,7 @@ mod places;
 mod polite;
 mod reach;
 mod settings;
+mod shared;
 #[cfg(windows)]
 mod smb;
 mod space;
@@ -69,6 +70,7 @@ pub use settings::{
     Attributes, Background, IndexSettings, Place, WalkReport, DEFAULT_SKIP_NAMES, SHARE_COPY_NAMES,
     SYSTEM_NAMES,
 };
+pub use shared::Sharing;
 #[cfg(windows)]
 pub use smb::OWN_SMB;
 pub use space::{free_space, on_network, remote, same_drive};

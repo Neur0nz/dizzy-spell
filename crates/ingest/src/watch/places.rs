@@ -108,15 +108,21 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         }
         // A root added that is gone may lie in a place taken back.
         let walk = crate::path::outermost_only(walk);
-        self.w.opt.walk.tables = self.w.tables(&crate::admin::whole_drives(&walk));
+        self.w.opt.walk.tables = self.w.drives_tables(&crate::admin::whole_drives(&walk));
+        let copies = self.w.copies(&walk);
+        self.w.opt.walk.tables = std::mem::take(&mut self.w.opt.walk.tables).with(copies);
         let sent = self.walk_trees(&walk);
         self.w.opt.walk.tables = Tables::default();
         sent?;
         // Every share folder still in the index was listed since the last full listing, or
         // just now: it stands, under the new settings' key.
+        // What another computer listed may be from before that.
         let settings = self.w.settings_key;
-        if let Some(f) = self.w.full_listing.filter(|f| f.settings != settings) {
-            let full = FullListing { settings, ..f };
+        let copied = self.check_copied().unwrap_or(i64::MAX);
+        let stands = |f: &FullListing| f.settings == settings && f.began <= copied;
+        if let Some(f) = self.w.full_listing.filter(|f| !stands(f)) {
+            let began = f.began.min(copied);
+            let full = FullListing { settings, began };
             self.w.send_full_listing(&self.sink, full)?;
         }
         removed.sort();

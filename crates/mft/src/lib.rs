@@ -40,11 +40,9 @@ mod wire;
 
 pub use disk::{Buffer, ReadAt, PAGE};
 pub use scan::{scan, Error, Progress, ScanOptions, Volume};
-#[doc(hidden)]
-pub use wire::chunk_of;
 pub use wire::{
-    read_reply, read_request, write_lengthen, write_reply, write_request, Ask, Asked, Entry,
-    Folder, Lengthen, Name, Reply, Request, Table, Want, Within, VERSION,
+    chunk_of, read_reply, read_request, write_lengthen, write_reply, write_request, Ask, Asked,
+    Entry, Folder, Lengthen, Name, Reply, Request, Table, Want, Within, VERSION,
 };
 
 /// The record of a volume's root folder.

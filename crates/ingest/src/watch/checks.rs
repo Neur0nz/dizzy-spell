@@ -38,6 +38,8 @@ pub enum CheckHow {
     Skipped { closed: Duration },
     /// Only the folders that changed since they were last listed, and those that hold folders.
     Changes,
+    /// What another computer found, which answered for the share (`WatchOptions::sharing`).
+    Copied,
     /// Every folder, for this reason.
     Everything(EverythingWhy),
 }
@@ -111,6 +113,11 @@ pub(super) struct Check {
 }
 
 impl Checks {
+    /// Whether no share waits to be checked.
+    pub(super) fn none_waits(&self) -> bool {
+        self.waiting.is_empty()
+    }
+
     /// Whether a check that waits will read `p`.
     pub(super) fn waits(&self, p: &Path) -> bool {
         self.waiting.iter().any(|c| p.starts_with(&c.tree))
@@ -140,6 +147,13 @@ impl Checks {
         }
         if self.waiting.is_empty() && matches!(now, CheckNow::Done | CheckNow::Partly) {
             self.baseline = None;
+        }
+    }
+
+    /// The share at `tree` was brought up to date so after the start, if it was checked.
+    pub(super) fn set_how(&mut self, tree: &Path, how: CheckHow) {
+        if let Some((s, _)) = self.starts.get_mut(tree) {
+            s.how = how;
         }
     }
 

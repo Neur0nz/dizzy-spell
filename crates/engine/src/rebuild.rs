@@ -1,6 +1,6 @@
 //! Settings that change the index, and building it again: for them, or for damage.
 
-use crate::catch_up::Guarded;
+use crate::catch_up::{follow_shares, Guarded};
 use crate::identity::whole;
 use crate::settings_files::SettingsFile;
 use crate::start::{build_options, use_own_smb_client, walk_roots, Cause, Walking, Watch, NO_WALK};
@@ -119,7 +119,7 @@ impl Engine {
             // call, cannot leave an older interval in place.
             let r = lock(&self.shared.run);
             if let Some(h) = &r.watch {
-                h.set_share_rescan(lock(&self.shared.settings).now.share_rescan());
+                follow_shares(h, &lock(&self.shared.settings).now);
             }
             drop(r);
             // A client showing the settings is told.
@@ -347,7 +347,7 @@ impl Engine {
             r.watch_gen = latest;
             // Saved with the places, a new interval is the watcher's now too.
             if let Some(h) = &r.watch {
-                h.set_share_rescan(settings.share_rescan());
+                follow_shares(h, &settings);
             }
         }
         {

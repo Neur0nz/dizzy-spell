@@ -52,6 +52,11 @@ pub struct IndexSettings {
     /// for each time (`admin`). A walk finds the same entries as by listing every folder, so
     /// changing it walks nothing again (`same_walk`). Only Windows has it.
     pub admin_access: bool,
+    /// Share what is found on network shares with the person's other computers that index them,
+    /// and use what those found (`shared`). Off unless asked for: whoever may read the share can
+    /// then read the names of all that this person may see on it. A walk finds the same entries
+    /// either way, so changing it walks nothing again (`same_walk`).
+    pub share_listings: bool,
     /// Read from a file written before places (no `places = listed` line): its places are only
     /// the folders it skipped, and what it walked was the home folder, which the engine adds
     /// once (`places::upgraded`) and saves. Never written; false for settings made in code.
@@ -300,6 +305,7 @@ impl Default for IndexSettings {
             share_rescan_hours: 24,
             own_smb_client: true,
             admin_access: false,
+            share_listings: false,
             before_places: false,
         }
     }
@@ -368,6 +374,7 @@ impl IndexSettings {
         );
         b(&mut s, "own_smb_client", self.own_smb_client);
         b(&mut s, "admin_access", self.admin_access);
+        b(&mut s, "share_listings", self.share_listings);
         Ok(s)
     }
 
@@ -415,6 +422,7 @@ impl IndexSettings {
                 "background_wait_for_idle" => s.background.wait_for_idle = flag(v)?,
                 "own_smb_client" => s.own_smb_client = flag(v)?,
                 "admin_access" => s.admin_access = flag(v)?,
+                "share_listings" => s.share_listings = flag(v)?,
                 _ => {}
             }
             Ok(())
@@ -444,6 +452,7 @@ impl IndexSettings {
             background: _,
             own_smb_client: _,
             admin_access: _,
+            share_listings: _,
             before_places: _,
         } = self;
         *skip_names == other.skip_names
@@ -471,6 +480,7 @@ impl IndexSettings {
             background: d.background,
             own_smb_client: d.own_smb_client,
             admin_access: d.admin_access,
+            share_listings: d.share_listings,
             ..self.clone()
         }
     }

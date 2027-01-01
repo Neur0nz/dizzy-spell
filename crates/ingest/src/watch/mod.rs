@@ -44,6 +44,7 @@ mod room;
 mod run;
 mod settings_key;
 mod shares;
+mod sharing;
 #[cfg(test)]
 mod testing;
 mod watches;
@@ -59,10 +60,11 @@ use crate::flight::{Flights, START};
 use crate::list::Rules;
 use crate::path::roots as normalise_roots;
 use crate::settings::WalkReport;
+use crate::shared::{Patience, Sharing};
 use crate::table::Tables;
 use crate::walk::{
-    tiny_unasked, walk_first_normalised, Baseline, First, FirstOptions, Hook, Seen, WalkOptions,
-    Walked,
+    tiny_unasked, walk_first_normalised, Baseline, First, FirstOptions, Hook, Seen, ToWatch,
+    WalkOptions, Walked,
 };
 use aside::walk_watched;
 use checks::Checks;
@@ -148,6 +150,10 @@ pub struct WatchOptions {
     /// listings may take in memory; `None` never asks. Good until `attach`: a change of places
     /// says it anew (`WatchHandle::change_places`), and no other walk of a running watcher asks.
     pub admin: Option<u64>,
+    /// Share what is found on the network shares with the other computers that index them, and
+    /// use what they found, in a folder on each share (`shared`), while the setting is on
+    /// (`IndexSettings::share_listings`, `WatchHandle::set_share_listings`). `None` never does.
+    pub sharing: Option<Sharing>,
 }
 
 impl Default for WatchOptions {
@@ -166,6 +172,7 @@ impl Default for WatchOptions {
             share_rescan: Some(Duration::from_secs(24 * 3600)),
             full_rescan_every: 7,
             admin: None,
+            sharing: None,
         }
     }
 }
@@ -267,6 +274,13 @@ pub struct Watcher {
     deferred: Option<Deferred>,
     /// `share_rescan` in milliseconds, 0 for never: set from `WatchHandle` while running.
     rescan_every: Arc<AtomicU64>,
+    /// Whether listings of the shares are shared: set from `WatchHandle` while running.
+    share_listings: Arc<AtomicBool>,
+    /// The roots whose entries came from another computer's last listing, which may be old, and
+    /// when every folder in it had been listed (`copies`).
+    copied: Mutex<BTreeMap<PathBuf, i64>>,
+    /// How long another computer is waited for.
+    patience: Patience,
     /// Paths the user just used (`WatchHandle::share_used`), not yet looked at.
     used: Arc<Mutex<Vec<PathBuf>>>,
     /// Paths this program just took away (`WatchHandle::gone`), not yet looked at.
@@ -383,6 +397,9 @@ impl Watcher {
             no_walks: false,
             baseline: None,
             rescan_every: Arc::new(AtomicU64::new(rescan_millis(opt.share_rescan))),
+            share_listings: Arc::new(AtomicBool::new(opt.walk.settings.share_listings)),
+            copied: Mutex::default(),
+            patience: Patience::default(),
             used: Arc::new(Mutex::new(Vec::new())),
             gone: Arc::new(Mutex::new(Vec::new())),
             places: Arc::new(Mutex::new(None)),
@@ -438,10 +455,16 @@ impl Watcher {
         )
     }
 
+    /// What a first walk of `roots` may list them from: the drives' tables, and other computers'
+    /// listings of the shares.
+    fn tables(&self, roots: &[PathBuf]) -> Tables {
+        self.drives_tables(roots).with(self.copies(roots))
+    }
+
     /// The drives' tables that a walk of `roots` may list them from (`WatchOptions::admin`).
     /// Read after the watches were set: what changes from here on comes as an event, whatever
     /// the tables say of it.
-    fn tables(&self, roots: &[PathBuf]) -> Tables {
+    fn drives_tables(&self, roots: &[PathBuf]) -> Tables {
         let Some(limit) = self.opt.admin.filter(|_| !roots.is_empty()) else {
             return Tables::default();
         };
@@ -506,7 +529,7 @@ impl Watcher {
         // not on the way to a tiny file, which keeps no times (and they take memory).
         let seen = on_stage.is_some().then(|| Seen::new(None));
         let (watches, stats) = (&self.watches, &self.stats);
-        let hook = |batch: &[&Path]| add_watches(watches, batch, stats);
+        let hook = |batch: &[ToWatch<'_>]| add_watches(watches, batch, stats);
         let hook: Option<Hook<'_>> = PER_FOLDER.then_some(&hook);
         let opt = WalkOptions {
             tables: self.tables(&roots),
@@ -556,6 +579,7 @@ impl Watcher {
         self.opt.admin = None;
         let stats = self.stats.clone();
         let rescan_every = self.rescan_every.clone();
+        let share_listings = self.share_listings.clone();
         let used = self.used.clone();
         let gone = self.gone.clone();
         let places = self.places.clone();
@@ -591,6 +615,7 @@ impl Watcher {
             stop,
             stats,
             rescan_every,
+            share_listings,
             used,
             gone,
             places,

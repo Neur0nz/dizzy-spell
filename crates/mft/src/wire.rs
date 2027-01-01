@@ -187,9 +187,8 @@ pub struct Entry {
     pub closed: Option<Within>,
 }
 
-/// A chunk for `Table::add` of `folders`, each with its number: for the tests of what takes
-/// listings from a table.
-#[doc(hidden)]
+/// A chunk for `Table::add` of `folders`, each with its number: for listings that come from
+/// elsewhere than a volume's table. Numbers are given one after the other, as entries name them.
 pub fn chunk_of(want: Want, folders: &[(u32, Vec<Entry>)]) -> Vec<u8> {
     let mut c = Chunk::new(want);
     for (n, entries) in folders {

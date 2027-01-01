@@ -812,6 +812,7 @@ impl Engine {
         // named by the caller that is not there fails, as a mistyped one should.
         opt.walk.roots_are_places = self.shared.given.is_empty();
         opt.walk.skip.extend(self.own_files());
+        opt.sharing = self.sharing();
         (opt, gen)
     }
 
