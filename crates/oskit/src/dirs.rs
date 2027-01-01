@@ -1,7 +1,8 @@
 //! The person's folders: home, settings, data and caches.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 type Var<'a> = &'a dyn Fn(&str) -> Option<OsString>;
 
@@ -50,6 +51,107 @@ pub fn all_data() -> Vec<PathBuf> {
 /// `~/.cache`.
 pub fn xdg_cache() -> Option<PathBuf> {
     xdg(ENV, "XDG_CACHE_HOME", ".cache")
+}
+
+/// The folder beside the program that makes it portable: with one there, the app keeps its
+/// settings, index and history in it, and nothing in the person's own folders.
+pub const PORTABLE: &str = "dizzy-spell-data";
+
+/// Where the app keeps its settings: `dizzy-spell` in `config`, or the portable folder's.
+pub fn app_settings() -> Option<PathBuf> {
+    match portable() {
+        Some(p) => Some(p.settings.clone()),
+        None => Some(config()?.join("dizzy-spell")),
+    }
+}
+
+/// Where the app keeps its index and history: `dizzy-spell` in `data`, or the portable
+/// folder's for this computer.
+pub fn app_data() -> Option<PathBuf> {
+    match portable() {
+        Some(p) => Some(p.data.clone()),
+        None => Some(data()?.join("dizzy-spell")),
+    }
+}
+
+/// The folders of a portable copy.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Portable {
+    /// The person's settings, the same on every computer.
+    settings: PathBuf,
+    /// What is this computer's alone: two of them may run one copy from a share, and the
+    /// `C:\Users` of one is not that of the other.
+    data: PathBuf,
+}
+
+/// The folders this copy keeps its files in when it is a portable one, looked for once.
+pub fn portable() -> Option<&'static Portable> {
+    static FOUND: OnceLock<Option<Portable>> = OnceLock::new();
+    FOUND
+        .get_or_init(|| {
+            if cfg!(target_os = "android") {
+                return None;
+            }
+            let folder = portable_folder(&std::env::current_exe().ok()?)?;
+            Some(portable_in(&folder, &user(), &computer()))
+        })
+        .as_ref()
+}
+
+/// The portable folder of the program `exe`. In the installer's layout the program is in
+/// `current`, which every update replaces whole: there it is beside `current`.
+fn portable_folder(exe: &Path) -> Option<PathBuf> {
+    let dir = exe.parent()?;
+    let installed = dir
+        .parent()
+        .filter(|up| dir.ends_with("current") && up.join("Update.exe").is_file());
+    let folder = installed.unwrap_or(dir).join(PORTABLE);
+    folder.is_dir().then_some(folder)
+}
+
+fn portable_in(folder: &Path, user: &str, computer: &str) -> Portable {
+    let own = folder.join(file_name(user));
+    Portable {
+        settings: own.join("settings"),
+        data: own.join(file_name(&format!("on-{computer}"))),
+    }
+}
+
+/// How the name of a folder with an index begins on a share, where others keep theirs too.
+const SHARED_INDEX: &str = "dizzy-spell-index-";
+
+/// The name of the folder of this person's index, from this computer, on a share.
+pub fn index_folder_on_share() -> String {
+    format!(
+        "{SHARED_INDEX}{}",
+        file_name(&format!("{}-{}", computer(), user()))
+    )
+}
+
+/// Whether a folder of this name holds what a copy of the app keeps, here or on another
+/// computer. None indexes those: two on one share would each save what the other's saving
+/// changed, and never come to rest.
+pub fn is_kept_by_a_copy(name: &[u8]) -> bool {
+    name.starts_with(SHARED_INDEX.as_bytes()) || name == PORTABLE.as_bytes()
+}
+
+fn user() -> String {
+    let named = ["USERNAME", "USER", "LOGNAME"].into_iter().find_map(ENV);
+    named.map_or_else(|| "user".into(), |n| n.to_string_lossy().into_owned())
+}
+
+fn computer() -> String {
+    let named = match cfg!(windows) {
+        true => ENV("COMPUTERNAME").map(|n| n.to_string_lossy().into_owned()),
+        false => std::fs::read_to_string("/proc/sys/kernel/hostname").ok(),
+    };
+    named.unwrap_or_else(|| "computer".into())
+}
+
+/// `name` as the name of a file on any system: what one of them refuses becomes `_`.
+fn file_name(name: &str) -> String {
+    let refused = |c: char| c.is_control() || r#"\/:*?"<>|."#.contains(c);
+    name.trim().replace(refused, "_")
 }
 
 fn home_from(var: Var) -> Option<PathBuf> {
@@ -103,5 +205,35 @@ mod tests {
             assert_eq!(data, want_data.map(PathBuf::from));
         }
         assert_eq!(home_from(&|_| None), None);
+    }
+
+    #[test]
+    fn a_portable_copy_has_its_folder_beside_the_program() {
+        let base = testkit::TempDir::new();
+        let exe = base.join("dizzy-spell");
+        assert_eq!(portable_folder(&exe), None);
+        std::fs::create_dir(base.join(PORTABLE)).unwrap();
+        assert_eq!(portable_folder(&exe), Some(base.join(PORTABLE)));
+        // An update replaces `current`, so a folder in it does not count.
+        let current = base.join("current");
+        std::fs::create_dir_all(current.join(PORTABLE)).unwrap();
+        let exe = current.join("dizzy-spell");
+        assert_eq!(portable_folder(&exe), Some(current.join(PORTABLE)));
+        std::fs::write(base.join("Update.exe"), b"").unwrap();
+        assert_eq!(portable_folder(&exe), Some(base.join(PORTABLE)));
+    }
+
+    #[test]
+    fn computers_share_settings_and_nothing_else() {
+        let on = |user, computer| portable_in(Path::new("/p"), user, computer);
+        let (a, b) = (on("me", "desk\n"), on("me", "laptop"));
+        assert_eq!(a.settings, b.settings);
+        assert_ne!(a.data, b.data);
+        assert_ne!(a.settings, on("you", "desk").settings);
+        // No name leads out of the folder, nor to the settings.
+        assert_eq!(on("..", "../x").data, Path::new("/p/__/on-___x"));
+        assert_ne!(on("me", "settings").data, a.settings);
+        assert!(is_kept_by_a_copy(index_folder_on_share().as_bytes()));
+        assert!(!is_kept_by_a_copy(b"dizzy-spell-index"));
     }
 }

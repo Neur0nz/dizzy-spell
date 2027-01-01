@@ -389,9 +389,9 @@ fn a_hard_drive_holds_the_index_in_ram_and_reads_nothing_at_search() {
 
     // A saved Tiny, and a limit the index is far under: opened whole, read front to back.
     let e = Engine::saved(vec![root], store);
-    e.pretend_hard_drive(true);
+    e.pretend_slow_drive(Some(crate::SlowDrive::HardDrive));
     e.index_now();
-    assert!(e.index_on_hard_drive());
+    assert!(e.on_slow_drive());
     let pager = e.pager().expect("opened from the save");
     assert_eq!(listing(&e), in_memory);
     assert_eq!(pager.stats().misses, 0, "no search reads the index's pages");
@@ -402,6 +402,34 @@ fn a_hard_drive_holds_the_index_in_ram_and_reads_nothing_at_search() {
         "a saved Tiny acts as Auto there"
     );
     e.shutdown();
+}
+
+/// On a network drive no setting has the index read from there: it may go at any time. What
+/// is saved stops with it, and a search does not.
+#[test]
+fn a_network_drive_is_not_read_at_search() {
+    let base = testkit::TempDir::new();
+    let (root, store) = (base.join("root"), base.join("index"));
+    fill(&root, 3, 40, "net-");
+    for profile in [Profile::RowsOnDisk, Profile::Tiny] {
+        let e = Engine::saved(vec![root.clone()], store.clone());
+        e.set_memory_settings(MemorySettings {
+            limit: MemoryLimit::Bytes(64 << 20),
+            profile,
+        })
+        .unwrap();
+        e.pretend_slow_drive(Some(crate::SlowDrive::Network));
+        // Made the first time, then opened from the save.
+        e.index_now();
+        let pager = e.pager().expect("opened from the save");
+        std::fs::rename(&store, base.join("away")).unwrap();
+        let h = e.search("net", Sort::default()).unwrap();
+        assert!(h.count() > 0 && h.rows(0, 10_000).len() as u64 == h.count());
+        assert_eq!(pager.stats().misses, 0);
+        assert!(!pager.damaged() && !e.uses_tiny());
+        std::fs::rename(base.join("away"), &store).unwrap();
+        e.shutdown();
+    }
 }
 
 /// The tiny file is chosen and the drive is too small for it: the one walk ends in the saved
@@ -501,7 +529,7 @@ fn a_hard_drive_needs_the_same_whatever_form_the_index_is_in() {
             profile,
         })
         .unwrap();
-        e.pretend_hard_drive(true);
+        e.pretend_slow_drive(Some(crate::SlowDrive::HardDrive));
         e.index_now();
         let s = e.pin().unwrap();
         match profile {
@@ -522,7 +550,10 @@ fn a_hard_drive_needs_the_same_whatever_form_the_index_is_in() {
             changes: 0,
             ..crate::IndexMemory::plain_of(&s)
         };
-        needs.push((profile, crate::HardDriveNeed::of(&plain)));
+        needs.push((
+            profile,
+            crate::HardDriveNeed::of(&plain, crate::SlowDrive::HardDrive),
+        ));
         e.shutdown();
     }
     assert!(needs.iter().all(|n| n.1 == needs[0].1), "{needs:?}");

@@ -24,6 +24,7 @@
 
 mod audit;
 mod disk;
+pub(crate) use disk::sync_folder;
 mod file;
 #[cfg(any(test, feature = "fuzzing"))]
 pub(crate) mod fuzzing;

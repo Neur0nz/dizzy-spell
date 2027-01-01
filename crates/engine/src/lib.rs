@@ -66,7 +66,7 @@ pub use ingest::{
     MeasureOptions, MeasuredFile, MeasuredFolder, Place, Share, ShareNow, Shares, Speed,
     StartCheck, Sums, WalkNow, WalkReport, WatchRoom, WhyWalked,
 };
-pub use limit::{HardDriveNeed, MemoryLimit, MemorySettings, Profile};
+pub use limit::{HardDriveNeed, MemoryLimit, MemorySettings, Profile, SlowDrive};
 pub use memory::{
     private_resident_memory, process_memory, trim_allocator, IndexMemory, ProcessMemory,
 };
@@ -238,8 +238,10 @@ struct Shared {
     /// The page cache and budget of the saved index the engine owns, once opened: a new
     /// limit applies to it at once; a new profile at the next opening.
     pager: Mutex<Option<index_core::Pager>>,
-    /// Whether the save folder is on a hard drive, once probed (`Engine::index_on_hard_drive`).
-    hard_drive: Mutex<Option<bool>>,
+    /// What makes the save folder's drive slow, once probed (`Engine::slow_drive`).
+    slow_drive: Mutex<Option<Option<SlowDrive>>>,
+    /// A thread waits for the chosen folder's drive (`Engine::wait_for_folder`).
+    folder_awaited: AtomicBool,
     /// Where the memory settings are saved, when there is a save folder.
     memory_file: Option<SettingsFile>,
     /// The profile the index was last laid out by (opened, created or fully built); a
@@ -650,7 +652,8 @@ impl Engine {
                 memory: Mutex::new(memory),
                 memory_saving: Mutex::new(()),
                 pager: Mutex::new(None),
-                hard_drive: Mutex::new(None),
+                slow_drive: Mutex::new(None),
+                folder_awaited: AtomicBool::new(false),
                 memory_file,
                 tiny: Mutex::new(None),
                 tiny_totals: Mutex::default(),

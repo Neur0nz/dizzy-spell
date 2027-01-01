@@ -8,9 +8,25 @@ use oskit::lock;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+/// How often a chosen folder that is not there is looked for (`Engine::wait_for_folder`): at
+/// first, and once that has lasted `LOOK_OFTEN_FOR`.
+const LOOK: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 3000 });
+const LOOK_LATER: Duration = Duration::from_secs(60);
+const LOOK_OFTEN_FOR: Duration = Duration::from_secs(300);
 
 /// The folder made for the index inside the one chosen: the index owns every file in its folder.
 pub const FOLDER: &str = "dizzy-spell-index";
+
+/// The name of the folder to make in `chosen`. On a network drive it says whose it is: another
+/// computer may choose the same folder, and would open this one's index as its own.
+fn name_in(chosen: &Path) -> String {
+    match ingest::on_network(chosen) {
+        true => oskit::dirs::index_folder_on_share(),
+        false => FOLDER.into(),
+    }
+}
 
 const HEADER: &str = "# Where Dizzy Spell keeps its index. Set in Settings.";
 /// The lock file of a save folder (`index_core::lock_folder`): it stays where it is.
@@ -202,7 +218,7 @@ impl Engine {
         *lock(&self.shared.folder) = kept;
         let old = std::mem::replace(&mut *lock(&self.shared.store_dir), now.clone());
         if old != now {
-            *lock(&self.shared.hard_drive) = None;
+            *lock(&self.shared.slow_drive) = None;
         }
     }
 
@@ -226,10 +242,11 @@ impl Engine {
         let (now, old_next) = (old.now(&home), old.next(&home));
         let folder = chosen
             .map(|c| {
-                if c.file_name().is_some_and(|n| n == FOLDER) || c == home {
+                let name = name_in(c);
+                if c.file_name().is_some_and(|n| *n == *name) || c == home {
                     c.to_path_buf()
                 } else {
-                    c.join(FOLDER)
+                    c.join(name)
                 }
             })
             .filter(|f| *f != home);
@@ -295,13 +312,6 @@ impl Engine {
         if !f.is_absolute() || f.to_str().is_none_or(|s| s.contains(['\n', '\r'])) {
             return Err("this folder's name cannot be kept in the settings".into());
         }
-        if ingest::on_network(f) {
-            return Err(
-                "a network folder cannot hold the index: every search reads it, and it has to \
-                 be there whenever the app starts. Choose a folder on a drive of this computer"
-                    .into(),
-            );
-        }
         // Taking the lock shows that files can be written there.
         index_core::lock_folder(f)
             .map(drop)
@@ -332,8 +342,8 @@ impl Engine {
         let now = c.choice.now(home);
         if now != home && !now.is_dir() {
             return Some(format!(
-                "the index is kept in {}, which is not there. Connect its drive and start \
-                 again, or choose another folder in Settings",
+                "the index is kept in {}, which is not there. Connect its drive, or choose \
+                 another folder in Settings",
                 now.display()
             ));
         }
@@ -347,6 +357,43 @@ impl Engine {
                     .unwrap_or("another process may be moving it")
             )
         })
+    }
+
+    /// Index once the chosen folder is there, where it was not and the status says `why`: a
+    /// network drive may be connected only after the person signed in, and the app started.
+    pub(crate) fn wait_for_folder(&self, why: String) {
+        let there = |e: &Engine| e.shared.store_dir().is_some_and(|d| d.is_dir());
+        let unread = lock(&self.shared.folder).unread;
+        if unread || there(self) || self.shared.folder_awaited.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let left = self.downgrade();
+        oskit::spawn("folder", move || {
+            let since = Instant::now();
+            loop {
+                std::thread::sleep(match since.elapsed() < LOOK_OFTEN_FOR {
+                    true => LOOK,
+                    false => LOOK_LATER,
+                });
+                let Some(e) = left.upgrade() else {
+                    return;
+                };
+                let Ok(one) = e.shared.restarting.try_lock() else {
+                    continue;
+                };
+                // Closed, or indexed some other way meanwhile (another folder chosen, say).
+                let as_left = matches!(&*lock(&e.shared.status), Status::Failed(w) if *w == why);
+                let over = e.is_shut_down() || !as_left || !e.nothing_runs();
+                if over || there(&e) {
+                    e.shared.folder_awaited.store(false, Ordering::SeqCst);
+                    if !over {
+                        e.index_now();
+                    }
+                    return;
+                }
+                drop(one);
+            }
+        });
     }
 
     /// Move the index to the folder chosen since it was last opened. Left where it is while
@@ -746,6 +793,25 @@ mod tests {
         e.set_index_folder(None).unwrap();
         e.index_now();
         assert_eq!(found(&e), 20);
+        e.shutdown();
+    }
+
+    /// The index is opened by itself once the drive it is kept on is there.
+    #[test]
+    fn a_folder_that_comes_back_is_opened() {
+        let (base, root, home, other) = chosen();
+        start(&root, &home).shutdown();
+        let away = base.join("unplugged");
+        std::fs::rename(&other, &away).unwrap();
+        let e = start(&root, &home);
+        assert!(matches!(e.status(), Status::Failed(_)), "{:?}", e.status());
+        std::fs::rename(&away, &other).unwrap();
+        let until = Instant::now() + Duration::from_secs(20);
+        while found(&e) != 20 {
+            assert!(Instant::now() < until, "{:?}", e.status());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!walked(&e));
         e.shutdown();
     }
 
