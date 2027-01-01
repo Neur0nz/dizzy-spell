@@ -321,7 +321,7 @@ fn mounted_now(dir: &Path) -> bool {
 }
 
 /// Whether `p` is on a network file system now.
-fn remote_now(p: &Path) -> bool {
+pub(crate) fn remote_now(p: &Path) -> bool {
     #[cfg(test)]
     if MOUNTED.lock().unwrap().iter().any(|m| p.starts_with(m)) {
         return true;

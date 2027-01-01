@@ -128,6 +128,7 @@ pub fn changes_between(draft: &Rules, from: &Rules) -> usize {
         draft.share_rescan_hours != from.share_rescan_hours,
         draft.own_smb_client != from.own_smb_client,
         draft.admin_access != from.admin_access,
+        draft.share_listings != from.share_listings,
     ]
     .into_iter()
     .chain(Attr::ALL.map(|a| draft.attributes.get(a) != from.attributes.get(a)))
@@ -282,6 +283,7 @@ pub enum Edit {
     ShareRescan(u32),
     /// List Windows shares with Dizzy's own SMB client, or with Windows' own.
     OwnSmbClient(bool),
+    ShareListings(bool),
     /// Read drives' own tables of their files when the index is rebuilt or a drive is added,
     /// with administrator rights that Windows asks for.
     AdminAccess(bool),
@@ -470,6 +472,7 @@ impl Settings {
             Edit::WaitForIdle(on) => d.background.wait_for_idle = on,
             Edit::ShareRescan(h) => d.share_rescan_hours = h,
             Edit::OwnSmbClient(on) => d.own_smb_client = on,
+            Edit::ShareListings(on) => d.share_listings = on,
             Edit::AdminAccess(on) => d.admin_access = on,
             // The folders stay: defaults are about what is left out by rule, not where.
             Edit::Defaults => {
@@ -604,6 +607,7 @@ impl Settings {
             background,
             own_smb_client,
             admin_access,
+            share_listings,
             before_places,
         } = &now;
         take(&mut d.skip_names, &was.skip_names, skip_names);
@@ -628,6 +632,7 @@ impl Settings {
         take(&mut d.background, &was.background, background);
         take(&mut d.own_smb_client, &was.own_smb_client, own_smb_client);
         take(&mut d.admin_access, &was.admin_access, admin_access);
+        take(&mut d.share_listings, &was.share_listings, share_listings);
         take(&mut d.before_places, &was.before_places, before_places);
         self.current = now;
     }
@@ -1298,6 +1303,16 @@ mod tests {
         assert_eq!((s.changes(), s.rewalks()), (1, false));
         let sent = s.update(Edit::Apply, 10).expect("applied");
         assert!(sent.admin_access);
+    }
+
+    #[test]
+    fn sharing_listings_is_off_and_saved_without_a_reindex() {
+        let mut s = Settings::new(rules());
+        assert!(!s.draft.share_listings);
+        s.update(Edit::ShareListings(true), 10);
+        assert_eq!((s.changes(), s.rewalks()), (1, false));
+        let sent = s.update(Edit::Apply, 10).expect("applied");
+        assert!(sent.share_listings);
     }
 
     #[test]

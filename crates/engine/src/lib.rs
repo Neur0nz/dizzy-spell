@@ -37,6 +37,7 @@ mod room;
 mod rows;
 mod search;
 mod settings_files;
+mod share_listings;
 mod similar;
 mod space;
 mod start;

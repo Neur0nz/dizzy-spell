@@ -351,6 +351,12 @@ pub(crate) fn intervals(t: SystemTime) -> u64 {
     }
 }
 
+/// The time `seconds` gives `t` for, as `intervals` has it.
+pub(crate) fn intervals_of(t: i64) -> u64 {
+    let n = i128::from(TO_UNIX) + i128::from(t) * 10_000_000;
+    u64::try_from(n.max(0)).unwrap_or(u64::MAX - 1)
+}
+
 /// Take `p` and every path beneath it out of `set`.
 pub(crate) fn take_under(set: &mut BTreeSet<PathBuf>, p: &Path) {
     let from = (Bound::Included(p), Bound::Unbounded);

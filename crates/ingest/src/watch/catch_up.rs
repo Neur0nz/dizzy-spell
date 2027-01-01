@@ -146,13 +146,13 @@ impl Watcher {
         let Some(folders) = j.folders() else {
             return;
         };
-        let wanted: Vec<&Path> = folders
+        let wanted: Vec<_> = folders
             .iter()
             .filter(|p| {
                 let root = self.root_of(p);
                 root.is_some() && !self.rules.skipped(root, p)
             })
-            .map(PathBuf::as_path)
+            .map(|p| (p.as_path(), None))
             .collect();
         for batch in wanted.chunks(1024) {
             add_watches(&self.watches, batch, &self.stats);

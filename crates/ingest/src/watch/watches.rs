@@ -1,15 +1,16 @@
 //! The watches themselves: which folders notify, and which are polled for want of a watch.
 
 use super::WatchStats;
+use crate::walk::ToWatch;
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
 use notify::RecommendedWatcher;
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
 use notify::Watcher as _;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// What holds the system's watches. On Linux and Android, one inotify instance whose watches
 /// the walk's threads add side by side, a system call each (`crate::inotify`). Elsewhere, one
@@ -51,7 +52,7 @@ pub(super) const PER_FOLDER: bool = cfg!(any(target_os = "linux", target_os = "a
 /// against 0.73 s for the walk alone. So the lock is taken only to decide and to record, and
 /// the registering, and the reading of polled folders' times, happen outside it, where one
 /// walker lists while another registers.
-pub(super) fn add_watches(watches: &Mutex<Watches>, batch: &[&Path], stats: &WatchStats) {
+pub(super) fn add_watches(watches: &Mutex<Watches>, batch: &[ToWatch<'_>], stats: &WatchStats) {
     // Decide, and reserve room in the budget for what is wanted.
     let (want, over, was_polled, backend) = {
         let mut w = watches.lock().unwrap();
@@ -59,7 +60,7 @@ pub(super) fn add_watches(watches: &Mutex<Watches>, batch: &[&Path], stats: &Wat
         let mut remote: Vec<&Path> = Vec::new();
         let mut want: Vec<&Path> = batch
             .iter()
-            .copied()
+            .map(|(p, _)| *p)
             .filter(|p| !w.is_watched(p))
             .filter(|p| {
                 let r = w.net.is_remote(p);
@@ -93,13 +94,21 @@ pub(super) fn add_watches(watches: &Mutex<Watches>, batch: &[&Path], stats: &Wat
         full,
     } = watch_each(&backend, &want);
     let failed: HashSet<&Path> = failed.into_iter().collect();
-    // Times of the folders to poll, read before they are listed.
+    // Times of the folders to poll, read before they are listed: by the computer that did so
+    // where it was another. Its listing may be older than the last one here, so the time goes with
+    // it even for a folder that was polled already.
+    let told = batch.iter().filter_map(|&(p, secs)| Some((p, secs?)));
+    let told: HashMap<&Path, i64> = told.collect();
+    let earlier = |p: &Path| {
+        let secs = u64::try_from(*told.get(p)?).ok()?;
+        UNIX_EPOCH.checked_add(Duration::from_secs(secs))
+    };
     let times: Vec<(&Path, Option<SystemTime>)> = want
         .iter()
         .copied()
         .filter(|p| failed.contains(*p) && !was_polled.contains(*p))
         .chain(over.iter().copied())
-        .map(|p| (p, modified(p)))
+        .map(|p| (p, earlier(p).or_else(|| modified(p))))
         .collect();
     let mut w = watches.lock().unwrap();
     w.pending -= want.len();
@@ -117,6 +126,11 @@ pub(super) fn add_watches(watches: &Mutex<Watches>, batch: &[&Path], stats: &Wat
     }
     for (p, t) in times {
         w.poll_at(p, t);
+    }
+    for &p in told.keys() {
+        if let (Some(at), Some(t)) = (w.polled.get_mut(p), earlier(p)) {
+            *at = Some(t);
+        }
     }
     stats.unwatched.store(w.polled.len() as u64, Relaxed);
 }
@@ -208,6 +222,22 @@ impl Watches {
         }
     }
 
+    /// Poll no folder in `tree` but those to `keep`.
+    pub(super) fn keep_polled(
+        &mut self,
+        tree: &Path,
+        keep: &dyn Fn(&Path) -> bool,
+        stats: &WatchStats,
+    ) {
+        let under = self.polled.range(tree.to_path_buf()..).map(|(p, _)| p);
+        let under = under.take_while(|p| p.starts_with(tree));
+        let over: Vec<PathBuf> = under.filter(|p| !keep(p)).cloned().collect();
+        for p in &over {
+            self.polled.remove(p);
+        }
+        stats.unwatched.store(self.polled.len() as u64, Relaxed);
+    }
+
     /// Drop the watches at and beneath `p`, which moved away or was removed.
     pub(super) fn forget(&mut self, p: &Path, stats: &WatchStats) {
         let polled: Vec<PathBuf> = self
@@ -257,6 +287,16 @@ pub(super) fn to_io(e: notify::Error) -> std::io::Error {
     }
 }
 
+/// Whether a folder whose modified time was `was` has the same now. One in whole seconds may be
+/// another computer's, which kept no more of it (`ToWatch`).
+pub(super) fn same_time(was: Option<SystemTime>, now: Option<SystemTime>) -> bool {
+    let since = |t: Option<SystemTime>| t?.duration_since(UNIX_EPOCH).ok();
+    let (Some(a), Some(b)) = (since(was), since(now)) else {
+        return was == now;
+    };
+    a == b || (a.subsec_nanos() == 0 && a.as_secs() == b.as_secs())
+}
+
 /// A folder's modified time, without following links.
 pub(super) fn modified(p: &Path) -> Option<SystemTime> {
     std::fs::symlink_metadata(p).and_then(|m| m.modified()).ok()
@@ -292,8 +332,8 @@ mod tests {
         let watcher = Watcher::new(std::slice::from_ref(&root), &WatchOptions::default()).unwrap();
         let stats = watcher.stats.clone();
         let ws = &watcher.watches;
-        add_watches(ws, &[root.join("a").as_path()], &stats);
-        add_watches(ws, &[x.as_path(), xb.as_path(), xz.as_path()], &stats);
+        add_watches(ws, &[(&root.join("a"), None)], &stats);
+        add_watches(ws, &[(&x, None), (&xb, None), (&xz, None)], &stats);
         // b goes, and the watcher drops b's watch on its own when it reads the kernel's
         // IN_IGNORED; then x moves away with z in it, and is forgotten before b's event is
         // noted.

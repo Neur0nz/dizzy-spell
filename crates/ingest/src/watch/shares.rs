@@ -31,7 +31,7 @@ impl Watcher {
     /// folder: `full_rescan_every` intervals of an idle share's rescans (twice the setting, see
     /// `share_due`), 24 hours each when rescans are off. Shorter, and an idle share's own count
     /// would never come round before the age forced a full rescan, waking its disks early.
-    fn full_listing_age(&self) -> Duration {
+    pub(super) fn full_listing_age(&self) -> Duration {
         let every = match self.rescan_every.load(Relaxed) {
             0 => Duration::from_secs(24 * 3600),
             ms => Duration::from_millis(ms).saturating_mul(2),
@@ -123,6 +123,14 @@ impl ShareClock {
     #[cfg(all(test, target_os = "linux"))]
     pub(super) fn set_behind(&mut self, secs: u64) {
         self.behind = Duration::from_secs(secs);
+    }
+
+    pub(super) fn full(&self) -> Option<i64> {
+        self.full
+    }
+
+    pub(super) fn set_full(&mut self, began: i64) {
+        self.full = Some(began);
     }
 
     fn walked(&mut self, now: Instant) {
@@ -292,6 +300,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
                 used: c.used,
                 full: c.full.filter(|_| !self.w.checks.unfinished(t)),
                 every,
+                not_shared: self.others.failed.get(t).cloned(),
             })
             .collect();
         for r in self.rewatch.keys() {

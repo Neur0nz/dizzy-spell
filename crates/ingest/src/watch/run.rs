@@ -10,6 +10,7 @@ use super::lost::RETRY_CHECK;
 use super::marks::Marks;
 use super::poll::Poll;
 use super::shares::{ShareClock, SHARE_CHECK};
+use super::sharing::Others;
 use super::watches::{recheck, PER_FOLDER};
 use super::Watcher;
 use crate::apply::{Closed, Sink};
@@ -75,6 +76,8 @@ pub(super) struct Run<S: Sink> {
     pub(super) missed: BTreeSet<PathBuf>,
     /// What `WatchHandle::stop` returns.
     pub(super) left: Arc<Mutex<Option<LeftOff>>>,
+    /// What is done for the other computers that index the shares.
+    pub(super) others: Others,
     /// How long a part of a share's walk takes (`PART`).
     pub(super) part: Duration,
 }
@@ -126,6 +129,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             journals: Arc::default(),
             missed: BTreeSet::new(),
             left: Arc::default(),
+            others: Others::default(),
             part: PART,
         }
     }
@@ -137,11 +141,13 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             self.send_mark(m)?;
         }
         // A first index holds what this watcher walked: every share folder was listed since it
-        // was made, so the next start reads only what changed.
+        // was made, so the next start reads only what changed. What another computer listed is
+        // older.
+        let copied = self.check_copied().unwrap_or(i64::MAX);
         let shares = self.w.roots.iter().any(|r| self.w.rules.net.any_under(r));
         if shares && !self.w.caught_up && self.w.full_listing.is_none() {
             let full = FullListing {
-                began: self.w.created,
+                began: self.w.created.min(copied),
                 settings: self.w.settings_key,
             };
             self.w.send_full_listing(&*self.sink, full)?;
@@ -181,6 +187,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
                 self.rewatch_tick()?;
             }
             self.check_tick();
+            self.others_tick()?;
             if self
                 .share_checked
                 .is_none_or(|t| t.elapsed() >= SHARE_CHECK)
@@ -264,6 +271,9 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         }
         if self.w.deferred.is_some() {
             wait = wait.min(IDLE_CHECK);
+        }
+        if let Some(at) = self.next_look_for_others() {
+            wait = wait.min(until(at));
         }
         if let Some(at) = self.next_mark_look(now) {
             wait = wait.min(until(at));
@@ -364,6 +374,9 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
     /// What is left out by name or path is dropped here; by attributes, at `flush`.
     pub(super) fn touched(&mut self, p: &Path, gone: bool, new: bool) {
         if !self.shares.is_empty() {
+            if self.is_shared_folder(p, new && !gone) {
+                return;
+            }
             self.share_used(p, Instant::now());
         }
         let Some(root) = self.w.root_of(p) else {

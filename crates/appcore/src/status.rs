@@ -434,6 +434,9 @@ pub fn fresh_words(
             None => "looked at again when next in use".into(),
         });
     }
+    if let Some(why) = &s.not_shared {
+        parts.push(format!("not shared with other computers: {why}"));
+    }
     parts.join(" \u{b7} ")
 }
 
@@ -445,6 +448,9 @@ fn check_words(c: StartCheck) -> String {
                 "not checked at the start, as Dizzy was closed for {}",
                 span_words(closed)
             )
+        }
+        CheckHow::Copied => {
+            return "taken from the list another computer keeps of it".into();
         }
         CheckHow::Changes => {
             return match c.now {
@@ -1376,6 +1382,15 @@ mod tests {
                 share(old, CheckNow::Done, 0),
                 "watched \u{b7} read in full at the start, as the last full reading was too long \
                  ago \u{b7} looked at again in 3 days",
+                Reach::Live,
+            ),
+            (
+                ShareNow {
+                    not_shared: Some("Permission denied".into()),
+                    ..share(CheckHow::Copied, CheckNow::Done, 0)
+                },
+                "watched \u{b7} taken from the list another computer keeps of it \u{b7} looked at \
+                 again in 3 days \u{b7} not shared with other computers: Permission denied",
                 Reach::Live,
             ),
             // It was last looked at a day before this run, which the wait counts from.

@@ -34,6 +34,12 @@ impl ingest::Sink for Guarded<'_> {
     }
 }
 
+/// Have the running watcher `h` take over what of `settings` changes no walk.
+pub(crate) fn follow_shares(h: &ingest::WatchHandle, settings: &ingest::IndexSettings) {
+    h.set_share_rescan(settings.share_rescan());
+    h.set_share_listings(settings.share_listings);
+}
+
 /// The writer of install `id`, for a catch-up's walk to ask which share folders did not change
 /// (`ingest::Watcher::catch_up_skipping`). It holds no feed between items, so a walk in
 /// progress never keeps the writer alive; once the install stops, every ask answers no.
@@ -374,7 +380,8 @@ impl Engine {
         }
         let h = w.attach(tiny::RouteSink(route));
         // The interval may have been set while the walk ran, which walks nothing again.
-        h.set_share_rescan(lock(&self.shared.settings).now.share_rescan());
+        // So may whether listings are shared.
+        follow_shares(&h, &lock(&self.shared.settings).now);
         r.watch = Some(h);
         r.watch_gen = gen;
         drop(r);
