@@ -9,7 +9,7 @@ description = "A FUSE passthrough for tests: read faults per file and byte range
 # Not in the workspace's default-members, so a bare `cargo build` or `cargo test` never builds
 # it or fuser. On other systems the library and the binary are empty.
 [target.'cfg(target_os = "linux")'.dependencies]
-fuser = "0.19"
+fuser = "0.23"
 oskit = { path = "../oskit" }
 libc.workspace = true
 # The simulated device, one model with the pager's (docs/perf/device-model.md).
