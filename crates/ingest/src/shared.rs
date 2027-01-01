@@ -33,7 +33,7 @@ use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 /// The folder on the share, in the folder that is indexed there. Never indexed itself.
@@ -245,6 +245,9 @@ impl Spot {
     }
 
     pub fn now(&self) -> Option<Now> {
+        if !self.is_there() {
+            return None;
+        }
         let mut text = String::new();
         let f = open(&self.file(".now")).ok()?;
         f.take(NOW_BYTES).read_to_string(&mut text).ok()?;
@@ -371,7 +374,7 @@ impl Spot {
         self.replace(&self.file(".now"), now.by, |f| {
             f.write_all(now.to_text().as_bytes())
         })?;
-        self.tidy(Some(now.listing));
+        self.tidy(Some(now.listing), now.by);
         Ok(())
     }
 
@@ -383,7 +386,7 @@ impl Spot {
         me: u64,
         fill: impl FnOnce(&mut File) -> io::Result<()>,
     ) -> io::Result<()> {
-        let aside = self.file(&format!("-{:016x}.tmp", fresh_number(me)));
+        let aside = self.file(&format!("-{me:016x}-{:016x}.tmp", fresh_number(me)));
         let done = File::create_new(&aside)
             .and_then(|mut f| fill(&mut f))
             .and_then(|()| fs::rename(&aside, file));
@@ -393,14 +396,21 @@ impl Spot {
         done
     }
 
-    /// Take away the listings of this key but `keep`, and what nobody wrote again for `OLD`.
-    fn tidy(&self, keep: Option<u64>) {
-        let mine = format!("{:016x}", self.key);
+    /// Take away the listings of this key but `keep`, what `of` was writing when it was cut off
+    /// (nobody is writing as `of` now), and what nobody wrote again for `OLD`. Whether nothing
+    /// of the first two is left.
+    fn tidy(&self, keep: Option<u64>, of: u64) -> bool {
+        let listings = format!("{:016x}-", self.key);
+        let cut_off = format!("{listings}{of:016x}-");
         let keep = keep.map(|id| self.listing(id));
+        let mut clean = true;
         if !self.is_there() {
-            return;
+            return clean;
         }
-        for e in fs::read_dir(self.folder()).into_iter().flatten().flatten() {
+        let Ok(all) = fs::read_dir(self.folder()) else {
+            return false;
+        };
+        for e in all.flatten() {
             let (p, name) = (e.path(), e.file_name());
             let name = name.to_string_lossy();
             if !is_ours(&name) {
@@ -412,32 +422,48 @@ impl Spot {
                 let at = e.metadata().and_then(|m| m.modified()).ok();
                 at.and_then(|t| t.elapsed().ok()).is_some_and(|d| d > most)
             };
-            let over = name.starts_with(&mine) && name.ends_with(".listing");
+            let over = (name.starts_with(&listings) && name.ends_with(".listing"))
+                || (name.starts_with(&cut_off) && name.ends_with(".tmp"));
             if keep.as_ref() != Some(&p) && (over || old()) {
-                let _ = fs::remove_file(p);
+                clean &= gone(fs::remove_file(p)) || !over;
             }
         }
+        clean
     }
 
-    /// Take `me`'s listing off the share, and the folder when nothing else is in it. False when
-    /// that could not be done: the share is out of reach, or not to be written on now.
-    pub fn withdraw(&self, me: u64) -> bool {
+    /// Take `me`'s listing off the share, with what it was writing when it was cut off, and the
+    /// folder when nothing else is in it. False when some of it may be left: the share is out of
+    /// reach, or not to be written on now.
+    fn withdraw(&self, me: u64) -> bool {
         if !crate::net::remote_now(&self.top) || fs::read_dir(&self.top).is_err() {
             return false;
         }
-        match self.now() {
-            Some(n) if n.by == me => {}
-            // Another computer's by now, which takes the one before away.
-            Some(_) => return true,
-            None => return fs::symlink_metadata(self.file(".now")).is_err(),
+        match fs::symlink_metadata(self.folder()) {
+            Ok(m) if m.is_dir() => {}
+            // Something else of that name, in which nothing was written.
+            Ok(_) => return true,
+            Err(e) => return e.kind() == io::ErrorKind::NotFound,
         }
-        if fs::remove_file(self.file(".now")).is_err() {
+        let now = self.now();
+        let others = now.as_ref().filter(|n| n.by != me).map(|n| n.listing);
+        let now_gone = match now {
+            Some(_) if others.is_some() => true,
+            Some(_) => gone(fs::remove_file(self.file(".now"))),
+            None => fs::symlink_metadata(self.file(".now"))
+                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound),
+        };
+        // While it may be there, and not read, what it tells of is another's for all that is known.
+        if !now_gone || !self.tidy(others, me) {
             return false;
         }
-        self.tidy(None);
         let _ = fs::remove_dir(self.folder());
         true
     }
+}
+
+/// Whether the file is not there after it was `removed`.
+fn gone(removed: io::Result<()>) -> bool {
+    removed.map_or_else(|e| e.kind() == io::ErrorKind::NotFound, |()| true)
 }
 
 /// Open a file on the share to read it. Anyone may have put another kind in its place: a link
@@ -505,6 +531,13 @@ impl Wrote {
         oskit::file::replace(notes, all.iter().map(line).collect::<String>().as_bytes())
     }
 
+    /// Hold this while writing a listing and its note, or taking them away: a watcher that was
+    /// replaced may still be at it.
+    pub fn one_at_a_time() -> MutexGuard<'static, ()> {
+        static ONE: Mutex<()> = Mutex::new(());
+        ONE.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Add this to `notes`, if it is not there.
     pub fn note(self, notes: &Path) -> io::Result<()> {
         let mut all = Wrote::all(notes);
@@ -541,9 +574,10 @@ fn is_ours(name: &str) -> bool {
     let hex = |s: &str| s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit());
     match name.split_once('.') {
         Some((key, "now")) => hex(key),
-        Some((both, "listing" | "ask" | "tmp")) => {
+        Some((both, "listing" | "ask")) => {
             both.split_once('-').is_some_and(|(k, n)| hex(k) && hex(n))
         }
+        Some((all, "tmp")) => all.split('-').count() == 3 && all.split('-').all(hex),
         _ => false,
     }
 }
@@ -830,6 +864,17 @@ mod tests {
         Wrote::withdraw_but(&notes, |w| w.me == 1);
         assert_eq!(Wrote::all(&notes), [Wrote::of(1, &spot).unwrap()]);
         assert_eq!(spot.now(), Some(three));
+        // So does what it wrote before it was cut off, without a word of it in `now`.
+        fs::remove_file(spot.file(".now")).unwrap();
+        let cut_off = spot.file(&format!("-{:016x}-{:016x}.tmp", 1, 5));
+        let of_another = spot.file(&format!("-{:016x}-{:016x}.tmp", 2, 5));
+        for p in [&cut_off, &of_another] {
+            fs::write(p, b"names").unwrap();
+        }
+        assert!(spot.withdraw(1));
+        assert!(!cut_off.exists() && of_another.exists());
+        assert_eq!(fs::read_dir(spot.folder()).unwrap().count(), 1);
+        fs::remove_file(of_another).unwrap();
         Wrote::withdraw_but(&notes, |_| false);
         crate::net::MOUNTED.lock().unwrap().retain(|p| *p != top);
         assert!(!notes.exists());
@@ -858,7 +903,7 @@ mod tests {
             })
         };
         let made = make(&spot.folder());
-        spot.tidy(Some(now.listing));
+        spot.tidy(Some(now.listing), 1);
         assert_eq!(made.map(|p| p.exists()), [false, false, true, true]);
         assert!(spot.now().is_some() && spot.listing(now.listing).exists());
 
@@ -868,7 +913,7 @@ mod tests {
             let made = make(other.path());
             fs::remove_dir_all(spot.folder()).unwrap();
             std::os::unix::fs::symlink(other.path(), spot.folder()).unwrap();
-            spot.tidy(None);
+            spot.tidy(None, 1);
             assert!(made.iter().all(|p| p.exists()));
             let index = w.snapshot(&BuildOptions::default()).unwrap();
             let of = Listing {

@@ -339,6 +339,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         let left_out = rules.skip.iter().filter(under).cloned();
         let left_out: Vec<PathBuf> = left_out.collect();
         self.others.job = Some(self.on_the_side(move || {
+            let _one = Wrote::one_at_a_time();
             // None: the index is going away, or keeps its entries where they are not read whole.
             let Some(index) = (sharing.index)() else {
                 return Vec::new();
@@ -410,9 +411,11 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             self.others.failed.clear();
         }
         self.others.job = Some(self.on_the_side(move || {
+            let one = Wrote::one_at_a_time();
             Wrote::withdraw_but(&sharing.notes, |w| {
                 key == Some(w.key) && w.me == sharing.me && trees.contains(&w.top)
             });
+            drop(one);
             // With sharing off nothing is looked for on the shares.
             let Some(key) = key else {
                 return Vec::new();
@@ -479,13 +482,15 @@ mod tests {
                 notes: notes_of(nas, me),
                 room: Arc::new(|| 1 << 30),
             }),
+            // No waiting for its turn where the computer is busy.
+            poll_share: 1.0,
             ..WatchOptions::default()
         };
         opt.walk.settings.share_listings = on;
         let mut w = Watcher::new(&[nas.to_path_buf()], &opt).unwrap();
         mount_nas(&mut w, nas);
         w.patience = Patience {
-            heard: Duration::from_millis(300),
+            heard: Duration::from_secs(2),
             answered: Duration::from_secs(60),
             look: Duration::from_millis(2),
         };
@@ -729,7 +734,8 @@ mod tests {
         // Only the times are to tell.
         b.run.w.opt.full_every = 0;
         // In a folder, in one that holds another, and in the share itself.
-        let new = ["c/new", "a/new", "new"].map(|n| top.join(n));
+        let new = ["c/new", "a/new", "new", "c/folder/new"].map(|n| top.join(n));
+        std::fs::create_dir(top.join("c/folder")).unwrap();
         for p in &new {
             std::fs::write(p, b"1").unwrap();
         }
@@ -738,7 +744,7 @@ mod tests {
         let checks = std::mem::take(&mut b.run.w.checks);
         until("B polls them", || {
             b.run.polled_tick().unwrap();
-            found(&b) == 3
+            found(&b) == new.len()
         });
         b.run.w.checks = checks;
         until("B's share is checked", || {
@@ -750,7 +756,7 @@ mod tests {
         assert_eq!(start.how, CheckHow::Copied);
         until("B finds them again", || {
             b.run.polled_tick().unwrap();
-            found(&b) == 3
+            found(&b) == new.len()
         });
     }
 

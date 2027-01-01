@@ -222,6 +222,22 @@ impl Watches {
         }
     }
 
+    /// Poll no folder in `tree` but those to `keep`.
+    pub(super) fn keep_polled(
+        &mut self,
+        tree: &Path,
+        keep: &dyn Fn(&Path) -> bool,
+        stats: &WatchStats,
+    ) {
+        let under = self.polled.range(tree.to_path_buf()..).map(|(p, _)| p);
+        let under = under.take_while(|p| p.starts_with(tree));
+        let over: Vec<PathBuf> = under.filter(|p| !keep(p)).cloned().collect();
+        for p in &over {
+            self.polled.remove(p);
+        }
+        stats.unwatched.store(self.polled.len() as u64, Relaxed);
+    }
+
     /// Drop the watches at and beneath `p`, which moved away or was removed.
     pub(super) fn forget(&mut self, p: &Path, stats: &WatchStats) {
         let polled: Vec<PathBuf> = self

@@ -9,9 +9,11 @@ use super::watches::{add_watches, Watches, PER_FOLDER};
 use super::WatchStats;
 use crate::apply::{send_walk, Closed, Sink};
 use crate::list::Rules;
+use crate::shared::hash_of;
 use crate::walk::{
     walk_normalised, walk_parts, Baseline, Hook, Seen, ToWatch, WalkOptions, Walked,
 };
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
@@ -88,7 +90,7 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
             if let Some(t) = asker.and_then(|a| a.fresh(&t, &asks)) {
                 // Every folder's listing is at hand: none is skipped for its time.
                 (opt.tables, skips) = (t.tables, false);
-                let _ = taken.set(t.now.full);
+                let _ = taken.set(Copied::since(t.now.full));
             }
             let index: Option<&(dyn Sink + Sync)> = if skips { Some(&sink) } else { None };
             let mut seen = Seen::new(index);
@@ -97,7 +99,12 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
                 let w = walk_watched(vec![t], &rules, &opt, &watches, &stats, &seen);
                 return answer((Arc::new(w), true));
             };
-            let watch = |batch: &[ToWatch<'_>]| add_watches(&watches, batch, &stats);
+            let watch = |batch: &[ToWatch<'_>]| {
+                if let Some(c) = taken.get() {
+                    c.saw(batch);
+                }
+                add_watches(&watches, batch, &stats);
+            };
             let hook: Option<Hook<'_>> = if PER_FOLDER { Some(&watch) } else { None };
             let seen = Some(&seen);
             walk_parts(vec![t], &rules, &opt, hook, seen, part, &mut |w, last| {
@@ -204,7 +211,16 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
         let above = tree.ancestors().skip(1);
         let above = above.take_while(|a| self.w.under_roots(a));
         self.lists.extend(above.map(Path::to_path_buf));
-        let copied = copied.get().copied();
+        let copied = copied.get().map(|c| {
+            if whole && !again {
+                // Folders that are polled but not in the listing went from the index. One that
+                // is there after all is new again to whoever finds it.
+                let saw = c.saw.lock().unwrap();
+                let mut w = self.w.watches.lock().unwrap();
+                w.keep_polled(&tree, &|p| saw.contains(&hash_of(p)), &self.w.stats);
+            }
+            c.full
+        });
         if let Why::Check { .. } = why {
             if !again {
                 let now = if whole {
@@ -254,6 +270,28 @@ impl<S: Sink + Send + Sync + 'static> Run<S> {
 /// The roots looked at (`Run::rewatch_tick`), each with its real name if it is there.
 pub(super) type Probed = Vec<(PathBuf, Option<PathBuf>)>;
 
+/// Of a walk whose listings came from another computer.
+struct Copied {
+    /// When that one's last full listing began.
+    full: i64,
+    /// The folders it went through, by `hash_of` their paths.
+    saw: Mutex<HashSet<u64>>,
+}
+
+impl Copied {
+    fn since(full: i64) -> Copied {
+        Copied {
+            full,
+            saw: Mutex::default(),
+        }
+    }
+
+    fn saw(&self, batch: &[ToWatch<'_>]) {
+        let hashes = batch.iter().map(|(p, _)| hash_of(p));
+        self.saw.lock().unwrap().extend(hashes);
+    }
+}
+
 /// A long walk on a thread of its own: a root or a share, which can take minutes. The watcher
 /// goes on following everything else meanwhile, and what it hears of the walked tree waits
 /// for the walk to be sent, which would otherwise put older listings over newer ones.
@@ -264,8 +302,8 @@ pub(super) struct Aside {
     walked: Receiver<(Arc<Walked>, bool)>,
     /// Ends the walk early, when the watcher stops.
     pub(super) cancel: Arc<AtomicBool>,
-    /// Set when its listings came from another computer: when that one's last full listing began.
-    copied: Arc<OnceLock<i64>>,
+    /// Set when its listings came from another computer.
+    copied: Arc<OnceLock<Copied>>,
     /// When it began (Unix seconds), if it lists every folder itself.
     full_since: Option<i64>,
     /// Everything was reached and listed, in the parts so far.
