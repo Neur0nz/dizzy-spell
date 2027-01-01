@@ -805,6 +805,9 @@ mod tests {
         std::fs::rename(&other, &away).unwrap();
         let e = start(&root, &home);
         assert!(matches!(e.status(), Status::Failed(_)), "{:?}", e.status());
+        // The window asks while it is not there, which tells nothing about it.
+        assert_eq!(e.slow_drive(), None);
+        assert_eq!(*lock(&e.shared.slow_drive), None);
         std::fs::rename(&away, &other).unwrap();
         let until = Instant::now() + Duration::from_secs(20);
         while found(&e) != 20 {

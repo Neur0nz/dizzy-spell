@@ -113,6 +113,7 @@ impl Engine {
         o.memory_limit = self.layout_limit();
         let slow = self.on_slow_drive();
         o.hard_drive = slow;
+        o.network = self.slow_drive() == Some(SlowDrive::Network);
         (o.rows, o.names) = limit::placement(profile, slow);
         o.packed = limit::packs(profile, slow, o.memory_limit, || limit::disk_use(dir));
         // Auto's last rung before the tiny profile: packed when what it holds leaves less than
@@ -162,16 +163,26 @@ impl Engine {
     /// Auto (`tiny_problem` says why).
     pub fn slow_drive(&self) -> Option<SlowDrive> {
         let mut h = lock(&self.shared.slow_drive);
-        *h.get_or_insert_with(|| {
-            let dir = self.shared.store_dir()?;
-            if ingest::on_network(&dir) {
-                return Some(SlowDrive::Network);
-            }
-            // Tests decide which disks turn (`pretend_slow_drive`); the machine running them
-            // may well have one.
-            let turns = !cfg!(test) && ingest::on_spinning_disk(&dir) == Some(true);
-            turns.then_some(SlowDrive::HardDrive)
-        })
+        if let Some(known) = *h {
+            return known;
+        }
+        let dir = self.shared.store_dir()?;
+        // Before it: a drive that is not connected cannot be told from the folder it would be at,
+        // so what is found then is not kept.
+        let there = dir.is_dir();
+        // Tests decide which disks turn (`pretend_slow_drive`); the machine running them may well
+        // have one.
+        let found = if ingest::on_network(&dir) {
+            Some(SlowDrive::Network)
+        } else if !cfg!(test) && ingest::on_spinning_disk(&dir) == Some(true) {
+            Some(SlowDrive::HardDrive)
+        } else {
+            None
+        };
+        if there {
+            *h = Some(found);
+        }
+        found
     }
 
     /// Whether the index is on a `slow_drive`.

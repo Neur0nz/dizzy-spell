@@ -740,7 +740,7 @@ impl Engine {
             if oskit::done_within(WATCHER_STOP, "watch-stop", stop) {
                 left = rx.try_recv().ok().flatten().map(left_off::Left::now);
             }
-            self.save_failures();
+            self.note(Engine::save_failures);
         }
         drop(feed);
         for join in writers {
@@ -755,7 +755,7 @@ impl Engine {
         // One not used yet is as good for the next start.
         let unused = lock(&self.shared.left_off).take();
         if let Some(left) = left.or(unused) {
-            self.leave_off(left);
+            self.note(move |e| e.leave_off(left));
         }
         drop(lock(&self.shared.tiny_layer).take());
         // The tiny profile's hold on the save folder ends with its writer, as a store's does:
@@ -778,6 +778,16 @@ impl Engine {
             // Whoever waits for a change (`wait_change`) hears of it whatever the status.
             self.shared.bump();
         }
+    }
+
+    /// Write a note beside the index as the engine stops. A network drive that does not answer
+    /// is not waited for long: the note is only missed.
+    fn note(&self, write: impl FnOnce(&Engine) + Send + 'static) {
+        if self.slow_drive() != Some(SlowDrive::Network) {
+            return write(self);
+        }
+        let e = self.clone();
+        oskit::done_within(WATCHER_STOP, "note", move || write(&e));
     }
 
     /// Whether `shutdown` was called: nothing the engine holds changes from then on, once what

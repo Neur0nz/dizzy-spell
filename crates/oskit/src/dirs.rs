@@ -132,7 +132,9 @@ pub fn index_folder_on_share() -> String {
 /// computer. None indexes those: two on one share would each save what the other's saving
 /// changed, and never come to rest.
 pub fn is_kept_by_a_copy(name: &[u8]) -> bool {
-    name.starts_with(SHARED_INDEX.as_bytes()) || name == PORTABLE.as_bytes()
+    let begins = name.get(..SHARED_INDEX.len());
+    begins.is_some_and(|b| b.eq_ignore_ascii_case(SHARED_INDEX.as_bytes()))
+        || name.eq_ignore_ascii_case(PORTABLE.as_bytes())
 }
 
 fn user() -> String {
@@ -140,12 +142,28 @@ fn user() -> String {
     named.map_or_else(|| "user".into(), |n| n.to_string_lossy().into_owned())
 }
 
+/// This computer's name. On Linux many are called `fedora` or `localhost`, and some are named by
+/// the network they are on, so there it is the name set for it, with a number made from the
+/// system's own ID (which is not to be shown as it is).
 fn computer() -> String {
-    let named = match cfg!(windows) {
-        true => ENV("COMPUTERNAME").map(|n| n.to_string_lossy().into_owned()),
-        false => std::fs::read_to_string("/proc/sys/kernel/hostname").ok(),
-    };
-    named.unwrap_or_else(|| "computer".into())
+    if cfg!(windows) {
+        let named = ENV("COMPUTERNAME").map(|n| n.to_string_lossy().into_owned());
+        return named.unwrap_or_else(|| "computer".into());
+    }
+    let read = |f| std::fs::read_to_string(f).ok();
+    let id = read("/etc/machine-id").or_else(|| read("/var/lib/dbus/machine-id"));
+    let id = id.filter(|id| !id.trim().is_empty());
+    let name = read("/etc/hostname")
+        .or_else(|| read("/proc/sys/kernel/hostname").filter(|_| id.is_none()))
+        .unwrap_or_else(|| "computer".into());
+    match id {
+        Some(id) => format!(
+            "{}-{:08x}",
+            name.trim(),
+            crate::fnv1a(id.trim().bytes()) as u32
+        ),
+        None => name,
+    }
 }
 
 /// `name` as the name of a file on any system: what one of them refuses becomes `_`.

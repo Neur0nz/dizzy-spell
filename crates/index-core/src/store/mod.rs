@@ -24,6 +24,7 @@
 
 mod audit;
 mod disk;
+mod patient;
 pub(crate) use disk::sync_folder;
 mod file;
 #[cfg(any(test, feature = "fuzzing"))]
@@ -91,6 +92,9 @@ pub struct StoreOptions {
     /// segments' name-to-entries lists again from their name IDs rather than read them (about
     /// 6 bytes an entry, a fifth of the index) when the row side stays in RAM.
     pub hard_drive: bool,
+    /// The folder is on a network drive, whose server may stop answering: what is saved there is
+    /// then given up in time, rather than holding up the index (`patient`).
+    pub network: bool,
 }
 
 impl Default for StoreOptions {
@@ -105,6 +109,7 @@ impl Default for StoreOptions {
             names: NamePlace::Auto,
             pack_to_fit: false,
             hard_drive: false,
+            network: false,
         }
     }
 }
@@ -826,12 +831,46 @@ pub fn lock_folder(dir: &Path) -> Result<FolderLock, OpenError> {
 /// docs), and under load an engine started right after another one closed found the folder
 /// still owned ("another process owns the saved index").
 #[derive(Debug)]
-pub struct FolderLock(File);
+pub struct FolderLock {
+    file: Option<File>,
+    /// On a network drive, whose server may not answer.
+    network: bool,
+}
+
+impl FolderLock {
+    fn of(mut self, opt: &StoreOptions) -> FolderLock {
+        self.network = opt.network;
+        self
+    }
+}
 
 impl Drop for FolderLock {
     fn drop(&mut self) {
-        let _ = self.0.unlock();
+        let Some(file) = self.file.take() else {
+            return;
+        };
+        let (gone, let_go) = std::sync::mpsc::channel::<()>();
+        let unlock = move || {
+            let _ = file.unlock();
+            drop((file, gone));
+        };
+        if !self.network {
+            return unlock();
+        }
+        // A server that does not answer forgets the lock with the connection.
+        let thread = std::thread::Builder::new().name("dizzy-unlock".into());
+        if thread.spawn(unlock).is_ok() {
+            let _ = let_go.recv_timeout(patient::PATIENCE);
+        }
     }
+}
+
+/// The save folder as `opt` has it used.
+fn disk_of(dir: &Path, opt: &StoreOptions) -> std::io::Result<Box<dyn Disk>> {
+    Ok(match opt.network {
+        true => Box::new(patient::Patient::new(dir.to_path_buf())?),
+        false => Box::new(Folder::new(dir.to_path_buf())),
+    })
 }
 
 fn lock(dir: &Path) -> Result<FolderLock, OpenError> {
@@ -842,7 +881,10 @@ fn lock(dir: &Path) -> Result<FolderLock, OpenError> {
         .write(true)
         .open(dir.join(LOCK))?;
     match f.try_lock() {
-        Ok(()) => Ok(FolderLock(f)),
+        Ok(()) => Ok(FolderLock {
+            file: Some(f),
+            network: false,
+        }),
         Err(std::fs::TryLockError::WouldBlock) => Err(OpenError::Locked),
         Err(std::fs::TryLockError::Error(e)) => Err(e.into()),
     }
@@ -881,8 +923,8 @@ impl Store {
         identity: &[u8],
         opt: StoreOptions,
     ) -> Result<(Store, Arc<Snapshot>), OpenError> {
-        let lock = lock(dir)?;
-        let mut st = Store::open_on(Box::new(Folder::new(dir.to_path_buf())), identity, opt)?;
+        let lock = lock(dir)?.of(&opt);
+        let mut st = Store::open_on(disk_of(dir, &opt)?, identity, opt)?;
         st.0._lock = Some(lock);
         Ok(st)
     }
@@ -895,13 +937,8 @@ impl Store {
         base: Arc<Base>,
         opt: StoreOptions,
     ) -> Result<(Store, Arc<Snapshot>), OpenError> {
-        let lock = lock(dir)?;
-        let mut st = Store::create_on(
-            Box::new(Folder::new(dir.to_path_buf())),
-            identity,
-            base,
-            opt,
-        )?;
+        let lock = lock(dir)?.of(&opt);
+        let mut st = Store::create_on(disk_of(dir, &opt)?, identity, base, opt)?;
         st.0._lock = Some(lock);
         Ok(st)
     }
@@ -1179,10 +1216,13 @@ impl Store {
             Err((e, Arc::new(s)))
         };
         let lock = match lock(dir) {
-            Ok(l) => l,
+            Ok(l) => l.of(&opt),
             Err(e) => return back(e, base),
         };
-        let disk = Box::new(Folder::new(dir.to_path_buf()));
+        let disk = match disk_of(dir, &opt) {
+            Ok(d) => d,
+            Err(e) => return back(e.into(), base),
+        };
         match Store::create_owned(disk, identity, base, opt) {
             Ok((mut st, mut saved)) => {
                 st._lock = Some(lock);

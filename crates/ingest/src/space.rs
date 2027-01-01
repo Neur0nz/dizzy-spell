@@ -20,10 +20,10 @@ pub fn same_drive(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// Whether `dir` is on a network file system, once links in it and, on Windows, the drive
-/// letter of a mapped share are followed.
+/// Whether `dir` is on a network file system, or one that may be (`may_fetch`), once links in
+/// it and, on Windows, the drive letter of a mapped share are followed.
 pub fn on_network(dir: &Path) -> bool {
-    crate::net::NetMounts::read().is_remote(&crate::path::normalise_lenient(dir))
+    crate::net::may_fetch(&crate::path::normalise_lenient(dir))
 }
 
 /// What of `places`, real paths, is on network file systems: those that are, and the shares
