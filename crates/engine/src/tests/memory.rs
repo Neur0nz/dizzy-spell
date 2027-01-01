@@ -422,12 +422,17 @@ fn a_network_drive_is_not_read_at_search() {
         // Made the first time, then opened from the save.
         e.index_now();
         let pager = e.pager().expect("opened from the save");
-        std::fs::rename(&store, base.join("away")).unwrap();
+        // Windows moves no folder that has open files in it.
+        if cfg!(unix) {
+            std::fs::rename(&store, base.join("away")).unwrap();
+        }
         let h = e.search("net", Sort::default()).unwrap();
         assert!(h.count() > 0 && h.rows(0, 10_000).len() as u64 == h.count());
         assert_eq!(pager.stats().misses, 0);
         assert!(!pager.damaged() && !e.uses_tiny());
-        std::fs::rename(base.join("away"), &store).unwrap();
+        if cfg!(unix) {
+            std::fs::rename(base.join("away"), &store).unwrap();
+        }
         e.shutdown();
     }
 }
