@@ -260,7 +260,7 @@ pub(crate) fn query_line(app: &App) -> El<'_> {
     }
     // On a phone, before anything is typed, a way to Settings in sight from the start (the
     // Actions sheet holds it too), where the clear button stands once there are words.
-    if crate::system::touch() && app.line.text.is_empty() && total == 0 {
+    if app.phone() && app.line.text.is_empty() && total == 0 {
         r = r.push(settings_button(app));
     }
 

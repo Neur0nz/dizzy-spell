@@ -504,6 +504,13 @@ instant.
 Nothing moves on its own while the window waits: the caret does not blink and the status dot
 does not pulse while the index is read, so an idle window draws no frames.
 
+### Settings, in and out
+
+The bottom bar of every window has a Settings button before Actions: a gear and its word, or the
+gear alone where the bar is narrow. The app's own use goes first, then the word. A phone has the gear
+in the empty query line instead. Settings starts its top line with the way out, a secondary button
+("← Back to search", Esc beside it), then the title; on a touch screen it is the arrow of an app bar.
+
 ### What stays in place
 
 Only what the person moves may move under them. Something that comes, goes or grows on its own has
