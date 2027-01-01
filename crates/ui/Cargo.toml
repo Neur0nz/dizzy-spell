@@ -54,7 +54,7 @@ image = { version = "0.25", default-features = false, features = ["png", "gif", 
 jpeg-decoder = { version = "0.3", default-features = false }
 # The icon theme's PNG file icons, decoded on the icon worker, and the icon probe's output;
 # already in the tree.
-png = "0.17"
+png = "0.18"
 
 # mimalloc as the global allocator, with the `mimalloc` feature (an A/B; off by default).
 mimalloc = { workspace = true, optional = true }
