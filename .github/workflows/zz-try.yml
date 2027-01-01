@@ -10,8 +10,8 @@ jobs:
       - uses: actions/checkout@v4
       - run: cargo build -p cli -p dizzy-ui
       - run: cargo rustc -p engine --example zz_net -- -C link-arg=/SWAPRUN:NET
-      - run: cargo test -p oskit -p index-core --lib -- dirs:: patient:: lock
-      - run: cargo test -p engine --lib -- folder:: memory::
+      - run: "cargo test -p oskit -p index-core --lib -- dirs:: patient:: locks"
+      - run: "cargo test -p engine --lib -- folder:: memory::"
       - if: always()
         shell: pwsh
         run: ./zz.ps1

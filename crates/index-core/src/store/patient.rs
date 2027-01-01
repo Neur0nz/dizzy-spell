@@ -6,13 +6,14 @@
 
 use super::disk::{Disk, Folder};
 use super::file::Out;
+use super::FolderLock;
 use crate::keep_free::Meter;
 use crate::source::Source;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -22,15 +23,19 @@ pub(crate) const PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 1 } el
 /// take before its server counts as one.
 const SHORT: Duration = Duration::from_millis(if cfg!(test) { 100 } else { 1000 });
 /// Bytes written between two flushes: written but not flushed, they are in this computer's
-/// memory still, and one flush of them all would get nowhere for a long time.
-const FLUSH: usize = 4 << 20;
+/// memory still, and one flush of them all would take longer than `PATIENCE` on a slow link that
+/// does get on. So little that a link of 150 kbit/s passes.
+const FLUSH: usize = 256 << 10;
 
 type Job = Box<dyn FnOnce(&mut Folder) + Send>;
 
 /// A folder whose calls are made on a thread of their own (see the module).
 pub(crate) struct Patient {
     dir: PathBuf,
-    jobs: Sender<Job>,
+    /// Until it is dropped.
+    jobs: Option<Sender<Job>>,
+    /// Its other end is dropped once the folder is let go of.
+    let_go: Receiver<()>,
     /// A job is being done. After one was given up it still is, and none is added behind it.
     busy: Arc<AtomicBool>,
     /// Counts the steps done within a job.
@@ -44,16 +49,24 @@ fn silent() -> io::Error {
 }
 
 impl Patient {
-    pub(crate) fn new(dir: PathBuf) -> io::Result<Patient> {
+    /// The folder `dir`, held by `lock` until the last job is done: also one that was given up,
+    /// which would otherwise write over what the folder's next owner saves.
+    pub(crate) fn new(dir: PathBuf, lock: Option<FolderLock>) -> io::Result<Patient> {
         let (jobs, work) = channel::<Job>();
+        let (gone, let_go) = channel::<()>();
         let mut folder = Folder::new(dir.clone());
-        // It ends once the last job is done and `jobs` is dropped.
+        // It ends once `jobs` is dropped.
         std::thread::Builder::new()
             .name("dizzy-save".into())
-            .spawn(move || work.into_iter().for_each(|job| job(&mut folder)))?;
+            .spawn(move || {
+                work.into_iter().for_each(|job| job(&mut folder));
+                drop((folder, lock));
+                drop(gone);
+            })?;
         Ok(Patient {
             dir,
-            jobs,
+            jobs: Some(jobs),
+            let_go,
             busy: Arc::default(),
             steps: Arc::default(),
             away: false,
@@ -76,7 +89,8 @@ impl Patient {
             busy.store(false, Ordering::SeqCst);
             let _ = tx.send(r);
         };
-        self.jobs.send(Box::new(job)).map_err(|_| silent())?;
+        let jobs = self.jobs.as_ref().ok_or_else(silent)?;
+        jobs.send(Box::new(job)).map_err(|_| silent())?;
         loop {
             let steps = self.steps.load(Ordering::SeqCst);
             match rx.recv_timeout(wait) {
@@ -99,6 +113,16 @@ impl Patient {
         let r = self.within(PATIENCE, f);
         self.away = r.is_err() && since.elapsed() >= SHORT;
         r
+    }
+}
+
+impl Drop for Patient {
+    /// Waits for the folder to be let go of, so that whoever opens it next finds it free.
+    fn drop(&mut self) {
+        self.jobs = None;
+        let _ = self
+            .let_go
+            .recv_timeout(if self.away { SHORT } else { PATIENCE });
     }
 }
 
@@ -204,7 +228,12 @@ impl Disk for Patient {
             unflushed: 0,
         };
         f(&mut out)?;
-        out.ask(|file, _| file.sync_all())
+        // Closed there too.
+        let file = out.file;
+        self.ask(move |_| {
+            let held = file.lock().unwrap_or_else(PoisonError::into_inner);
+            held.0.sync_all()
+        })
     }
 
     fn rename(&mut self, from: &str, to: &str) -> io::Result<()> {
@@ -248,7 +277,7 @@ mod tests {
     #[test]
     fn it_does_what_a_folder_does() {
         let dir = testkit::TempDir::new();
-        let mut p = Patient::new(dir.to_path_buf()).unwrap();
+        let mut p = Patient::new(dir.to_path_buf(), None).unwrap();
         let big: Vec<u8> = (0..FLUSH * 2 + 7).map(|i| i as u8).collect();
         p.write_synced("a", &big).unwrap();
         assert!(p.read("a").unwrap() == big);
@@ -277,7 +306,7 @@ mod tests {
     #[test]
     fn a_server_that_hangs_is_waited_for_once() {
         let dir = testkit::TempDir::new();
-        let mut p = Patient::new(dir.to_path_buf()).unwrap();
+        let mut p = Patient::new(dir.to_path_buf(), None).unwrap();
         let (back, hung) = channel::<()>();
         let r = p.ask(move |d| {
             let _ = hung.recv();
@@ -297,11 +326,30 @@ mod tests {
         assert_eq!(p.read("late").unwrap(), b"new");
     }
 
+    /// What was given up still holds the folder.
+    #[test]
+    fn the_folder_is_let_go_of_after_the_last_job() {
+        let dir = testkit::TempDir::new();
+        let lock = || super::super::lock_folder(&dir);
+        let mut p = Patient::new(dir.to_path_buf(), Some(lock().unwrap())).unwrap();
+        let (back, hung) = channel::<()>();
+        assert!(p.ask(move |_| Ok(hung.recv().is_ok())).is_err());
+        drop(p);
+        assert!(lock().is_err());
+        drop(back);
+        let until = Instant::now() + Duration::from_secs(20);
+        while lock().is_err() {
+            assert!(Instant::now() < until);
+        }
+        drop(Patient::new(dir.to_path_buf(), Some(lock().unwrap())).unwrap());
+        assert!(lock().is_ok());
+    }
+
     /// Long work that goes on is not given up.
     #[test]
     fn slow_is_not_silent() {
         let dir = testkit::TempDir::new();
-        let mut p = Patient::new(dir.to_path_buf()).unwrap();
+        let mut p = Patient::new(dir.to_path_buf(), None).unwrap();
         let steps = p.steps.clone();
         let r = p.ask(move |_| {
             for _ in 0..8 {

@@ -780,9 +780,9 @@ impl Engine {
         }
     }
 
-    /// Write a note beside the index as the engine stops. A network drive that does not answer
-    /// is not waited for long: the note is only missed.
-    fn note(&self, write: impl FnOnce(&Engine) + Send + 'static) {
+    /// Write a note beside the index. A network drive that does not answer is not waited for
+    /// long: the note is only missed.
+    pub(crate) fn note(&self, write: impl FnOnce(&Engine) + Send + 'static) {
         if self.slow_drive() != Some(SlowDrive::Network) {
             return write(self);
         }

@@ -831,45 +831,27 @@ pub fn lock_folder(dir: &Path) -> Result<FolderLock, OpenError> {
 /// docs), and under load an engine started right after another one closed found the folder
 /// still owned ("another process owns the saved index").
 #[derive(Debug)]
-pub struct FolderLock {
-    file: Option<File>,
-    /// On a network drive, whose server may not answer.
-    network: bool,
-}
-
-impl FolderLock {
-    fn of(mut self, opt: &StoreOptions) -> FolderLock {
-        self.network = opt.network;
-        self
-    }
-}
+pub struct FolderLock(File);
 
 impl Drop for FolderLock {
     fn drop(&mut self) {
-        let Some(file) = self.file.take() else {
-            return;
-        };
-        let (gone, let_go) = std::sync::mpsc::channel::<()>();
-        let unlock = move || {
-            let _ = file.unlock();
-            drop((file, gone));
-        };
-        if !self.network {
-            return unlock();
-        }
-        // A server that does not answer forgets the lock with the connection.
-        let thread = std::thread::Builder::new().name("dizzy-unlock".into());
-        if thread.spawn(unlock).is_ok() {
-            let _ = let_go.recv_timeout(patient::PATIENCE);
-        }
+        let _ = self.0.unlock();
     }
 }
 
-/// The save folder as `opt` has it used.
-fn disk_of(dir: &Path, opt: &StoreOptions) -> std::io::Result<Box<dyn Disk>> {
+/// The save folder as `opt` has it used, and its lock, for the store to hold unless the disk
+/// does.
+fn disk_of(
+    dir: &Path,
+    lock: FolderLock,
+    opt: &StoreOptions,
+) -> std::io::Result<(Box<dyn Disk>, Option<FolderLock>)> {
     Ok(match opt.network {
-        true => Box::new(patient::Patient::new(dir.to_path_buf())?),
-        false => Box::new(Folder::new(dir.to_path_buf())),
+        true => {
+            let disk = patient::Patient::new(dir.to_path_buf(), Some(lock))?;
+            (Box::new(disk), None)
+        }
+        false => (Box::new(Folder::new(dir.to_path_buf())), Some(lock)),
     })
 }
 
@@ -881,10 +863,7 @@ fn lock(dir: &Path) -> Result<FolderLock, OpenError> {
         .write(true)
         .open(dir.join(LOCK))?;
     match f.try_lock() {
-        Ok(()) => Ok(FolderLock {
-            file: Some(f),
-            network: false,
-        }),
+        Ok(()) => Ok(FolderLock(f)),
         Err(std::fs::TryLockError::WouldBlock) => Err(OpenError::Locked),
         Err(std::fs::TryLockError::Error(e)) => Err(e.into()),
     }
@@ -923,9 +902,11 @@ impl Store {
         identity: &[u8],
         opt: StoreOptions,
     ) -> Result<(Store, Arc<Snapshot>), OpenError> {
-        let lock = lock(dir)?.of(&opt);
-        let mut st = Store::open_on(disk_of(dir, &opt)?, identity, opt)?;
-        st.0._lock = Some(lock);
+        let lock = lock(dir)?;
+        // Read with all the patience it takes: nothing is held up yet, and a save given up here
+        // would be taken for one that cannot be read, and built again.
+        let mut st = Store::open_on(Box::new(Folder::new(dir.to_path_buf())), identity, opt)?;
+        (st.0.disk, st.0._lock) = disk_of(dir, lock, &st.0.opt)?;
         Ok(st)
     }
 
@@ -937,9 +918,9 @@ impl Store {
         base: Arc<Base>,
         opt: StoreOptions,
     ) -> Result<(Store, Arc<Snapshot>), OpenError> {
-        let lock = lock(dir)?.of(&opt);
-        let mut st = Store::create_on(disk_of(dir, &opt)?, identity, base, opt)?;
-        st.0._lock = Some(lock);
+        let (disk, lock) = disk_of(dir, lock(dir)?, &opt)?;
+        let mut st = Store::create_on(disk, identity, base, opt)?;
+        st.0._lock = lock;
         Ok(st)
     }
 
@@ -1215,17 +1196,14 @@ impl Store {
             s.listed = listed.clone();
             Err((e, Arc::new(s)))
         };
-        let lock = match lock(dir) {
-            Ok(l) => l.of(&opt),
+        let held = lock(dir).and_then(|l| Ok(disk_of(dir, l, &opt)?));
+        let (disk, lock) = match held {
+            Ok(held) => held,
             Err(e) => return back(e, base),
-        };
-        let disk = match disk_of(dir, &opt) {
-            Ok(d) => d,
-            Err(e) => return back(e.into(), base),
         };
         match Store::create_owned(disk, identity, base, opt) {
             Ok((mut st, mut saved)) => {
-                st._lock = Some(lock);
+                st._lock = lock;
                 Arc::make_mut(&mut saved).listed = listed.clone();
                 Ok((st, saved))
             }

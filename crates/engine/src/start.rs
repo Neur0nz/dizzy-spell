@@ -554,6 +554,11 @@ impl Engine {
             return self.follow(last, None, w, Some(why));
         }
         let id = identity(&self.shared.roots(), attrs);
+        if !self.folder_answers() {
+            let why = "the network drive does not answer; the index is kept in memory until the \
+                       next start";
+            return self.follow(last, None, w, Some(why.into()));
+        }
         if let Some(why) = self.folder_unusable() {
             return self.follow(last, None, w, Some(why));
         }

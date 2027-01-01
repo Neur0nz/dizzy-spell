@@ -15,6 +15,9 @@ use std::time::{Duration, Instant};
 const LOOK: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 3000 });
 const LOOK_LATER: Duration = Duration::from_secs(60);
 const LOOK_OFTEN_FOR: Duration = Duration::from_secs(300);
+/// How long a network drive may take to say anything at all: a NAS starting its disks takes
+/// some ten seconds.
+const ANSWERS_WITHIN: Duration = Duration::from_secs(15);
 
 /// The folder made for the index inside the one chosen: the index owns every file in its folder.
 pub const FOLDER: &str = "dizzy-spell-index";
@@ -357,6 +360,18 @@ impl Engine {
                     .unwrap_or("another process may be moving it")
             )
         })
+    }
+
+    /// Whether the index's folder can be asked about: a network drive may keep whoever asks
+    /// waiting for as long as its server is silent.
+    pub(crate) fn folder_answers(&self) -> bool {
+        let Some(dir) = self.shared.store_dir() else {
+            return true;
+        };
+        self.slow_drive() != Some(crate::SlowDrive::Network)
+            || oskit::done_within(ANSWERS_WITHIN, "ask", move || {
+                let _ = std::fs::metadata(dir);
+            })
     }
 
     /// Index once the chosen folder is there, where it was not and the status says `why`: a

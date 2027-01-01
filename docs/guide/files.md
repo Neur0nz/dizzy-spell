@@ -14,7 +14,8 @@ Your settings, with the places you index (`indexing.conf`) and the memory limit
 **Settings > Memory > Index folder** keeps the index in a folder you choose, from the next start on.
 It may be on a network drive. There the index is held in memory while Dizzy Spell runs, whatever
 the storage setting, so searches do not wait on the network. They go on while the drive is away, and
-so does following changes; what changes meanwhile is saved once it is back. Each computer has a folder of its own in the one chosen,
+so does following changes; what changes meanwhile is saved once it is back. (An index built afresh while the drive
+is away stays in memory until the next start; the status says so.) Each computer has a folder of its own in the one chosen,
 named after the computer and you. If the drive is not connected yet when Dizzy Spell starts, it
 waits for it.
 
